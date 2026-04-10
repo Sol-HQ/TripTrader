@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+build
+.env
+.env.local
+.env.*.local
+.supabase
+coverage
+*.log
+.DS_Store

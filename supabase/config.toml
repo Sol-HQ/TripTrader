@@ -1,0 +1,4 @@
+project_id = "solana-trading-agent-stack"
+
+[functions]
+enabled = true

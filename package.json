@@ -1,0 +1,14 @@
+{
+  "name": "solana-trading-agent-stack",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "bot": "pnpm --filter @trading/bot dev",
+    "bot:build": "pnpm --filter @trading/bot build",
+    "lint": "echo 'Add eslint/turbo/biome as preferred'",
+    "typecheck": "pnpm --filter @trading/bot typecheck"
+  },
+  "workspaces": [
+    "services/*"
+  ]
+}
