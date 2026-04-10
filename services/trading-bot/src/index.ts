@@ -1,8 +1,11 @@
 import { loadConfig } from './config.js';
-import { initSupabase, purgeStaleData, loadWatchlist, loadRules, flushCandles } from './state/supabase.js';
+import { initSupabase, purgeStaleData, loadWatchlist, loadRules, flushCandles, getClient } from './state/supabase.js';
 import { HeliusStream } from './ingest/helius-stream.js';
 import { CandleEngine } from './market/candle-engine.js';
+import { PricePoller } from './market/price-poller.js';
 import { evaluateRules } from './rules/engine.js';
+import { loadSettings, formatSettingsTable } from './settings.js';
+import { createRateLimitManager } from './rate-limits/index.js';
 import type { NormalizedTradeEvent, StreamHealth } from './types.js';
 
 async function main(): Promise<void> {
@@ -17,6 +20,21 @@ async function main(): Promise<void> {
   // ── 2. Supabase ──────────────────────────────────────────────
   initSupabase(config);
   await purgeStaleData(config.retentionHours);
+
+  // ── 2b. Load settings from Supabase ──────────────────────────
+  const settings = await loadSettings(getClient());
+  console.log(formatSettingsTable(settings));
+
+  // ── 2c. Rate-limit manager ───────────────────────────────────
+  const rateLimits = createRateLimitManager({
+    heliusPlan: settings.heliusPlan,
+    birdeyePlan: settings.birdeyePlan,
+    jupiterPlan: settings.jupiterPlan,
+    heliusRpsOverride: settings.heliusRpsOverride ?? undefined,
+    birdeyeRpsOverride: settings.birdeyeRpsOverride ?? undefined,
+    jupiterRpsOverride: settings.jupiterRpsOverride ?? undefined,
+  });
+  console.log('[boot] Rate limiters active:', Object.keys(rateLimits.allStats()).join(', '));
 
   // ── 3. Load watchlist + rules from Supabase ──────────────────
   const watchlist = await loadWatchlist();
@@ -70,10 +88,22 @@ async function main(): Promise<void> {
     stream.start();
   }
 
+  // ── 7b. Start price polling (Birdeye OHLCV + Jupiter Price) ──
+  const pricePoller = new PricePoller({
+    config,
+    rateLimits,
+    tokenMints,
+    birdeyePollMs: settings.birdeyeOhlcvPollMs,
+    jupiterPollMs: settings.jupiterPricePollMs,
+    onPriceUpdate: onTrade, // feed into same candle engine + rule eval
+  });
+  pricePoller.start();
+
   // ── 8. Graceful shutdown ─────────────────────────────────────
   const shutdown = async (): Promise<void> => {
     console.log('\n[shutdown] Shutting down gracefully...');
     stream.stop();
+    pricePoller.stop();
     clearInterval(flushTimer);
 
     // Final flush

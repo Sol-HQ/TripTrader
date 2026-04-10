@@ -27,6 +27,7 @@ export function loadConfig(): BotConfig {
     heliusWsUrl: requireEnv('HELIUS_WS_URL'),
     supabaseUrl: requireEnv('SUPABASE_URL'),
     supabaseServiceKey: requireEnv('SUPABASE_SERVICE_KEY'),
+    birdeyeApiKey: requireEnv('BIRDEYE_API_KEY'),
     retentionHours: optionalEnvNumber('RETENTION_HOURS', 36),
     candleFlushIntervalMs: optionalEnvNumber('CANDLE_FLUSH_INTERVAL_MS', 60_000),
   };

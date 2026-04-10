@@ -76,6 +76,7 @@ export interface BotConfig {
   heliusWsUrl: string;
   supabaseUrl: string;
   supabaseServiceKey: string;
+  birdeyeApiKey: string;
   retentionHours: number;
   candleFlushIntervalMs: number;
 }
