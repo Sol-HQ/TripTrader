@@ -7,8 +7,32 @@ import { evaluateRules } from './rules/engine.js';
 import { loadSettings, formatSettingsTable } from './settings.js';
 import { createRateLimitManager } from './rate-limits/index.js';
 import type { NormalizedTradeEvent, StreamHealth } from './types.js';
+import { createServer } from 'node:net';
+
+/** Prevent duplicate bot instances by binding a lock port */
+function acquireInstanceLock(): Promise<void> {
+  const LOCK_PORT = 39_741; // arbitrary high port used as a mutex
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        reject(new Error('Another bot instance is already running. Kill it first or check your terminals.'));
+      } else {
+        reject(err);
+      }
+    });
+    srv.listen(LOCK_PORT, '127.0.0.1', () => {
+      // Keep server open for lifetime — OS releases on exit
+      srv.unref();
+      resolve();
+    });
+  });
+}
 
 async function main(): Promise<void> {
+  // Prevent duplicate bot instances from burning double credits
+  await acquireInstanceLock();
+
   console.log('═══════════════════════════════════════');
   console.log('  Solana Trading Bot — Starting');
   console.log('═══════════════════════════════════════');
@@ -28,10 +52,8 @@ async function main(): Promise<void> {
   // ── 2c. Rate-limit manager ───────────────────────────────────
   const rateLimits = createRateLimitManager({
     heliusPlan: settings.heliusPlan,
-    birdeyePlan: settings.birdeyePlan,
     jupiterPlan: settings.jupiterPlan,
     heliusRpsOverride: settings.heliusRpsOverride ?? undefined,
-    birdeyeRpsOverride: settings.birdeyeRpsOverride ?? undefined,
     jupiterRpsOverride: settings.jupiterRpsOverride ?? undefined,
   });
   console.log('[boot] Rate limiters active:', Object.keys(rateLimits.allStats()).join(', '));
@@ -67,9 +89,16 @@ async function main(): Promise<void> {
     await flushCandles(candles);
   }, config.candleFlushIntervalMs);
 
+  // ── 5b. Periodic data purge (every hour) to keep Supabase lean ──
+  const purgeTimer = setInterval(async () => {
+    console.log('[purge] Running scheduled data cleanup...');
+    await purgeStaleData(config.retentionHours);
+  }, 60 * 60 * 1000);
+
   // ── 6. Rule evaluation on every trade event ──────────────────
   const onTrade = (event: NormalizedTradeEvent): void => {
-    candleEngine.ingest(event);
+    const candle = candleEngine.ingest(event);
+    if (!candle) return; // skipped (bad price)
 
     // Evaluate rules asynchronously — don't block the event loop
     evaluateRules(ruleConfigs, (mint, count) => candleEngine.getRecent(mint, count)).catch(
@@ -81,19 +110,22 @@ async function main(): Promise<void> {
     console.log(`[helius] Stream health: ${health}`);
   };
 
-  // ── 7. Connect to Helius Enhanced WSS ────────────────────────
-  const stream = new HeliusStream(config, tokenMints, onTrade, onHealthChange);
-
-  if (tokenMints.length > 0) {
+  // ── 7. Connect to Helius Enhanced WSS (optional) ─────────────
+  // Disabled by default — burns credits for WebSocket keepalive heartbeats.
+  // Phase 1 relies on Jupiter polling. Enable for sub-second data.
+  let stream: HeliusStream | null = null;
+  if (config.heliusStreamEnabled && tokenMints.length > 0) {
+    stream = new HeliusStream(config, tokenMints, onTrade, onHealthChange);
     stream.start();
+    console.log('[boot] Helius Enhanced WSS: ENABLED');
+  } else {
+    console.log('[boot] Helius Enhanced WSS: DISABLED (using price polling only)');
   }
 
-  // ── 7b. Start price polling (Birdeye OHLCV + Jupiter Price) ──
+  // ── 7b. Start price polling (Jupiter Price — single source of truth) ──
   const pricePoller = new PricePoller({
-    config,
     rateLimits,
     tokenMints,
-    birdeyePollMs: settings.birdeyeOhlcvPollMs,
     jupiterPollMs: settings.jupiterPricePollMs,
     onPriceUpdate: onTrade, // feed into same candle engine + rule eval
   });
@@ -102,9 +134,10 @@ async function main(): Promise<void> {
   // ── 8. Graceful shutdown ─────────────────────────────────────
   const shutdown = async (): Promise<void> => {
     console.log('\n[shutdown] Shutting down gracefully...');
-    stream.stop();
+    stream?.stop();
     pricePoller.stop();
     clearInterval(flushTimer);
+    clearInterval(purgeTimer);
 
     // Final flush
     const remaining = candleEngine.drainForFlush();

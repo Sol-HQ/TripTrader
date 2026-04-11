@@ -57,7 +57,7 @@ export class HeliusStream {
 
     const wsUrl = `${this.url}?api-key=${this.apiKey}`;
     this.setHealth('starting');
-    console.log(`[helius] Connecting to ${this.url}...`);
+    console.log(`[helius] Connecting to ${this.url.replace(/\/\?.*/, '')}...`);
 
     this.ws = new WebSocket(wsUrl);
 

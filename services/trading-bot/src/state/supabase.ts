@@ -14,11 +14,12 @@ export function getClient(): SupabaseClient {
 }
 
 /**
- * Purge candles and market_events older than retentionHours.
- * Called on startup so the DB stays lean between sessions.
+ * Purge candles, market_events, and old incidents.
+ * Called on startup and periodically to keep the DB lean.
  */
 export async function purgeStaleData(retentionHours: number): Promise<void> {
   const cutoff = new Date(Date.now() - retentionHours * 60 * 60 * 1000).toISOString();
+  const incidentCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const db = getClient();
 
   const { error: candleErr } = await db
@@ -35,7 +36,14 @@ export async function purgeStaleData(retentionHours: number): Promise<void> {
 
   if (eventErr) console.error('[supabase] event purge error:', eventErr.message);
 
-  console.log(`[supabase] Purged data older than ${retentionHours}h (before ${cutoff})`);
+  const { error: incidentErr } = await db
+    .from('incident_log')
+    .delete()
+    .lt('created_at', incidentCutoff);
+
+  if (incidentErr) console.error('[supabase] incident purge error:', incidentErr.message);
+
+  console.log(`[supabase] Purged candles/events older than ${retentionHours}h, incidents older than 7d`);
 }
 
 /**

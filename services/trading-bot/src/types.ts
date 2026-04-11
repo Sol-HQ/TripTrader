@@ -74,9 +74,9 @@ export interface Position {
 export interface BotConfig {
   heliusApiKey: string;
   heliusWsUrl: string;
+  heliusStreamEnabled: boolean;
   supabaseUrl: string;
   supabaseServiceKey: string;
-  birdeyeApiKey: string;
   retentionHours: number;
   candleFlushIntervalMs: number;
 }

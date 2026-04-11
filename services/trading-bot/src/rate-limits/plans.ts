@@ -3,10 +3,8 @@
  * Source: official docs (April 2026). Update when upgrading plans.
  *
  * HELIUS  — https://www.helius.dev/docs/billing/credits + /rate-limits
- * BIRDEYE — https://docs.birdeye.so/docs/rate-limiting
  * JUPITER — https://dev.jup.ag/portal/rate-limits
  * SUPABASE — https://supabase.com/docs/guides/platform/going-into-production#rate-limits
- * GITHUB  — https://docs.github.com/en/rest/rate-limit
  */
 
 // ── Helius ──────────────────────────────────────────────────────
@@ -77,89 +75,6 @@ export const HELIUS_PLANS: Record<string, HeliusPlanLimits> = {
     webhooks: 50,
     webhookCreditPerEvent: 1,
     enhancedWss: true,
-  },
-};
-
-// ── Birdeye Data Services ───────────────────────────────────────
-
-export interface BirdeyePlanLimits {
-  planName: string;
-  priceUsd: number;
-  computeUnitsPerMonth: number;
-  rps: number;                       // requests per second (per account)
-  rpm: number;                       // requests per minute (per account)
-  walletRpm: number;                 // wallet API group hard limit
-  websockets: boolean;
-  apiAccess: 'limited' | 'most' | 'all';
-  endpointsNote: string;             // what endpoints are available
-}
-
-export const BIRDEYE_PLANS: Record<string, BirdeyePlanLimits> = {
-  standard: {
-    planName: 'Standard (Free)',
-    priceUsd: 0,
-    computeUnitsPerMonth: 30_000,
-    rps: 1,
-    rpm: 60,
-    walletRpm: 30,
-    websockets: false,
-    apiAccess: 'limited',
-    endpointsNote: 'Only 3 endpoints: Token Overview, OHLCV, Price',
-  },
-  lite: {
-    planName: 'Lite',
-    priceUsd: 39,
-    computeUnitsPerMonth: 1_500_000,
-    rps: 15,
-    rpm: 900,
-    walletRpm: 30,
-    websockets: false,
-    apiAccess: 'most',
-    endpointsNote: 'Full set of all APIs except WebSocket',
-  },
-  starter: {
-    planName: 'Starter',
-    priceUsd: 99,
-    computeUnitsPerMonth: 5_000_000,
-    rps: 15,
-    rpm: 900,
-    walletRpm: 30,
-    websockets: false,
-    apiAccess: 'most',
-    endpointsNote: 'Full set of all APIs except WebSocket',
-  },
-  premium: {
-    planName: 'Premium',
-    priceUsd: 199,
-    computeUnitsPerMonth: 15_000_000,
-    rps: 50,
-    rpm: 3000,
-    walletRpm: 30,
-    websockets: false,
-    apiAccess: 'most',
-    endpointsNote: 'Full set of all APIs except WebSocket',
-  },
-  premium_plus: {
-    planName: 'Premium Plus',
-    priceUsd: 250,
-    computeUnitsPerMonth: 20_000_000,
-    rps: 50,
-    rpm: 3000,
-    walletRpm: 30,
-    websockets: true,
-    apiAccess: 'most',
-    endpointsNote: 'Most APIs + 500 WebSocket connections',
-  },
-  business: {
-    planName: 'Business',
-    priceUsd: 499,
-    computeUnitsPerMonth: 50_000_000,
-    rps: 100,
-    rpm: 6000,
-    walletRpm: 30,
-    websockets: true,
-    apiAccess: 'all',
-    endpointsNote: 'All APIs + 2000 WebSocket connections',
   },
 };
 

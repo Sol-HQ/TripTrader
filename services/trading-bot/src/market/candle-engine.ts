@@ -30,8 +30,11 @@ export class CandleEngine {
 
   /**
    * Ingest a trade event and update the corresponding 1-second candle.
+   * Skips events with price <= 0 (bad data from upstream).
    */
-  ingest(event: NormalizedTradeEvent): Candle1s {
+  ingest(event: NormalizedTradeEvent): Candle1s | null {
+    if (!event.price || event.price <= 0) return null;
+
     const bucket = bucketStartMs(event.receivedAtMs);
     const mint = event.tokenMint;
 

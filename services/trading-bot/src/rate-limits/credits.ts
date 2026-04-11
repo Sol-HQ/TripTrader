@@ -1,7 +1,7 @@
 /**
  * Credit tracker — estimates monthly API credit burn and warns before limits.
  *
- * Helius and Birdeye both price calls in "credits" or "compute units."
+ * Helius prices calls in "credits."
  * This tracker keeps a running tally and exposes:
  *   - current usage
  *   - projected monthly burn (linear extrapolation)

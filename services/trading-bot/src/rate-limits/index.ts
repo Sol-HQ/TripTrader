@@ -13,20 +13,16 @@ import { RateLimiter } from './limiter.js';
 import { CreditTracker } from './credits.js';
 import {
   HELIUS_PLANS,
-  BIRDEYE_PLANS,
   JUPITER_PLANS,
   type HeliusPlanLimits,
-  type BirdeyePlanLimits,
   type JupiterPlanLimits,
 } from './plans.js';
 
 export interface RateLimitManagerOpts {
   heliusPlan: string;   // key in HELIUS_PLANS
-  birdeyePlan: string;  // key in BIRDEYE_PLANS
   jupiterPlan: string;  // key in JUPITER_PLANS
   /** Optional user overrides — never exceed plan limits, but can lower */
   heliusRpsOverride?: number;
-  birdeyeRpsOverride?: number;
   jupiterRpsOverride?: number;
 }
 
@@ -35,9 +31,6 @@ export interface RateLimitManager {
   heliusDas: RateLimiter;
   heliusSendTx: RateLimiter;
   heliusCredits: CreditTracker;
-
-  birdeyeApi: RateLimiter;
-  birdeyeCredits: CreditTracker;
 
   jupiterApi: RateLimiter;
 
@@ -70,20 +63,6 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
     monthlyBudget: hp.creditsPerMonth,
   });
 
-  // ── Birdeye ──
-  const bp: BirdeyePlanLimits = BIRDEYE_PLANS[opts.birdeyePlan] ?? BIRDEYE_PLANS.standard;
-  const birdeyeRps = clampOverride(bp.rps, opts.birdeyeRpsOverride);
-
-  const birdeyeApi = new RateLimiter({
-    rps: birdeyeRps,
-    burst: birdeyeRps,
-    name: 'birdeye-api',
-  });
-  const birdeyeCredits = new CreditTracker({
-    name: 'birdeye-credits',
-    monthlyBudget: bp.computeUnitsPerMonth,
-  });
-
   // ── Jupiter ──
   const jp: JupiterPlanLimits = JUPITER_PLANS[opts.jupiterPlan] ?? JUPITER_PLANS.basic;
   const jupRps = clampOverride(jp.rps, opts.jupiterRpsOverride);
@@ -99,8 +78,6 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
     heliusDas,
     heliusSendTx,
     heliusCredits,
-    birdeyeApi,
-    birdeyeCredits,
     jupiterApi,
     allStats() {
       return {
@@ -108,8 +85,6 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
         heliusDas: heliusDas.stats(),
         heliusSendTx: heliusSendTx.stats(),
         heliusCredits: heliusCredits.stats(),
-        birdeyeApi: birdeyeApi.stats(),
-        birdeyeCredits: birdeyeCredits.stats(),
         jupiterApi: jupiterApi.stats(),
       };
     },

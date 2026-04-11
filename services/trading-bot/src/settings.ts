@@ -11,13 +11,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export interface BotSettings {
   // Plan tiers
   heliusPlan: string;
-  birdeyePlan: string;
   jupiterPlan: string;
   supabasePlan: string;
 
   // RPS overrides (null = use plan default)
   heliusRpsOverride: number | null;
-  birdeyeRpsOverride: number | null;
   jupiterRpsOverride: number | null;
 
   // Credit thresholds
@@ -29,7 +27,6 @@ export interface BotSettings {
   candleFlushIntervalMs: number;
 
   // Polling intervals
-  birdeyeOhlcvPollMs: number;
   jupiterPricePollMs: number;
   heliusHealthPollMs: number;
 
@@ -46,17 +43,14 @@ export interface BotSettings {
 /** Default settings (matches migration seed values) */
 export const DEFAULT_SETTINGS: BotSettings = {
   heliusPlan: 'developer',
-  birdeyePlan: 'standard',
   jupiterPlan: 'basic',
   supabasePlan: 'free',
   heliusRpsOverride: null,
-  birdeyeRpsOverride: null,
   jupiterRpsOverride: null,
   creditWarnThreshold: 0.75,
   creditStopThreshold: 0.95,
   retentionHours: 36,
   candleFlushIntervalMs: 60_000,
-  birdeyeOhlcvPollMs: 30_000,
   jupiterPricePollMs: 15_000,
   heliusHealthPollMs: 60_000,
   executionMode: 'observe',
@@ -69,17 +63,14 @@ export const DEFAULT_SETTINGS: BotSettings = {
 /** Map from DB key → BotSettings field name */
 const KEY_MAP: Record<string, keyof BotSettings> = {
   helius_plan: 'heliusPlan',
-  birdeye_plan: 'birdeyePlan',
   jupiter_plan: 'jupiterPlan',
   supabase_plan: 'supabasePlan',
   helius_rps_override: 'heliusRpsOverride',
-  birdeye_rps_override: 'birdeyeRpsOverride',
   jupiter_rps_override: 'jupiterRpsOverride',
   credit_warn_threshold: 'creditWarnThreshold',
   credit_stop_threshold: 'creditStopThreshold',
   retention_hours: 'retentionHours',
   candle_flush_interval_ms: 'candleFlushIntervalMs',
-  birdeye_ohlcv_poll_ms: 'birdeyeOhlcvPollMs',
   jupiter_price_poll_ms: 'jupiterPricePollMs',
   helius_health_poll_ms: 'heliusHealthPollMs',
   execution_mode: 'executionMode',
@@ -143,13 +134,11 @@ export function formatSettingsTable(s: BotSettings): string {
     '',
     '  ── Plan Tiers ──',
     `    Helius:     ${s.heliusPlan}`,
-    `    Birdeye:    ${s.birdeyePlan}`,
     `    Jupiter:    ${s.jupiterPlan}`,
     `    Supabase:   ${s.supabasePlan}`,
     '',
     '  ── Rate Limits ──',
     `    Helius RPS override:  ${s.heliusRpsOverride ?? '(plan default)'}`,
-    `    Birdeye RPS override: ${s.birdeyeRpsOverride ?? '(plan default)'}`,
     `    Jupiter RPS override: ${s.jupiterRpsOverride ?? '(plan default)'}`,
     '',
     '  ── Credit Safety ──',
@@ -157,7 +146,6 @@ export function formatSettingsTable(s: BotSettings): string {
     `    Hard-stop at: ${(s.creditStopThreshold * 100).toFixed(0)}% of monthly budget`,
     '',
     '  ── Polling ──',
-    `    Birdeye OHLCV:  ${s.birdeyeOhlcvPollMs / 1000}s`,
     `    Jupiter Price:  ${s.jupiterPricePollMs / 1000}s`,
     `    Helius Health:  ${s.heliusHealthPollMs / 1000}s`,
     '',
