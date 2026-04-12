@@ -11,6 +11,7 @@ import RuleBuilder from '@/components/RuleBuilder';
 import ToastContainer from '@/components/ToastContainer';
 import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
+import AgentChat from '@/components/AgentChat';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
@@ -63,7 +64,7 @@ export default function TerminalPage() {
   // Sidebar tabs
   const [sidebarTab, setSidebarTab] = useState<'info' | 'tokens' | 'trade'>('info');
   // Bottom tabs
-  const [bottomTab, setBottomTab] = useState<'autopilot' | 'userpilot' | 'rules' | 'wallet' | 'positions' | 'settings' | 'logs'>('rules');
+  const [bottomTab, setBottomTab] = useState<'autopilot' | 'userpilot' | 'rules' | 'wallet' | 'positions' | 'settings' | 'logs' | 'agent'>('rules');
 
   // Per-token price tracking from Jupiter SSE (separate from chart iframe)
   const [prices, setPrices] = useState<Record<string, { price: number; change24h: number }>>({});
@@ -710,6 +711,9 @@ export default function TerminalPage() {
           <button className={`bottom-tab ${bottomTab === 'logs' ? 'active' : ''}`} onClick={() => setBottomTab('logs')}>
             Event Log ({logs.length})
           </button>
+          <button className={`bottom-tab ${bottomTab === 'agent' ? 'active' : ''}`} onClick={() => setBottomTab('agent')}>
+            ⚔ Agent
+          </button>
         </div>
         <div className="bottom-content">
           {bottomTab === 'autopilot' && settings && (
@@ -769,6 +773,18 @@ export default function TerminalPage() {
           )}
           {bottomTab === 'logs' && (
             <EventLog logs={logs} />
+          )}
+          {bottomTab === 'agent' && (
+            <AgentChat
+              contextSummary={[
+                `Token: ${activeToken.symbol} (${activeMint})`,
+                `Price: ${fmtPrice}`,
+                `Dry-run: ${settings?.dry_run ?? true}`,
+                `Mode: ${settings?.execution_mode ?? 'manual'}`,
+                `Rules: ${rules.length} loaded, ${rules.filter(r => r.enabled).length} enabled`,
+                `Open positions: ${(positions ?? []).filter(p => p.status === 'open').length}`,
+              ].join(' | ')}
+            />
           )}
         </div>
       </div>

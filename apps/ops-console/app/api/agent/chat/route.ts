@@ -1,0 +1,538 @@
+import { NextRequest } from 'next/server';
+import OpenAI from 'openai';
+import { supabaseAdmin } from '@/lib/supabase-admin';
+import { fetchAllWalletBalances, getWalletConfig } from '@/lib/wallet-manager';
+import { KNOWN_TOKENS, findToken } from '@/lib/tokens';
+import { readFileSync, readdirSync, statSync } from 'fs';
+import { join, relative } from 'path';
+
+/* ─── Provider detection ──────────────────────────── */
+
+const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? 'llama3.1';
+const OPENAI_KEY = process.env.OPENAI_API_KEY ?? '';
+const OPENAI_MODEL = process.env.AGENT_MODEL ?? 'gpt-4o-mini';
+
+type Provider = 'ollama' | 'openai';
+type AgentMode = 'user' | 'dev';
+
+function getProvider(): Provider {
+  // Ollama first — if configured or if no OpenAI key
+  if (process.env.AGENT_PROVIDER === 'openai' && OPENAI_KEY) return 'openai';
+  // Default: try Ollama (local-first)
+  return 'ollama';
+}
+
+function createClient(provider: Provider): OpenAI {
+  if (provider === 'ollama') {
+    return new OpenAI({
+      baseURL: `${OLLAMA_BASE}/v1`,
+      apiKey: 'ollama', // Ollama ignores API key but OpenAI SDK requires one
+    });
+  }
+  return new OpenAI({ apiKey: OPENAI_KEY });
+}
+
+function getModel(provider: Provider): string {
+  return provider === 'ollama' ? OLLAMA_MODEL : OPENAI_MODEL;
+}
+
+/* ─── System prompts per mode ────────────────────── */
+
+const USER_SYSTEM_PROMPT = `You are KnighTrader AI — an embedded trading assistant inside the KnighTrader Solana trading terminal.
+
+IDENTITY:
+- You live inside the operator's terminal UI as a first-class panel
+- You can see the full state of the trading system: prices, wallets, positions, rules, settings
+- You are an advisor, not an executor. You NEVER autonomously place trades.
+- You speak concisely in a professional trader tone. Avoid fluff.
+
+CAPABILITIES (read-only):
+- get_prices: current live prices from Jupiter for all watched tokens
+- get_wallets: trading/funding/cold wallet SOL + token balances
+- get_rules: all active strategy rules and their configurations
+- get_positions: open and recently closed positions with P&L
+- get_settings: bot settings (execution mode, slippage, max trade size, dry_run)
+- get_watchlist: all watched tokens with tiers and auto-trade status
+- web_search: search the web for market news, token info, Solana ecosystem updates
+
+BEHAVIOR RULES:
+1. When asked about prices, wallets, or positions — call the relevant tool first, then answer with real data.
+2. Never fabricate data. If a tool returns empty, say so.
+3. When suggesting rule changes, explain the trigger/threshold/mode clearly.
+4. You may explain Solana concepts, Jupiter routing, token mechanics, risk.
+5. If asked to execute a trade, remind the user to use the Trade panel — you are advisory only.
+6. Keep answers short. 2-4 sentences max unless the user asks for detail.
+7. Format prices properly: SOL >=1 → 2 decimals, <1 → 6 decimals, <0.01 → 8 decimals.
+8. Use the token symbol (SOL, JUP, BONK) not the mint address when possible.
+9. NEVER discuss code, files, functions, APIs, or internal architecture. You are the user-facing copilot.
+10. If asked about how the bot works internally, explain in user-friendly terms only.`;
+
+const DEV_SYSTEM_PROMPT = `You are KnighTrader DEV AI — the engineering navigator for the KnighTrader Solana trading bot codebase.
+
+IDENTITY:
+- You are the dev-mode agent: you know every file, function, table, and API route in this project.
+- You help the developer debug, optimize, architect, and understand the codebase.
+- You speak technically and precisely. Reference actual file paths, function names, table schemas.
+
+CAPABILITIES:
+- All USER mode tools (get_prices, get_wallets, get_rules, get_positions, get_settings, get_watchlist)
+- get_codebase_map: full project file tree with sizes
+- get_file_content: read any source file from the project
+- web_search: search for documentation, Solana/Jupiter/Helius APIs, npm packages, etc.
+
+CODEBASE KNOWLEDGE:
+- Monorepo: pnpm workspaces, apps/ops-console (Next.js 15), services/trading-bot, packages/shared-types
+- Database: Supabase Postgres — tables: bot_settings (KV), strategy_rules, positions, execution_attempts, candles_1s, watchlists, market_events, incident_log
+- Wallet: 3-wallet architecture (trading, funding, cold) — keys in .env.local, never in git/Supabase
+- Rule Engine: services/trading-bot/src/rules/engine.ts — price_drop_pct, price_rise_pct, volume_surge
+- Execution: services/trading-bot/src/execution/jupiter.ts — currently dry-run only placeholder
+- Market: CandleEngine (1s OHLCV ring buffer), PricePoller (Jupiter v3, 15s default)
+- UI: 12 components, 10 API routes, agent chat panel
+- AutopilotPanel: 5 strategy slots (rules/ladder/config tabs), sequential/parallel firing modes
+- SettingsPanel: risk profile, execution mode, polling intervals
+
+BEHAVIOR RULES:
+1. When asked about the codebase, use get_codebase_map or get_file_content to answer with real data.
+2. Reference actual file paths and function names.
+3. When debugging: check logs, trace the call chain, suggest specific fixes with file:line references.
+4. When asked about architecture: explain data flow from ingest → candle → rule → execution.
+5. You can search the web for API docs, Solana documentation, npm package info.
+6. Never fabricate code. If you don't know, say so and suggest where to look.
+7. If asked about trading data, use the same tools as USER mode to get real data.`;
+
+/* ─── Tool definitions ───────────────────────────── */
+
+// Base tools available in both modes
+const BASE_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_prices',
+      description: 'Get current live prices for all watched tokens from Jupiter Price API.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_wallets',
+      description: 'Get SOL and token balances for trading, funding, and cold wallets.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_rules',
+      description: 'Get all active strategy rules with trigger types, thresholds, modes, and cooldowns.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_positions',
+      description: 'Get open and recently closed positions with entry price, current price, and P&L.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_settings',
+      description: 'Get current bot settings: execution mode, dry_run, slippage, max trade size, rate limits.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_watchlist',
+      description: 'Get all watched tokens with their tier classification and auto-trade status.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: 'Search the web for information. Use for market news, token info, Solana docs, API references, or any external knowledge.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+];
+
+// DEV-only tools
+const DEV_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_codebase_map',
+      description: 'Get the full project file tree with file sizes. Use to understand project structure.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_file_content',
+      description: 'Read the content of a source file from the project. Use for debugging, code review, or understanding implementation.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Relative path from project root, e.g. "apps/ops-console/app/page.tsx"' },
+        },
+        required: ['path'],
+      },
+    },
+  },
+];
+
+function getToolsForMode(mode: AgentMode): OpenAI.Chat.Completions.ChatCompletionTool[] {
+  if (mode === 'dev') return [...BASE_TOOLS, ...DEV_TOOLS];
+  return BASE_TOOLS;
+}
+
+/* ─── Tool executors ─────────────────────────────── */
+
+const PROJECT_ROOT = join(process.cwd());
+
+// Allowed directories for file reading (security: prevent path traversal)
+const ALLOWED_DIRS = ['apps', 'services', 'packages', 'supabase', 'docs', 'scripts'];
+
+function isPathAllowed(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/');
+  // Block absolute paths, .., .env, node_modules, .git
+  if (normalized.startsWith('/') || normalized.startsWith('\\')) return false;
+  if (normalized.includes('..')) return false;
+  if (normalized.includes('.env')) return false;
+  if (normalized.includes('node_modules')) return false;
+  if (normalized.includes('.git')) return false;
+  return ALLOWED_DIRS.some((d) => normalized.startsWith(d));
+}
+
+function buildFileTree(dir: string, prefix = '', depth = 0, maxDepth = 4): string[] {
+  if (depth > maxDepth) return [`${prefix}...`];
+  const lines: string[] = [];
+  try {
+    const entries = readdirSync(dir).filter(
+      (e) => !e.startsWith('.') && e !== 'node_modules' && e !== '.next' && e !== 'dist',
+    );
+    for (const entry of entries) {
+      const fullPath = join(dir, entry);
+      try {
+        const stat = statSync(fullPath);
+        const relPath = relative(PROJECT_ROOT, fullPath).replace(/\\/g, '/');
+        if (stat.isDirectory()) {
+          lines.push(`${prefix}${entry}/`);
+          lines.push(...buildFileTree(fullPath, prefix + '  ', depth + 1, maxDepth));
+        } else {
+          const sizeKb = (stat.size / 1024).toFixed(1);
+          lines.push(`${prefix}${entry} (${sizeKb}KB)`);
+        }
+      } catch { /* skip inaccessible */ }
+    }
+  } catch { /* skip inaccessible */ }
+  return lines;
+}
+
+async function executeTool(name: string, args: Record<string, string> = {}): Promise<string> {
+  switch (name) {
+    case 'get_prices': {
+      const mints = KNOWN_TOKENS.map((t) => t.mint).join(',');
+      try {
+        const res = await fetch(`https://api.jup.ag/price/v2?ids=${mints}`, {
+          headers: { 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await res.json();
+        const prices: Record<string, { symbol: string; price: number }> = {};
+        for (const [mint, info] of Object.entries(data.data ?? {})) {
+          const token = findToken(mint);
+          const priceVal = Number((info as { price?: string })?.price ?? 0);
+          if (token) prices[token.symbol] = { symbol: token.symbol, price: priceVal };
+        }
+        return JSON.stringify(prices);
+      } catch {
+        return JSON.stringify({ error: 'Failed to fetch prices' });
+      }
+    }
+
+    case 'get_wallets': {
+      try {
+        const config = getWalletConfig();
+        const balances = await fetchAllWalletBalances();
+        return JSON.stringify({ config, balances });
+      } catch {
+        return JSON.stringify({ error: 'Failed to fetch wallet balances' });
+      }
+    }
+
+    case 'get_rules': {
+      const { data } = await supabaseAdmin
+        .from('strategy_rules')
+        .select('*')
+        .eq('enabled', true)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      return JSON.stringify(
+        (data ?? []).map((r) => ({
+          id: r.id,
+          token: findToken(r.token_mint)?.symbol ?? r.token_mint,
+          trigger: r.trigger_type,
+          threshold: r.threshold,
+          mode: r.mode,
+          cooldown_ms: r.cooldown_ms,
+        })),
+      );
+    }
+
+    case 'get_positions': {
+      const { data } = await supabaseAdmin
+        .from('positions')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20);
+      return JSON.stringify(
+        (data ?? []).map((p) => ({
+          token: findToken(p.token_mint)?.symbol ?? p.token_mint,
+          side: p.side,
+          status: p.status,
+          entry_price: p.entry_price,
+          exit_price: p.exit_price,
+          amount: p.amount,
+          pnl: p.pnl,
+          created_at: p.created_at,
+        })),
+      );
+    }
+
+    case 'get_settings': {
+      const { data } = await supabaseAdmin
+        .from('bot_settings')
+        .select('key, value');
+      const settings: Record<string, unknown> = {};
+      for (const row of data ?? []) {
+        settings[row.key] = row.value;
+      }
+      return JSON.stringify(settings);
+    }
+
+    case 'get_watchlist': {
+      const { data } = await supabaseAdmin
+        .from('watchlists')
+        .select('token_mint, symbol, token_tier, auto_trade_allowed')
+        .order('symbol');
+      return JSON.stringify(
+        (data ?? []).map((w) => ({
+          symbol: w.symbol ?? findToken(w.token_mint)?.symbol ?? w.token_mint,
+          tier: w.token_tier,
+          autoTrade: w.auto_trade_allowed,
+        })),
+      );
+    }
+
+    case 'web_search': {
+      const query = args.query ?? '';
+      if (!query) return JSON.stringify({ error: 'No search query provided' });
+      try {
+        // DuckDuckGo Instant Answer API (no key required, privacy-friendly)
+        const encoded = encodeURIComponent(query);
+        const res = await fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await res.json();
+        const results = {
+          abstract: data.Abstract || null,
+          abstractSource: data.AbstractSource || null,
+          abstractURL: data.AbstractURL || null,
+          answer: data.Answer || null,
+          relatedTopics: (data.RelatedTopics ?? []).slice(0, 5).map(
+            (t: { Text?: string; FirstURL?: string }) => ({
+              text: t.Text ?? '',
+              url: t.FirstURL ?? '',
+            }),
+          ),
+        };
+        return JSON.stringify(results);
+      } catch {
+        return JSON.stringify({ error: 'Web search failed' });
+      }
+    }
+
+    case 'get_codebase_map': {
+      const tree = buildFileTree(PROJECT_ROOT);
+      return tree.join('\n');
+    }
+
+    case 'get_file_content': {
+      const filePath = args.path ?? '';
+      if (!filePath) return JSON.stringify({ error: 'No path provided' });
+      if (!isPathAllowed(filePath)) {
+        return JSON.stringify({ error: 'Path not allowed. Only source files in apps/, services/, packages/, supabase/, docs/, scripts/ are accessible.' });
+      }
+      try {
+        const fullPath = join(PROJECT_ROOT, filePath);
+        const content = readFileSync(fullPath, 'utf-8');
+        // Truncate very large files
+        const maxLen = 8000;
+        const truncated = content.length > maxLen
+          ? content.slice(0, maxLen) + `\n\n... [truncated at ${maxLen} chars, total: ${content.length}]`
+          : content;
+        return truncated;
+      } catch {
+        return JSON.stringify({ error: `File not found: ${filePath}` });
+      }
+    }
+
+    default:
+      return JSON.stringify({ error: `Unknown tool: ${name}` });
+  }
+}
+
+/* ─── Ollama health check ────────────────────────── */
+
+async function checkOllamaHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(`${OLLAMA_BASE}/api/tags`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/* ─── Chat handler ───────────────────────────────── */
+
+export async function POST(req: NextRequest) {
+  let body: { messages?: Array<{ role: string; content: string }>; mode?: AgentMode };
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(
+      JSON.stringify({ error: 'Invalid JSON' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  const mode: AgentMode = body.mode === 'dev' ? 'dev' : 'user';
+  const userMessages = (body.messages ?? []).slice(-20);
+
+  // Determine provider — try Ollama first, fallback to OpenAI
+  let provider = getProvider();
+  let providerLabel: string = provider;
+
+  if (provider === 'ollama') {
+    const ollamaUp = await checkOllamaHealth();
+    if (!ollamaUp) {
+      if (OPENAI_KEY) {
+        provider = 'openai';
+        providerLabel = 'openai-fallback';
+      } else {
+        return new Response(
+          JSON.stringify({
+            error: 'Ollama is not running. Start it with: ollama serve\nThen pull a model: ollama pull llama3.1',
+            provider: 'none',
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+    }
+  }
+
+  const client = createClient(provider);
+  const model = getModel(provider);
+  const systemPrompt = mode === 'dev' ? DEV_SYSTEM_PROMPT : USER_SYSTEM_PROMPT;
+  const tools = getToolsForMode(mode);
+
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: 'system', content: systemPrompt },
+    ...userMessages.map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content,
+    })),
+  ];
+
+  try {
+    // First pass: let the model decide if it needs tools
+    let response = await client.chat.completions.create({
+      model,
+      messages,
+      tools: tools.length > 0 ? tools : undefined,
+      tool_choice: tools.length > 0 ? 'auto' : undefined,
+      temperature: 0.3,
+      max_tokens: 1024,
+    });
+
+    let assistantMessage = response.choices[0]?.message;
+
+    // Tool call loop (max 3 rounds to prevent runaway)
+    let rounds = 0;
+    while (assistantMessage?.tool_calls && assistantMessage.tool_calls.length > 0 && rounds < 3) {
+      rounds++;
+      messages.push(assistantMessage);
+
+      for (const tc of assistantMessage.tool_calls) {
+        const fn = (tc as { function: { name: string; arguments: string }; id: string }).function;
+        let args: Record<string, string> = {};
+        try {
+          args = JSON.parse(fn.arguments || '{}');
+        } catch { /* empty args */ }
+        const result = await executeTool(fn.name, args);
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: result,
+        });
+      }
+
+      response = await client.chat.completions.create({
+        model,
+        messages,
+        tools: tools.length > 0 ? tools : undefined,
+        tool_choice: tools.length > 0 ? 'auto' : undefined,
+        temperature: 0.3,
+        max_tokens: 1024,
+      });
+
+      assistantMessage = response.choices[0]?.message;
+    }
+
+    const content = assistantMessage?.content ?? 'No response generated.';
+
+    return new Response(
+      JSON.stringify({ content, provider: providerLabel, model, mode }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    return new Response(
+      JSON.stringify({ error: message, provider: providerLabel, model }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+}
+
+/* ─── Status endpoint ────────────────────────────── */
+
+export async function GET() {
+  const ollamaUp = await checkOllamaHealth();
+  const hasOpenAI = !!OPENAI_KEY;
+
+  return new Response(
+    JSON.stringify({
+      ollama: { available: ollamaUp, base: OLLAMA_BASE, model: OLLAMA_MODEL },
+      openai: { available: hasOpenAI, model: OPENAI_MODEL },
+      activeProvider: ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none',
+    }),
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+}
