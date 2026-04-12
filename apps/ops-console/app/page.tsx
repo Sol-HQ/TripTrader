@@ -1,10 +1,18 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import SettingsPanel, { type SettingsData } from '@/components/SettingsPanel';
-import AutopilotPanel from '@/components/AutopilotPanel';
+import AutopilotPanel, { type BotLogEntry, type StrategySlot } from '@/components/AutopilotPanel';
+import PositionsPanel, { type Position } from '@/components/PositionsPanel';
 import EventLog, { type LogEntry } from '@/components/EventLog';
 import EmbedChart, { type ChartProvider } from '@/components/EmbedChart';
+import WalletPanel from '@/components/WalletPanel';
+import RuleBuilder from '@/components/RuleBuilder';
+import ToastContainer from '@/components/ToastContainer';
+import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
+import JupiterTerminal from '@/components/JupiterTerminal';
+import { requestNotificationPermission, showToast } from '@/lib/toast';
+import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import { KNOWN_TOKENS, findToken, shortMint, type TokenInfo } from '@/lib/tokens';
 
@@ -31,7 +39,7 @@ const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'] as const;
 type Timeframe = typeof TIMEFRAMES[number];
 
 const CHART_PROVIDERS: { key: ChartProvider; label: string }[] = [
-  { key: 'dexscreener', label: 'DexScrn' },
+  { key: 'birdeye', label: 'Birdeye' },
   { key: 'geckoterminal', label: 'Gecko' },
 ];
 
@@ -44,15 +52,18 @@ export default function TerminalPage() {
   const [timeframe, setTimeframe] = useState<Timeframe>('15m');
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [rules, setRules] = useState<Rule[]>([]);
+  const [positions, setPositions] = useState<Position[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [userAlerts, setUserAlerts] = useState<UserAlert[]>([]);
+  const [botLogs, setBotLogs] = useState<BotLogEntry[]>([]);
 
   // Chart provider
-  const [chartProvider, setChartProvider] = useState<ChartProvider>('dexscreener');
+  const [chartProvider, setChartProvider] = useState<ChartProvider>('birdeye');
 
   // Sidebar tabs
   const [sidebarTab, setSidebarTab] = useState<'info' | 'tokens' | 'trade'>('info');
   // Bottom tabs
-  const [bottomTab, setBottomTab] = useState<'settings' | 'autopilot' | 'logs'>('autopilot');
+  const [bottomTab, setBottomTab] = useState<'autopilot' | 'userpilot' | 'rules' | 'wallet' | 'positions' | 'settings' | 'logs'>('rules');
 
   // Per-token price tracking from Jupiter SSE (separate from chart iframe)
   const [prices, setPrices] = useState<Record<string, { price: number; change24h: number }>>({});
@@ -60,6 +71,60 @@ export default function TerminalPage() {
 
   // Clipboard copy feedback
   const [copied, setCopied] = useState(false);
+
+  // Wallet refresh counter — incremented after trades/transfers to trigger WalletPanel refetch
+  const [walletRefreshKey, setWalletRefreshKey] = useState(0);
+
+  // Previous price for rule evaluation
+  const prevPriceRef = useRef<number>(0);
+
+  // Strategies from AutopilotPanel (lifted for WalletPanel cross-reference)
+  const [liftedStrategies, setLiftedStrategies] = useState<StrategySlot[]>([]);
+
+  // Resizable bottom panel
+  const [bottomHeight, setBottomHeight] = useState(320);
+  const isDraggingRef = useRef(false);
+  const startYRef = useRef(0);
+  const startHeightRef = useRef(320);
+
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDraggingRef.current) return;
+      const delta = startYRef.current - e.clientY;
+      const next = Math.max(180, Math.min(window.innerHeight - 200, startHeightRef.current + delta));
+      setBottomHeight(next);
+    };
+    const handleMouseUp = () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      }
+    };
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
+  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+    isDraggingRef.current = true;
+    startYRef.current = e.clientY;
+    startHeightRef.current = bottomHeight;
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+  }, [bottomHeight]);
+
+  // Refs for rules/settings so the SSE callback always reads the latest values
+  // without restarting the EventSource connection
+  const rulesRef = useRef<Rule[]>(rules);
+  rulesRef.current = rules;
+  const settingsRef = useRef<SettingsData | null>(settings);
+  settingsRef.current = settings;
+  const strategiesRef = useRef<StrategySlot[]>(liftedStrategies);
+  strategiesRef.current = liftedStrategies;
 
   const addLog = useCallback((source: string, msg: string) => {
     const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -103,10 +168,22 @@ export default function TerminalPage() {
       const rData: Rule[] = await rRes.json();
       setRules(rData);
       addLog('system', `Loaded ${rData.length} active rule(s)`);
+
+      addLog('system', 'Loading positions...');
+      const pRes = await fetch('/api/positions');
+      const pData = await pRes.json();
+      const posArr: Position[] = Array.isArray(pData) ? pData : [];
+      setPositions(posArr);
+      addLog('system', `Loaded ${posArr.filter((p) => p.status === 'open').length} open position(s)`);
     })();
   }, [addLog]);
 
   /* ─── SSE live price stream from Jupiter ──────── */
+
+  // Request browser notification permission on mount
+  useEffect(() => {
+    requestNotificationPermission();
+  }, []);
 
   useEffect(() => {
     if (!activeMint) return;
@@ -118,6 +195,9 @@ export default function TerminalPage() {
       try {
         const tick = JSON.parse(ev.data) as { price: number; change24h: number | null; ts: number };
         setIsLive(true);
+        const prevPrice = prevPriceRef.current;
+        prevPriceRef.current = tick.price;
+
         setPrices((prev) => ({
           ...prev,
           [activeMint]: {
@@ -125,6 +205,132 @@ export default function TerminalPage() {
             change24h: tick.change24h ?? prev[activeMint]?.change24h ?? 0,
           },
         }));
+
+        // Evaluate rules on each price tick — cheap, no extra API calls
+        // Using refs to always read the latest rules/settings without reconnecting SSE
+        evaluateRules(
+          rulesRef.current.filter((r) => r.token_mint === activeMint) as EvalRule[],
+          {
+            currentPrice: tick.price,
+            previousPrice: prevPrice,
+            dryRun: settingsRef.current?.dry_run ?? true,
+            executionMode: settingsRef.current?.execution_mode ?? 'observe',
+            addLog,
+            addUserAlert: (alert) => {
+              setUserAlerts((prev) => [
+                ...prev.slice(-499),
+                { ...alert, id: Date.now(), ts: Date.now() },
+              ]);
+            },
+            addBotLog: (level, source, message) => {
+              setBotLogs((prev) => [
+                ...prev.slice(-499),
+                { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+              ]);
+            },
+            onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+            tokenSymbol: activeToken.symbol,
+          }
+        );
+
+        // Evaluate price ladders for active strategies on this token
+        const globalMode = settingsRef.current?.execution_mode ?? 'observe';
+        if (globalMode === 'autopilot') {
+          const matchingStrats = strategiesRef.current.filter(
+            (s) => s.armed && s.enabled && s.token_mint === activeMint && s.ladder_mode !== 'off' && s.ladder.length > 0
+          );
+          for (const strat of matchingStrats) {
+            evaluateLadder({
+              currentPrice: tick.price,
+              tokenMint: activeMint,
+              tokenSymbol: activeToken.symbol,
+              dryRun: settingsRef.current?.dry_run ?? true,
+              ladderMode: strat.ladder_mode,
+              activeStep: strat.ladder_active_step,
+              steps: strat.ladder.map((s) => ({
+                id: s.id,
+                action: s.action,
+                price: s.price,
+                amount_sol: s.amount_sol,
+                status: s.status,
+              })),
+              addLog,
+              addBotLog: (level, source, message) => {
+                setBotLogs((prev) => [
+                  ...prev.slice(-499),
+                  { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+                ]);
+              },
+              onStepFilled: (stepIdx, looped) => {
+                setLiftedStrategies((prev) => prev.map((s) => {
+                  if (s.id !== strat.id) return s;
+                  if (looped) {
+                    // Reset all steps for loop
+                    return {
+                      ...s,
+                      ladder_active_step: 0,
+                      ladder: s.ladder.map((st) => ({ ...st, status: 'pending' as const })),
+                    };
+                  }
+                  // Mark step filled, advance active step
+                  const updated = s.ladder.map((st, i) =>
+                    i === stepIdx ? { ...st, status: 'filled' as const } : st
+                  );
+                  return {
+                    ...s,
+                    ladder_active_step: stepIdx + 1,
+                    ladder: updated,
+                  };
+                }));
+              },
+              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+            });
+          }
+
+          // Evaluate strategy rules (parallel or sequential)
+          const ruleBotStrats = strategiesRef.current.filter(
+            (s) => s.armed && s.enabled && s.token_mint === activeMint && s.rules.length > 0
+          );
+          for (const strat of ruleBotStrats) {
+            evaluateStrategyRules({
+              currentPrice: tick.price,
+              previousPrice: prevPriceRef.current,
+              tokenMint: activeMint,
+              tokenSymbol: activeToken.symbol,
+              dryRun: settingsRef.current?.dry_run ?? true,
+              seqMode: strat.seq_mode ?? 'parallel',
+              strategyName: strat.name,
+              rules: strat.rules.map((r) => ({
+                id: r.id,
+                trigger: r.trigger,
+                action: r.action,
+                value: r.value,
+                amount_sol: r.amount_sol,
+                enabled: r.enabled,
+                status: r.status ?? 'pending',
+              })),
+              addLog,
+              addBotLog: (level, source, message) => {
+                setBotLogs((prev) => [
+                  ...prev.slice(-499),
+                  { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+                ]);
+              },
+              onRuleFilled: (ruleId) => {
+                setLiftedStrategies((prev) => prev.map((s) => {
+                  if (s.id !== strat.id) return s;
+                  return {
+                    ...s,
+                    rules: s.rules.map((r) =>
+                      r.id === ruleId ? { ...r, status: 'filled' as const, fired_at: Date.now() } : r
+                    ),
+                  };
+                }));
+              },
+              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+            });
+          }
+        }
       } catch { /* malformed event, skip */ }
     };
 
@@ -151,6 +357,21 @@ export default function TerminalPage() {
         (payload) => {
           const row = payload.new as { severity: string; title: string };
           addLog('alert', `[${row.severity}] ${row.title}`);
+          showToast(
+            row.severity === 'critical' || row.severity === 'error' ? 'alert' : 'warning',
+            row.title,
+          );
+          // Route incidents to bot log
+          setBotLogs((prev) => [
+            ...prev.slice(-499),
+            {
+              id: Date.now(),
+              ts: Date.now(),
+              level: row.severity === 'critical' ? 'error' : row.severity === 'error' ? 'error' : 'warn',
+              source: 'incident',
+              message: row.title,
+            },
+          ]);
         },
       )
       .subscribe();
@@ -170,6 +391,37 @@ export default function TerminalPage() {
     });
     addLog('system', `Setting updated: ${key}`);
   }, [addLog]);
+
+  /* ─── Rule CRUD handlers (shared by Rules tab + User Alerts) ── */
+
+  const handleCreateRule = useCallback(async (rule: { token_mint: string; trigger_type: string; threshold: string; mode: string; cooldown_ms: number }) => {
+    const res = await fetch('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rule),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error ?? 'Failed to create rule');
+    }
+    const newRule = await res.json();
+    setRules((prev) => [newRule, ...prev]);
+  }, []);
+
+  const handleDeleteRule = useCallback(async (ruleId: string) => {
+    await fetch(`/api/rules?id=${ruleId}`, { method: 'DELETE' });
+    setRules((prev) => prev.filter((r) => r.id !== ruleId));
+    addLog('rule', 'Deleted rule');
+  }, [addLog]);
+
+  const handleToggleRule = useCallback(async (ruleId: string, enabled: boolean) => {
+    await fetch('/api/rules', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: ruleId, enabled }),
+    });
+    setRules((prev) => prev.map((r) => r.id === ruleId ? { ...r, enabled } : r));
+  }, []);
 
   /* ─── Copy mint address ────────────────────────── */
 
@@ -193,7 +445,8 @@ export default function TerminalPage() {
   /* ─── Render ───────────────────────────────────── */
 
   return (
-    <div className="terminal-root">
+    <div className="terminal-root" style={{ '--bottom-h': `${bottomHeight}px` } as React.CSSProperties}>
+      <ToastContainer />
       {/* ── Header ──────────────────────────────── */}
       <header className="terminal-header">
         <div className="header-brand">
@@ -202,7 +455,7 @@ export default function TerminalPage() {
             <path d="M2 17l10 5 10-5" />
             <path d="M2 12l10 5 10-5" />
           </svg>
-          TripTrader
+          KnighTrader
         </div>
 
         {/* ── Token Selector: pill buttons for each known token ── */}
@@ -241,8 +494,8 @@ export default function TerminalPage() {
             <span className="status-dot green" /> Bot
           </span>
           <span className="status-label">
-            <span className={`status-dot ${settings?.execution_mode === 'auto' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
-            {settings?.execution_mode === 'auto' ? (settings?.dry_run ? 'Dry Run' : 'LIVE') : settings?.execution_mode ?? 'observe'}
+            <span className={`status-dot ${settings?.execution_mode === 'autopilot' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
+            {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Dry Run' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'ALERTING' : 'OBSERVING'}
           </span>
         </div>
       </header>
@@ -330,7 +583,7 @@ export default function TerminalPage() {
                 </div>
                 <div className="info-source-row">
                   <span className="info-source-label">Chart</span>
-                  <span className="info-source-value">{chartProvider === 'dexscreener' ? 'DexScreener' : 'GeckoTerminal'}</span>
+                  <span className="info-source-value">{chartProvider === 'birdeye' ? 'Birdeye' : 'GeckoTerminal'}</span>
                 </div>
                 <div className="info-source-row">
                   <span className="info-source-label">Execution</span>
@@ -406,37 +659,67 @@ export default function TerminalPage() {
 
           {/* ── Trade Tab ── */}
           {sidebarTab === 'trade' && (
-            <OrderPanel
-              dryRun={settings?.dry_run ?? true}
-              maxSize={settings?.max_trade_size_sol ?? 0.1}
-              slippage={settings?.slippage_bps ?? 50}
-              symbol={activeToken.symbol}
-              price={activePrice}
-              fmtPrice={fmtPrice}
-            />
+            <>
+              <JupiterTerminal inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} />
+              <div className="sidebar-trade-divider" />
+              <OrderPanel
+                dryRun={settings?.dry_run ?? true}
+                maxSize={settings?.max_trade_size_sol ?? 0.1}
+                slippage={settings?.slippage_bps ?? 50}
+                symbol={activeToken.symbol}
+                mint={activeMint}
+                price={activePrice}
+                fmtPrice={fmtPrice}
+                addLog={addLog}
+                onTradeExecuted={() => setWalletRefreshKey((k) => k + 1)}
+              />
+            </>
           )}
         </div>
       </div>
+
+      {/* ── Resize Handle ───────────────────── */}
+      <div
+        className={`resize-handle ${isDraggingRef.current ? 'dragging' : ''}`}
+        onMouseDown={handleResizeStart}
+        title="Drag to resize"
+      />
 
       {/* ── Bottom Panel ────────────────────────── */}
       <div className="terminal-bottom">
         <div className="bottom-tabs">
           <button className={`bottom-tab ${bottomTab === 'autopilot' ? 'active' : ''}`} onClick={() => setBottomTab('autopilot')}>
-            Agent Autopilot
+            Autopilot
+            {settings?.execution_mode === 'autopilot' && !settings?.dry_run && <span className="tab-badge tab-badge-live">LIVE</span>}
+          </button>
+          <button className={`bottom-tab ${bottomTab === 'userpilot' ? 'active' : ''}`} onClick={() => setBottomTab('userpilot')}>
+            User Pilot {userAlerts.length > 0 && <span className="tab-badge">{userAlerts.length}</span>}
+          </button>
+          <button className={`bottom-tab ${bottomTab === 'rules' ? 'active' : ''}`} onClick={() => setBottomTab('rules')}>
+            Rules ({rules.length})
+          </button>
+          <button className={`bottom-tab ${bottomTab === 'wallet' ? 'active' : ''}`} onClick={() => setBottomTab('wallet')}>
+            Wallet
+          </button>
+          <button className={`bottom-tab ${bottomTab === 'positions' ? 'active' : ''}`} onClick={() => setBottomTab('positions')}>
+            Positions ({(positions ?? []).filter((p) => p.status === 'open').length})
           </button>
           <button className={`bottom-tab ${bottomTab === 'settings' ? 'active' : ''}`} onClick={() => setBottomTab('settings')}>
-            Bot Settings
+            Settings
           </button>
           <button className={`bottom-tab ${bottomTab === 'logs' ? 'active' : ''}`} onClick={() => setBottomTab('logs')}>
             Event Log ({logs.length})
           </button>
         </div>
         <div className="bottom-content">
-          {bottomTab === 'autopilot' && (
+          {bottomTab === 'autopilot' && settings && (
             <AutopilotPanel
-              executionMode={settings?.execution_mode ?? 'observe'}
-              dryRun={settings?.dry_run ?? true}
+              executionMode={settings.execution_mode}
+              dryRun={settings.dry_run}
               rules={rules}
+              botLogs={botLogs}
+              settings={settings}
+              prices={prices}
               onModeChange={(mode) => {
                 setSettings((s) => s ? { ...s, execution_mode: mode } : s);
                 handleSettingSave('execution_mode', mode);
@@ -446,6 +729,39 @@ export default function TerminalPage() {
                 setSettings((s) => s ? { ...s, dry_run: next } : s);
                 handleSettingSave('dry_run', next);
               }}
+              onClearBotLogs={() => setBotLogs([])}
+              onSettingChange={(key, value) => {
+                setSettings((s) => s ? { ...s, [key]: value } : s);
+                handleSettingSave(key, value);
+              }}
+              onStrategiesChange={setLiftedStrategies}
+            />
+          )}
+          {bottomTab === 'rules' && (
+            <RuleBuilder
+              rules={rules}
+              activeMint={activeMint}
+              onRulesChange={setRules}
+              addLog={addLog}
+              armedStrategies={liftedStrategies.filter((s) => s.armed && s.enabled && s.rules.length > 0)}
+            />
+          )}
+          {bottomTab === 'wallet' && (
+            <WalletPanel prices={prices} refreshKey={walletRefreshKey} strategies={liftedStrategies} />
+          )}
+          {bottomTab === 'positions' && (
+            <PositionsPanel positions={positions} prices={prices} />
+          )}
+          {bottomTab === 'userpilot' && (
+            <UserAlertsPanel
+              alerts={userAlerts}
+              rules={rules}
+              activeMint={activeMint}
+              onClear={() => setUserAlerts([])}
+              onCreateRule={handleCreateRule}
+              onDeleteRule={handleDeleteRule}
+              onToggleRule={handleToggleRule}
+              addLog={addLog}
             />
           )}
           {bottomTab === 'settings' && settings && (
@@ -460,20 +776,133 @@ export default function TerminalPage() {
   );
 }
 
-/* ─── Order Panel (inline) ───────────────────────── */
+/* ─── Order Panel (real Jupiter quotes + execution) ── */
 
-function OrderPanel({ dryRun, maxSize, slippage, symbol, price, fmtPrice }: {
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+interface QuoteResult {
+  inputMint: string;
+  outputMint: string;
+  inAmount: string;
+  outAmount: string;
+  priceImpactPct: string;
+  slippageBps: number;
+}
+
+function OrderPanel({ dryRun, maxSize, slippage, symbol, mint, price, fmtPrice, addLog, onTradeExecuted }: {
   dryRun: boolean;
   maxSize: number;
   slippage: number;
   symbol: string;
+  mint: string;
   price: number;
   fmtPrice: (p: number) => string;
+  addLog: (source: string, msg: string) => void;
+  onTradeExecuted?: () => void;
 }) {
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   const [amount, setAmount] = useState('');
+  const [quoting, setQuoting] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  const [quote, setQuote] = useState<QuoteResult | null>(null);
+  const [lastResult, setLastResult] = useState<{ status: string; message?: string } | null>(null);
 
-  const estimatedValue = Number(amount) * price;
+  const amountNum = Number(amount);
+  const estimatedValue = amountNum * price;
+
+  // Determine input/output mints based on side
+  // When active token IS SOL, trade against USDC instead of SOL↔SOL
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const quoteMint = mint === SOL_MINT ? USDC_MINT : mint;
+  const inputMint = side === 'buy' ? SOL_MINT : quoteMint;
+  const outputMint = side === 'buy' ? quoteMint : SOL_MINT;
+
+  // Get token info for display
+  const inputToken = findToken(inputMint);
+  const outputToken = findToken(outputMint);
+  const inputDecimals = inputToken?.decimals ?? 9;
+
+  const handleGetQuote = useCallback(async () => {
+    if (amountNum <= 0) return;
+    setQuoting(true);
+    setQuote(null);
+    setLastResult(null);
+
+    try {
+      const lamports = Math.floor(amountNum * Math.pow(10, inputDecimals));
+      const res = await fetch(
+        `/api/jupiter/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${lamports}&slippageBps=${slippage}`
+      );
+      const data = await res.json();
+      if (data.error) {
+        addLog('error', `Quote failed: ${data.error}`);
+        return;
+      }
+      setQuote({
+        inputMint: data.inputMint,
+        outputMint: data.outputMint,
+        inAmount: data.inAmount,
+        outAmount: data.outAmount,
+        priceImpactPct: data.priceImpactPct,
+        slippageBps: data.slippageBps,
+      });
+      const outDecimals = outputToken?.decimals ?? 9;
+      const outAmount = Number(data.outAmount) / Math.pow(10, outDecimals);
+      addLog('jupiter', `Quote: ${amountNum} ${inputToken?.symbol} → ${outAmount.toFixed(6)} ${outputToken?.symbol} (impact: ${data.priceImpactPct}%)`);
+    } catch {
+      addLog('error', 'Failed to fetch Jupiter quote');
+    } finally {
+      setQuoting(false);
+    }
+  }, [amountNum, inputMint, outputMint, inputDecimals, slippage, addLog, inputToken?.symbol, outputToken?.symbol, outputToken?.decimals]);
+
+  const handleExecute = useCallback(async () => {
+    if (amountNum <= 0) return;
+    setExecuting(true);
+    setLastResult(null);
+
+    try {
+      const lamports = Math.floor(amountNum * Math.pow(10, inputDecimals));
+      const res = await fetch('/api/trade/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inputMint,
+          outputMint,
+          amountLamports: String(lamports),
+          slippageBps: slippage,
+          side,
+          dryRun,
+          botSign: !dryRun,
+        }),
+      });
+      const data = await res.json();
+      setLastResult({ status: data.status, message: data.message });
+
+      if (data.status === 'simulated') {
+        const outDecimals = outputToken?.decimals ?? 9;
+        const outAmount = Number(data.quote?.outAmount ?? 0) / Math.pow(10, outDecimals);
+        addLog('jupiter', `DRY RUN: ${side.toUpperCase()} ${amountNum} ${inputToken?.symbol} → ${outAmount.toFixed(6)} ${outputToken?.symbol}`);
+      } else if (data.status === 'confirmed') {
+        const outDecimals = outputToken?.decimals ?? 9;
+        const outAmount = Number(data.quote?.outAmount ?? 0) / Math.pow(10, outDecimals);
+        addLog('jupiter', `EXECUTED: ${side.toUpperCase()} ${amountNum} ${inputToken?.symbol} → ${outAmount.toFixed(6)} ${outputToken?.symbol} | tx: ${data.signature}`);
+        onTradeExecuted?.();
+      } else if (data.status === 'awaiting_signature') {
+        addLog('jupiter', `LIVE: Swap transaction built — awaiting wallet signature`);
+        onTradeExecuted?.();
+      } else {
+        addLog('error', `Trade result: ${data.error ?? data.status}`);
+      }
+    } catch {
+      addLog('error', 'Failed to execute trade');
+    } finally {
+      setExecuting(false);
+    }
+  }, [amountNum, inputMint, outputMint, inputDecimals, slippage, side, dryRun, addLog, inputToken?.symbol, outputToken?.symbol, outputToken?.decimals, onTradeExecuted, onTradeExecuted]);
+
+  const outDecimals = outputToken?.decimals ?? 9;
+  const quoteOutAmount = quote ? Number(quote.outAmount) / Math.pow(10, outDecimals) : 0;
 
   return (
     <div className="order-panel">
@@ -483,27 +912,53 @@ function OrderPanel({ dryRun, maxSize, slippage, symbol, price, fmtPrice }: {
       </div>
 
       <div className="order-side-toggle">
-        <button className={`order-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => setSide('buy')}>Buy</button>
-        <button className={`order-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => setSide('sell')}>Sell</button>
+        <button className={`order-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => { setSide('buy'); setQuote(null); }}>Buy</button>
+        <button className={`order-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => { setSide('sell'); setQuote(null); }}>Sell</button>
       </div>
 
       <div className="order-input-group">
-        <span className="order-input-label">Amount (SOL)</span>
+        <span className="order-input-label">
+          Amount ({side === 'buy' ? 'SOL' : symbol})
+        </span>
         <input
           className="order-input"
           type="number"
           min={0}
-          max={maxSize}
-          step={0.01}
-          placeholder={`Max: ${maxSize}`}
+          max={side === 'buy' ? maxSize : undefined}
+          step={0.001}
+          placeholder={side === 'buy' ? `Max: ${maxSize} SOL` : `Amount of ${symbol}`}
           value={amount}
-          onChange={(e) => setAmount(e.target.value)}
+          onChange={(e) => { setAmount(e.target.value); setQuote(null); }}
         />
       </div>
 
-      {Number(amount) > 0 && price > 0 && (
+      {amountNum > 0 && price > 0 && !quote && (
         <div className="order-estimate">
-          ≈ ${fmtPrice(estimatedValue)} USD
+          ≈ ${fmtPrice(estimatedValue)} USD (estimate)
+        </div>
+      )}
+
+      {/* Quote Result */}
+      {quote && (
+        <div className="order-quote-result">
+          <div className="order-quote-row">
+            <span>You {side === 'buy' ? 'pay' : 'sell'}</span>
+            <span>{amountNum} {inputToken?.symbol}</span>
+          </div>
+          <div className="order-quote-row">
+            <span>You receive</span>
+            <span className="order-quote-receive">{quoteOutAmount.toFixed(6)} {outputToken?.symbol}</span>
+          </div>
+          <div className="order-quote-row">
+            <span>Price Impact</span>
+            <span className={Number(quote.priceImpactPct) > 1 ? 'order-quote-warning' : ''}>
+              {Number(quote.priceImpactPct).toFixed(4)}%
+            </span>
+          </div>
+          <div className="order-quote-row">
+            <span>Slippage</span>
+            <span>{(quote.slippageBps / 100).toFixed(1)}%</span>
+          </div>
         </div>
       )}
 
@@ -520,16 +975,33 @@ function OrderPanel({ dryRun, maxSize, slippage, symbol, price, fmtPrice }: {
 
       {dryRun && (
         <div className="order-dry-run-notice">
-          Dry Run mode — no real trades will execute
+          DRY RUN — quotes are real, no transactions are sent
         </div>
       )}
 
-      <button
-        className={`order-submit ${side}`}
-        disabled={!amount || Number(amount) <= 0}
-      >
-        {dryRun ? `Simulate ${side.toUpperCase()}` : side.toUpperCase()} {symbol}
-      </button>
+      {lastResult && (
+        <div className={`order-result-notice ${lastResult.status === 'simulated' ? 'success' : ''}`}>
+          {lastResult.message ?? `Status: ${lastResult.status}`}
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="order-actions">
+        <button
+          className="order-quote-btn"
+          disabled={!amount || amountNum <= 0 || quoting}
+          onClick={handleGetQuote}
+        >
+          {quoting ? 'Quoting...' : 'Get Quote'}
+        </button>
+        <button
+          className={`order-submit ${side}`}
+          disabled={!amount || amountNum <= 0 || executing}
+          onClick={handleExecute}
+        >
+          {executing ? 'Executing...' : dryRun ? `Simulate ${side.toUpperCase()}` : `${side.toUpperCase()} ${symbol}`}
+        </button>
+      </div>
     </div>
   );
 }

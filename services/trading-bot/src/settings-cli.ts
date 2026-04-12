@@ -265,7 +265,7 @@ async function main() {
   const supabase = createClient(supabaseUrl, supabaseKey);
   const settings = await loadSettings(supabase);
 
-  console.log('\n  Solana Trading Agent — Settings Dashboard');
+  console.log('\n  KnighTrader — Settings Dashboard');
   printDivider();
   console.log(formatSettingsTable(settings));
   printApiLimitsDashboard(settings);

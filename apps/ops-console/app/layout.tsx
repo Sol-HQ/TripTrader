@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'TripTrader — Ops Console',
-  description: 'Solana trading agent dashboard',
+  title: 'KnighTrader by I.o.',
+  description: 'KnighTrader — Solana trading terminal by I.o.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

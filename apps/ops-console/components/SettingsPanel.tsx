@@ -8,17 +8,27 @@ export interface SettingsData {
   supabase_plan: string;
   helius_rps_override: number | null;
   jupiter_rps_override: number | null;
-  credit_warn_threshold: number;
-  credit_stop_threshold: number;
   retention_hours: number;
-  candle_flush_interval_ms: number;
   jupiter_price_poll_ms: number;
   helius_health_poll_ms: number;
   execution_mode: string;
   dry_run: boolean;
+  network: string;
   max_trade_size_sol: number;
   slippage_bps: number;
   log_level: string;
+  // ── Expanded trading config ──
+  stop_loss_pct: number;
+  take_profit_pct: number;
+  trailing_stop_pct: number;
+  max_open_positions: number;
+  min_sol_reserve: number;
+  buy_cooldown_ms: number;
+  sell_cooldown_ms: number;
+  consecutive_logic: boolean;
+  dca_enabled: boolean;
+  dca_interval_ms: number;
+  dca_amount_sol: number;
 }
 
 interface Props {
@@ -27,179 +37,187 @@ interface Props {
 }
 
 export default function SettingsPanel({ settings, onSave }: Props) {
-  const [local, setLocal] = useState<SettingsData>(settings);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const update = (key: keyof SettingsData, value: unknown) => {
-    setLocal((prev) => ({ ...prev, [key]: value }));
     onSave(key, value);
   };
 
   return (
-    <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
-      {/* Plan Tiers */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Plan Tiers</div>
-        {([
-          ['helius_plan', 'Helius', ['free', 'developer', 'business', 'professional']],
-          ['jupiter_plan', 'Jupiter', ['basic', 'paid']],
-          ['supabase_plan', 'Supabase', ['free', 'pro', 'team', 'enterprise']],
-        ] as const).map(([key, label, opts]) => (
-          <div className="setting-row" key={key} style={{ marginBottom: 4 }}>
-            <span className="setting-key">{label}</span>
-            <select
-              className="setting-select"
-              value={local[key] as string}
-              onChange={(e) => update(key, e.target.value)}
-            >
-              {opts.map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-          </div>
-        ))}
-      </div>
-
-      {/* Rate Limits */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Rate Limits (RPS Override)</div>
-        {([
-          ['helius_rps_override', 'Helius'],
-          ['jupiter_rps_override', 'Jupiter'],
-        ] as const).map(([key, label]) => (
-          <div className="setting-row" key={key} style={{ marginBottom: 4 }}>
-            <span className="setting-key">{label}</span>
-            <input
-              className="setting-input"
-              type="number"
-              min={0}
-              placeholder="auto"
-              value={local[key] ?? ''}
-              onChange={(e) => update(key, e.target.value === '' ? null : Number(e.target.value))}
-            />
-          </div>
-        ))}
-      </div>
-
-      {/* Credit Safety */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Credit Safety</div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Warn at</span>
-          <input
-            className="setting-input"
-            type="number"
-            min={0} max={1} step={0.05}
-            value={local.credit_warn_threshold}
-            onChange={(e) => update('credit_warn_threshold', Number(e.target.value))}
-          />
+    <div className="settings-grid">
+      {/* ── Live Status Dashboard ─────────────── */}
+      <div className="settings-section">
+        <div className="settings-section-title">Live Status</div>
+        <div className="setting-row">
+          <span className="setting-key">Execution Mode</span>
+          <span className={`badge ${settings.execution_mode}`}>{settings.execution_mode.toUpperCase()}</span>
         </div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Hard-stop at</span>
-          <input
-            className="setting-input"
-            type="number"
-            min={0} max={1} step={0.05}
-            value={local.credit_stop_threshold}
-            onChange={(e) => update('credit_stop_threshold', Number(e.target.value))}
-          />
+        <div className="setting-row">
+          <span className="setting-key">Trading</span>
+          <span className={`badge ${settings.dry_run ? 'alert' : 'autopilot'}`}>
+            {settings.dry_run ? 'DRY RUN' : 'LIVE'}
+          </span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">Network</span>
+          <select
+            className="setting-select setting-select-compact"
+            title="Solana network — devnet for testing, mainnet for real trades"
+            value={settings.network ?? 'mainnet'}
+            onChange={(e) => onSave('network', e.target.value)}
+          >
+            <option value="mainnet">Mainnet-Beta</option>
+            <option value="devnet">Devnet (testing)</option>
+          </select>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">Max Trade Size</span>
+          <span className="setting-value">{settings.max_trade_size_sol} SOL</span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">Slippage</span>
+          <span className="setting-value">{(settings.slippage_bps / 100).toFixed(2)}%</span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">SOL Reserve</span>
+          <span className="setting-value">{settings.min_sol_reserve ?? 0.05} SOL</span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Global Max Positions
+            <span className="setting-tip" title="Total max open positions across ALL strategies combined. Each strategy also has its own per-strategy limit in Config.">ⓘ</span>
+          </span>
+          <input className="setting-input setting-input-sm" type="number" min={1} max={20} step={1}
+            title="Global max open positions across all strategies"
+            value={settings.max_open_positions ?? 3}
+            onChange={(e) => onSave('max_open_positions', Number(e.target.value))} />
         </div>
       </div>
 
-      {/* Polling Intervals */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Polling Intervals</div>
-        {([
-          ['jupiter_price_poll_ms', 'Jupiter Price', 'ms'],
-          ['helius_health_poll_ms', 'Helius Health', 'ms'],
-          ['candle_flush_interval_ms', 'Candle Flush', 'ms'],
-        ] as const).map(([key, label, unit]) => (
-          <div className="setting-row" key={key} style={{ marginBottom: 4 }}>
-            <span className="setting-key">{label}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <input
-                className="setting-input"
-                type="number"
-                min={1000}
-                value={local[key] as number}
-                onChange={(e) => update(key, Number(e.target.value))}
-              />
-              <span className="setting-key" style={{ fontSize: 10 }}>{unit}</span>
+      {/* ── Risk Summary ─────────────── */}
+      <div className="settings-section">
+        <div className="settings-section-title">Risk Profile</div>
+        {(settings.stop_loss_pct ?? 0) > 0 ? (
+          <div className="setting-row">
+            <span className="setting-key">Stop Loss</span>
+            <span className="setting-value setting-value-red">{settings.stop_loss_pct}%</span>
+          </div>
+        ) : (
+          <div className="setting-row">
+            <span className="setting-key">Stop Loss</span>
+            <span className="setting-value dim">OFF</span>
+          </div>
+        )}
+        {(settings.take_profit_pct ?? 0) > 0 ? (
+          <div className="setting-row">
+            <span className="setting-key">Take Profit</span>
+            <span className="setting-value setting-value-green">{settings.take_profit_pct}%</span>
+          </div>
+        ) : (
+          <div className="setting-row">
+            <span className="setting-key">Take Profit</span>
+            <span className="setting-value dim">OFF</span>
+          </div>
+        )}
+        {(settings.trailing_stop_pct ?? 0) > 0 ? (
+          <div className="setting-row">
+            <span className="setting-key">Trailing Stop</span>
+            <span className="setting-value">{settings.trailing_stop_pct}%</span>
+          </div>
+        ) : (
+          <div className="setting-row">
+            <span className="setting-key">Trailing Stop</span>
+            <span className="setting-value dim">OFF</span>
+          </div>
+        )}
+        <div className="setting-row">
+          <span className="setting-key">Sequence Discipline</span>
+          <span className={`badge ${settings.consecutive_logic ? 'alert' : 'observe'}`}>
+            {settings.consecutive_logic ? 'ENFORCED' : 'OFF'}
+          </span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">DCA</span>
+          <span className={`badge ${settings.dca_enabled ? 'alert' : 'observe'}`}>
+            {settings.dca_enabled ? `ON · ${(settings.dca_amount_sol ?? 0.01)} SOL / ${Math.floor((settings.dca_interval_ms ?? 60000) / 60000)}min` : 'OFF'}
+          </span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">Buy Cooldown</span>
+          <span className="setting-value">{Math.floor((settings.buy_cooldown_ms ?? 5000) / 1000)}s</span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">Sell Cooldown</span>
+          <span className="setting-value">{Math.floor((settings.sell_cooldown_ms ?? 5000) / 1000)}s</span>
+        </div>
+      </div>
+
+      {/* ── Advanced / Integrations (collapsible) ── */}
+      <div className="settings-section">
+        <button
+          className="settings-section-title settings-advanced-toggle"
+          onClick={() => setShowAdvanced(!showAdvanced)}
+        >
+          Advanced & Integrations {showAdvanced ? '▾' : '▸'}
+        </button>
+
+        {showAdvanced && (
+          <>
+            <div className="setting-row">
+              <span className="setting-key">Log Level</span>
+              <select
+                className="setting-select"
+                title="Log verbosity level"
+                value={settings.log_level}
+                onChange={(e) => update('log_level', e.target.value)}
+              >
+                <option value="debug">Debug</option>
+                <option value="info">Info</option>
+                <option value="warn">Warn</option>
+                <option value="error">Error</option>
+              </select>
             </div>
-          </div>
-        ))}
-      </div>
 
-      {/* Execution */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Execution</div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Mode</span>
-          <select
-            className="setting-select"
-            value={local.execution_mode}
-            onChange={(e) => update('execution_mode', e.target.value)}
-          >
-            <option value="observe">Observe</option>
-            <option value="alert">Alert</option>
-            <option value="auto">Auto</option>
-          </select>
-        </div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Dry Run</span>
-          <div
-            className={`setting-toggle ${local.dry_run ? 'on' : ''}`}
-            onClick={() => update('dry_run', !local.dry_run)}
-          />
-        </div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Max Trade (SOL)</span>
-          <input
-            className="setting-input"
-            type="number"
-            min={0} step={0.01}
-            value={local.max_trade_size_sol}
-            onChange={(e) => update('max_trade_size_sol', Number(e.target.value))}
-          />
-        </div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Slippage (bps)</span>
-          <input
-            className="setting-input"
-            type="number"
-            min={1} max={1000}
-            value={local.slippage_bps}
-            onChange={(e) => update('slippage_bps', Number(e.target.value))}
-          />
-        </div>
-      </div>
+            <div className="setting-row">
+              <span className="setting-key">Retention</span>
+              <div className="setting-input-group">
+                <input
+                  className="setting-input"
+                  type="number"
+                  title="Data retention in hours"
+                  min={1}
+                  value={settings.retention_hours}
+                  onChange={(e) => update('retention_hours', Number(e.target.value))}
+                />
+                <span className="setting-unit">hrs</span>
+              </div>
+            </div>
 
-      {/* Data & Logging */}
-      <div className="settings-section" style={{ minWidth: 200 }}>
-        <div className="settings-section-title">Data & Logging</div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Retention</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input
-              className="setting-input"
-              type="number"
-              min={1}
-              value={local.retention_hours}
-              onChange={(e) => update('retention_hours', Number(e.target.value))}
-            />
-            <span className="setting-key" style={{ fontSize: 10 }}>hrs</span>
-          </div>
-        </div>
-        <div className="setting-row" style={{ marginBottom: 4 }}>
-          <span className="setting-key">Log Level</span>
-          <select
-            className="setting-select"
-            value={local.log_level}
-            onChange={(e) => update('log_level', e.target.value)}
-          >
-            <option value="debug">Debug</option>
-            <option value="info">Info</option>
-            <option value="warn">Warn</option>
-            <option value="error">Error</option>
-          </select>
-        </div>
+            <div className="settings-sub-label">Infrastructure</div>
+            <div className="setting-row">
+              <span className="setting-key">Helius</span>
+              <span className="setting-value-label">{settings.helius_plan}</span>
+            </div>
+            <div className="setting-row">
+              <span className="setting-key">Jupiter</span>
+              <span className="setting-value-label">{settings.jupiter_plan}</span>
+            </div>
+            <div className="setting-row">
+              <span className="setting-key">Supabase</span>
+              <span className="setting-value-label">{settings.supabase_plan}</span>
+            </div>
+
+            <div className="settings-sub-label">Price Stream</div>
+            <div className="setting-row">
+              <span className="setting-key">Jupiter Poll</span>
+              <span className="setting-value">{settings.jupiter_price_poll_ms}ms</span>
+            </div>
+            <div className="setting-row">
+              <span className="setting-key">Helius Health</span>
+              <span className="setting-value">{settings.helius_health_poll_ms}ms</span>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

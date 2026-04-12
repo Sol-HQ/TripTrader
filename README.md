@@ -1,4 +1,4 @@
-# Solana Trading Agent Stack
+# KnighTrader by I.o.
 
 A VS Code-ready repository scaffold for a **real-time Solana trading assistant and optional execution bot** using:
 

@@ -13,6 +13,7 @@ export interface TokenInfo {
   decimals: number;
   /** Used for chart iframe embeds on GeckoTerminal */
   coingeckoId: string;
+
 }
 
 /**
@@ -28,11 +29,46 @@ export const KNOWN_TOKENS: TokenInfo[] = [
     coingeckoId: 'solana',
   },
   {
+    mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+    coingeckoId: 'usd-coin',
+  },
+  {
     mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
     symbol: 'JUP',
     name: 'Jupiter',
     decimals: 6,
     coingeckoId: 'jupiter-exchange-solana',
+  },
+  {
+    mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+    symbol: 'BONK',
+    name: 'Bonk',
+    decimals: 5,
+    coingeckoId: 'bonk',
+  },
+  {
+    mint: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof',
+    symbol: 'RENDER',
+    name: 'Render',
+    decimals: 8,
+    coingeckoId: 'render-token',
+  },
+  {
+    mint: 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
+    symbol: 'JTO',
+    name: 'Jito',
+    decimals: 9,
+    coingeckoId: 'jito-governance-token',
+  },
+  {
+    mint: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+    symbol: 'PYTH',
+    name: 'Pyth Network',
+    decimals: 6,
+    coingeckoId: 'pyth-network',
   },
 ];
 

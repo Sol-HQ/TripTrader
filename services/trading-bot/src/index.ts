@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   await acquireInstanceLock();
 
   console.log('═══════════════════════════════════════');
-  console.log('  Solana Trading Bot — Starting');
+  console.log('  KnighTrader Bot — Starting');
   console.log('═══════════════════════════════════════');
 
   // ── 1. Config ────────────────────────────────────────────────

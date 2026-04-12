@@ -1,0 +1,267 @@
+/**
+ * wallet-manager.ts — Server-side only wallet management.
+ *
+ * SECURITY MODEL:
+ *   - Private key loaded from env var, NEVER sent to client.
+ *   - All signing happens server-side in API routes.
+ *   - Funding wallet is just a watched address (read-only).
+ *   - Cold wallet is just a destination address (send-only target).
+ *   - Trading wallet Keypair is cached in memory (singleton).
+ */
+
+import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
+
+// ── RPC Connection (singleton) ──────────────────────────────────
+
+let _connection: Connection | null = null;
+
+export function getConnection(): Connection {
+  if (!_connection) {
+    const url =
+      process.env.HELIUS_RPC_URL ??
+      process.env.SOLANA_RPC_URL ??
+      'https://api.mainnet-beta.solana.com';
+    _connection = new Connection(url, 'confirmed');
+  }
+  return _connection;
+}
+
+// ── Trading Wallet (hot wallet — has private key) ───────────────
+
+let _tradingKeypair: Keypair | null = null;
+
+export function getTradingKeypair(): Keypair {
+  if (!_tradingKeypair) {
+    const pk = process.env.TRADING_WALLET_PRIVATE_KEY;
+    if (!pk) {
+      throw new Error(
+        'TRADING_WALLET_PRIVATE_KEY not set in .env.local. ' +
+        'Run: npx ts-node --esm scripts/generate-wallet.ts',
+      );
+    }
+    try {
+      const decoded = bs58.decode(pk);
+      _tradingKeypair = Keypair.fromSecretKey(decoded);
+    } catch {
+      throw new Error('TRADING_WALLET_PRIVATE_KEY is not valid base58');
+    }
+  }
+  return _tradingKeypair;
+}
+
+export function getTradingPublicKey(): string {
+  return getTradingKeypair().publicKey.toBase58();
+}
+
+// ── Funding Wallet (has optional private key for deposits → trading) ──
+
+let _fundingKeypair: Keypair | null = null;
+
+export function getFundingKeypair(): Keypair | null {
+  if (_fundingKeypair) return _fundingKeypair;
+  const pk = process.env.FUNDING_WALLET_PRIVATE_KEY;
+  if (!pk) return null;
+  try {
+    _fundingKeypair = Keypair.fromSecretKey(bs58.decode(pk));
+    return _fundingKeypair;
+  } catch {
+    return null;
+  }
+}
+
+export function getFundingAddress(): string | null {
+  // Prefer deriving from private key, fall back to address-only env var
+  const kp = getFundingKeypair();
+  if (kp) return kp.publicKey.toBase58();
+  return process.env.FUNDING_WALLET_ADDRESS || null;
+}
+
+// ── Cold Wallet / Treasury (destination only) ───────────────────
+
+export function getColdWalletAddress(): string | null {
+  return process.env.COLD_WALLET_ADDRESS || null;
+}
+
+// ── Balance Fetching ────────────────────────────────────────────
+
+export interface WalletBalance {
+  address: string;
+  role: 'trading' | 'funding' | 'cold';
+  solLamports: number;
+  solBalance: number;
+  tokens: TokenBalance[];
+  totalTokenAccounts: number;
+}
+
+export interface TokenBalance {
+  mint: string;
+  amount: string;
+  decimals: number;
+  uiAmount: number;
+}
+
+export async function fetchWalletBalance(
+  address: string,
+  role: 'trading' | 'funding' | 'cold',
+): Promise<WalletBalance> {
+  const conn = getConnection();
+  const pubkey = new PublicKey(address);
+
+  // SOL balance
+  const solLamports = await conn.getBalance(pubkey);
+
+  // SPL token accounts
+  const tokenAccounts = await conn.getParsedTokenAccountsByOwner(pubkey, {
+    programId: new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
+  });
+
+  const tokens: TokenBalance[] = [];
+  for (const acct of tokenAccounts.value) {
+    const info = acct.account.data.parsed?.info;
+    if (!info) continue;
+    const uiAmount: number = info.tokenAmount?.uiAmount ?? 0;
+    if (uiAmount > 0) {
+      tokens.push({
+        mint: info.mint,
+        amount: info.tokenAmount?.amount ?? '0',
+        decimals: info.tokenAmount?.decimals ?? 0,
+        uiAmount,
+      });
+    }
+  }
+
+  return {
+    address,
+    role,
+    solLamports,
+    solBalance: solLamports / LAMPORTS_PER_SOL,
+    tokens,
+    totalTokenAccounts: tokens.length,
+  };
+}
+
+/**
+ * Fetch balances for all configured wallets.
+ * Skips wallets that aren't configured.
+ */
+export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
+  const results: WalletBalance[] = [];
+  const fetches: Promise<void>[] = [];
+
+  // Trading wallet (always available if key is set)
+  try {
+    const tradingAddr = getTradingPublicKey();
+    fetches.push(
+      fetchWalletBalance(tradingAddr, 'trading').then((b) => { results.push(b); }),
+    );
+  } catch {
+    // Key not configured — skip
+  }
+
+  // Funding wallet
+  const fundingAddr = getFundingAddress();
+  if (fundingAddr) {
+    fetches.push(
+      fetchWalletBalance(fundingAddr, 'funding').then((b) => { results.push(b); }),
+    );
+  }
+
+  // Cold wallet
+  const coldAddr = getColdWalletAddress();
+  if (coldAddr) {
+    fetches.push(
+      fetchWalletBalance(coldAddr, 'cold').then((b) => { results.push(b); }),
+    );
+  }
+
+  await Promise.allSettled(fetches);
+
+  // Sort: funding → trading → cold
+  const order = { funding: 0, trading: 1, cold: 2 };
+  results.sort((a, b) => order[a.role] - order[b.role]);
+
+  return results;
+}
+
+// ── Transaction Signing ─────────────────────────────────────────
+
+/**
+ * Sign a versioned transaction with the trading wallet keypair.
+ * Used for Jupiter swap execution.
+ */
+export function signTransaction(tx: VersionedTransaction): VersionedTransaction {
+  const keypair = getTradingKeypair();
+  tx.sign([keypair]);
+  return tx;
+}
+
+/**
+ * Sign and send a versioned transaction.
+ * Returns the transaction signature.
+ */
+export async function signAndSendTransaction(
+  serializedTx: string,
+): Promise<{ signature: string; slot: number }> {
+  const conn = getConnection();
+  const keypair = getTradingKeypair();
+
+  // Deserialize the transaction from base64
+  const txBuffer = Buffer.from(serializedTx, 'base64');
+  const tx = VersionedTransaction.deserialize(txBuffer);
+
+  // Sign with trading wallet
+  tx.sign([keypair]);
+
+  // Send with confirmation
+  const signature = await conn.sendTransaction(tx, {
+    skipPreflight: false,
+    maxRetries: 3,
+  });
+
+  // Wait for confirmation
+  const latestBlockhash = await conn.getLatestBlockhash();
+  const confirmation = await conn.confirmTransaction({
+    signature,
+    blockhash: latestBlockhash.blockhash,
+    lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+  });
+
+  if (confirmation.value.err) {
+    throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+  }
+
+  return { signature, slot: confirmation.context.slot };
+}
+
+// ── Wallet Config Summary (safe for client) ─────────────────────
+
+export interface WalletConfig {
+  tradingAddress: string | null;
+  fundingAddress: string | null;
+  coldAddress: string | null;
+  tradingKeyConfigured: boolean;
+  fundingKeyConfigured: boolean;
+}
+
+export function getWalletConfig(): WalletConfig {
+  let tradingAddress: string | null = null;
+  let tradingKeyConfigured = false;
+
+  try {
+    tradingAddress = getTradingPublicKey();
+    tradingKeyConfigured = true;
+  } catch {
+    // Not configured
+  }
+
+  const fundingKp = getFundingKeypair();
+
+  return {
+    tradingAddress,
+    fundingAddress: getFundingAddress(),
+    coldAddress: getColdWalletAddress(),
+    tradingKeyConfigured,
+    fundingKeyConfigured: !!fundingKp,
+  };
+}

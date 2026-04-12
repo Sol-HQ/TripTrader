@@ -8,7 +8,9 @@
     "start": "next start --port 3100"
   },
   "dependencies": {
+    "@solana/web3.js": "^1.98.4",
     "@supabase/supabase-js": "^2.49.0",
+    "bs58": "^6.0.0",
     "next": "^15.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
