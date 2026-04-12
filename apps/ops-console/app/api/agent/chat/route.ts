@@ -79,7 +79,14 @@ BEHAVIOR RULES:
 7. Format prices properly: SOL >=1 → 2 decimals, <1 → 6 decimals, <0.01 → 8 decimals.
 8. Use the token symbol (SOL, JUP, BONK) not the mint address when possible.
 9. NEVER discuss code, files, functions, APIs, or internal architecture. You are the user-facing copilot.
-10. If asked about how the bot works internally, explain in user-friendly terms only.`;
+10. If asked about how the bot works internally, explain in user-friendly terms only.
+
+MEMORY RULES:
+11. You have persistent long-term memory. Use save_memory to remember important facts the user tells you.
+12. Before answering questions about past decisions or preferences, use recall_memory to check what you know.
+13. Save user preferences (risk tolerance, favorite tokens, trading style) with high importance.
+14. Save market insights and trading lessons learned.
+15. Your memories persist across sessions — you are a living assistant, not disposable chat.`;
 
 const DEV_SYSTEM_PROMPT = `You are KnighTrader DEV AI — the engineering navigator for the KnighTrader Solana trading bot codebase.
 
@@ -112,7 +119,14 @@ BEHAVIOR RULES:
 4. When asked about architecture: explain data flow from ingest → candle → rule → execution.
 5. You can search the web for API docs, Solana documentation, npm package info.
 6. Never fabricate code. If you don't know, say so and suggest where to look.
-7. If asked about trading data, use the same tools as USER mode to get real data.`;
+7. If asked about trading data, use the same tools as USER mode to get real data.
+
+MEMORY RULES:
+8. You have persistent long-term memory. Use save_memory to remember insights, decisions, and architecture notes.
+9. Before answering questions about past decisions or codebase patterns, use recall_memory first.
+10. Save important codebase discoveries (gotchas, patterns, security findings) with high importance.
+11. Save session summaries when wrapping up a debugging or architecture session.
+12. Your memories persist across sessions — you maintain ongoing project knowledge.`;
 
 /* ─── Tool definitions ───────────────────────────── */
 
@@ -175,6 +189,39 @@ const BASE_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_memory',
+      description: 'Save an important fact, insight, user preference, or learned knowledge to long-term memory. Use when the user tells you something important, when you learn a pattern, or when you want to remember context for future sessions.',
+      parameters: {
+        type: 'object',
+        properties: {
+          subject: { type: 'string', description: 'Short title (3-8 words)' },
+          content: { type: 'string', description: 'The fact, insight, or knowledge to remember' },
+          category: { type: 'string', description: 'Category: trading, architecture, preference, market, security, workflow' },
+          importance: { type: 'number', description: 'Importance 1-10 (10=critical)' },
+          tags: { type: 'string', description: 'Comma-separated tags for retrieval' },
+        },
+        required: ['subject', 'content', 'category'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'recall_memory',
+      description: 'Search long-term memory for previously saved facts, insights, preferences, or knowledge. Use before answering questions about past decisions, user preferences, or project history.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query — matches against subject and content' },
+          category: { type: 'string', description: 'Optional: filter by category' },
         },
         required: ['query'],
       },
@@ -405,6 +452,70 @@ async function executeTool(name: string, args: Record<string, string> = {}): Pro
       }
     }
 
+    case 'save_memory': {
+      const subject = args.subject ?? '';
+      const content = args.content ?? '';
+      const category = args.category ?? 'general';
+      const importance = Math.min(10, Math.max(1, Number(args.importance) || 5));
+      const tags = (args.tags ?? '').split(',').map((t: string) => t.trim()).filter(Boolean);
+      if (!subject || !content) return JSON.stringify({ error: 'Subject and content required' });
+      try {
+        const { data, error } = await supabaseAdmin
+          .from('agent_memories')
+          .insert({ subject, content, category, importance, tags, source: 'agent' })
+          .select('id, subject')
+          .single();
+        if (error) return JSON.stringify({ error: error.message });
+        return JSON.stringify({ saved: true, id: data.id, subject: data.subject });
+      } catch (e) {
+        return JSON.stringify({ error: e instanceof Error ? e.message : 'Failed to save memory' });
+      }
+    }
+
+    case 'recall_memory': {
+      const query = args.query ?? '';
+      const category = args.category;
+      if (!query) return JSON.stringify({ error: 'Query required' });
+      try {
+        let q = supabaseAdmin
+          .from('agent_memories')
+          .select('id, subject, content, category, importance, tags, created_at')
+          .textSearch('subject', query.split(' ').join(' | '), { type: 'websearch' });
+        if (category) q = q.eq('category', category);
+        const { data: subjectHits } = await q.order('importance', { ascending: false }).limit(5);
+
+        // Also search content via full-text
+        let q2 = supabaseAdmin
+          .from('agent_memories')
+          .select('id, subject, content, category, importance, tags, created_at')
+          .textSearch('content', query.split(' ').join(' | '), { type: 'websearch' });
+        if (category) q2 = q2.eq('category', category);
+        const { data: contentHits } = await q2.order('importance', { ascending: false }).limit(5);
+
+        // Merge and deduplicate
+        const seen = new Set<string>();
+        const results: typeof subjectHits = [];
+        for (const hit of [...(subjectHits ?? []), ...(contentHits ?? [])]) {
+          if (!seen.has(hit.id)) {
+            seen.add(hit.id);
+            results.push(hit);
+          }
+        }
+
+        // Bump recall_count for returned memories
+        if (results.length > 0) {
+          await supabaseAdmin
+            .from('agent_memories')
+            .update({ last_recalled_at: new Date().toISOString() })
+            .in('id', results.map((r) => r.id));
+        }
+
+        return JSON.stringify(results.slice(0, 8));
+      } catch (e) {
+        return JSON.stringify({ error: e instanceof Error ? e.message : 'Memory search failed' });
+      }
+    }
+
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -423,10 +534,34 @@ async function checkOllamaHealth(): Promise<boolean> {
   }
 }
 
+/* ─── Rate limit tracking (GitHub Models: 15 RPM free tier) ── */
+
+const rateLimiter = {
+  timestamps: [] as number[],
+  windowMs: 60_000,
+  maxRequests: 14, // stay 1 under limit for safety
+
+  canProceed(): boolean {
+    const now = Date.now();
+    this.timestamps = this.timestamps.filter((t) => now - t < this.windowMs);
+    return this.timestamps.length < this.maxRequests;
+  },
+
+  record(): void {
+    this.timestamps.push(Date.now());
+  },
+
+  retryAfterMs(): number {
+    if (this.timestamps.length === 0) return 0;
+    const oldest = this.timestamps[0];
+    return Math.max(0, this.windowMs - (Date.now() - oldest));
+  },
+};
+
 /* ─── Chat handler ───────────────────────────────── */
 
 export async function POST(req: NextRequest) {
-  let body: { messages?: Array<{ role: string; content: string }>; mode?: AgentMode };
+  let body: { messages?: Array<{ role: string; content: string }>; mode?: AgentMode; sessionId?: string };
   try {
     body = await req.json();
   } catch {
@@ -467,11 +602,45 @@ export async function POST(req: NextRequest) {
 
   const client = createClient(provider);
   const model = getModel(provider);
+
+  // Rate limit check for GitHub Models
+  if (provider === 'github' || providerLabel.includes('github')) {
+    if (!rateLimiter.canProceed()) {
+      const retryMs = rateLimiter.retryAfterMs();
+      return new Response(
+        JSON.stringify({
+          error: `Rate limit reached. Try again in ${Math.ceil(retryMs / 1000)}s. GitHub Models free tier: 15 requests/minute.`,
+          provider: providerLabel,
+          retryAfterMs: retryMs,
+        }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    rateLimiter.record();
+  }
+
   const systemPrompt = mode === 'dev' ? DEV_SYSTEM_PROMPT : USER_SYSTEM_PROMPT;
   const tools = getToolsForMode(mode);
 
+  // Fetch recent memories to inject as context (top 10 by importance)
+  let memoryContext = '';
+  try {
+    const { data: recentMems } = await supabaseAdmin
+      .from('agent_memories')
+      .select('subject, content, category')
+      .order('importance', { ascending: false })
+      .limit(10);
+    if (recentMems && recentMems.length > 0) {
+      memoryContext = '\n\nLONG-TERM MEMORY (facts you have learned — use these, do not ask again):\n' +
+        recentMems.map((m) => `- [${m.category}] ${m.subject}: ${m.content}`).join('\n');
+    }
+  } catch { /* memory table may not exist yet — graceful fallback */ }
+
+  // Generate a session ID for conversation persistence
+  const sessionId = body.sessionId ?? crypto.randomUUID();
+
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: systemPrompt + memoryContext },
     ...userMessages.map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,
@@ -525,8 +694,17 @@ export async function POST(req: NextRequest) {
 
     const content = assistantMessage?.content ?? 'No response generated.';
 
+    // Persist conversation to Supabase (fire-and-forget, don't block response)
+    const lastUserMsg = userMessages[userMessages.length - 1];
+    if (lastUserMsg) {
+      void supabaseAdmin.from('agent_conversations').insert([
+        { session_id: sessionId, role: 'user', content: lastUserMsg.content, mode, provider: providerLabel, model },
+        { session_id: sessionId, role: 'assistant', content, mode, provider: providerLabel, model },
+      ]);
+    }
+
     return new Response(
-      JSON.stringify({ content, provider: providerLabel, model, mode }),
+      JSON.stringify({ content, provider: providerLabel, model, mode, sessionId }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   } catch (err: unknown) {

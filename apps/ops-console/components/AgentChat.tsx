@@ -40,6 +40,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -110,10 +111,13 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       const res = await fetch('/api/agent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history, mode }),
+        body: JSON.stringify({ messages: history, mode, sessionId }),
       });
 
       const data = await res.json();
+
+      // Track session ID from server
+      if (data.sessionId && !sessionId) setSessionId(data.sessionId);
 
       if (!res.ok) {
         setMessages((prev) => [
@@ -152,7 +156,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       setLoading(false);
       inputRef.current?.focus();
     }
-  }, [input, loading, messages, contextSummary, mode]);
+  }, [input, loading, messages, contextSummary, mode, sessionId]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
