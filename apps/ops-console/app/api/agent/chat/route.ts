@@ -12,18 +12,30 @@ const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? 'llama3.1';
 const OPENAI_KEY = process.env.OPENAI_API_KEY ?? '';
 const OPENAI_MODEL = process.env.AGENT_MODEL ?? 'gpt-4o-mini';
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN ?? '';
+const GITHUB_MODEL = process.env.GITHUB_MODEL ?? 'openai/gpt-4o-mini';
+const GITHUB_MODELS_BASE = 'https://models.github.ai/inference/v1';
 
-type Provider = 'ollama' | 'openai';
+type Provider = 'github' | 'ollama' | 'openai';
 type AgentMode = 'user' | 'dev';
 
 function getProvider(): Provider {
-  // Ollama first — if configured or if no OpenAI key
-  if (process.env.AGENT_PROVIDER === 'openai' && OPENAI_KEY) return 'openai';
-  // Default: try Ollama (local-first)
+  const explicit = process.env.AGENT_PROVIDER;
+  if (explicit === 'github' && GITHUB_TOKEN) return 'github';
+  if (explicit === 'openai' && OPENAI_KEY) return 'openai';
+  if (explicit === 'ollama') return 'ollama';
+  // Auto-detect priority: github > ollama > openai
+  if (GITHUB_TOKEN) return 'github';
   return 'ollama';
 }
 
 function createClient(provider: Provider): OpenAI {
+  if (provider === 'github') {
+    return new OpenAI({
+      baseURL: GITHUB_MODELS_BASE,
+      apiKey: GITHUB_TOKEN,
+    });
+  }
   if (provider === 'ollama') {
     return new OpenAI({
       baseURL: `${OLLAMA_BASE}/v1`,
@@ -34,6 +46,7 @@ function createClient(provider: Provider): OpenAI {
 }
 
 function getModel(provider: Provider): string {
+  if (provider === 'github') return GITHUB_MODEL;
   return provider === 'ollama' ? OLLAMA_MODEL : OPENAI_MODEL;
 }
 
@@ -426,20 +439,24 @@ export async function POST(req: NextRequest) {
   const mode: AgentMode = body.mode === 'dev' ? 'dev' : 'user';
   const userMessages = (body.messages ?? []).slice(-20);
 
-  // Determine provider — try Ollama first, fallback to OpenAI
+  // Determine provider — fallback chain: github > ollama > openai
   let provider = getProvider();
   let providerLabel: string = provider;
 
   if (provider === 'ollama') {
     const ollamaUp = await checkOllamaHealth();
     if (!ollamaUp) {
-      if (OPENAI_KEY) {
+      // Fallback: try GitHub Models, then OpenAI
+      if (GITHUB_TOKEN) {
+        provider = 'github';
+        providerLabel = 'github-fallback';
+      } else if (OPENAI_KEY) {
         provider = 'openai';
         providerLabel = 'openai-fallback';
       } else {
         return new Response(
           JSON.stringify({
-            error: 'Ollama is not running. Start it with: ollama serve\nThen pull a model: ollama pull llama3.1',
+            error: 'No AI provider available.\n\nOptions:\n1. Set GITHUB_TOKEN in .env.local (free, recommended)\n2. Run Ollama locally: ollama serve → ollama pull llama3.1\n3. Set OPENAI_API_KEY in .env.local',
             provider: 'none',
           }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -526,12 +543,17 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   const ollamaUp = await checkOllamaHealth();
   const hasOpenAI = !!OPENAI_KEY;
+  const hasGitHub = !!GITHUB_TOKEN;
+
+  // Priority: github > ollama > openai
+  const active = hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none';
 
   return new Response(
     JSON.stringify({
+      github: { available: hasGitHub, model: GITHUB_MODEL },
       ollama: { available: ollamaUp, base: OLLAMA_BASE, model: OLLAMA_MODEL },
       openai: { available: hasOpenAI, model: OPENAI_MODEL },
-      activeProvider: ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none',
+      activeProvider: active,
     }),
     { headers: { 'Content-Type': 'application/json' } },
   );

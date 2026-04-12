@@ -15,6 +15,7 @@ interface ChatMessage {
 }
 
 interface ProviderStatus {
+  github: { available: boolean; model: string };
   ollama: { available: boolean; base: string; model: string };
   openai: { available: boolean; model: string };
   activeProvider: string;
@@ -143,7 +144,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         {
           id: Date.now() + 1,
           role: 'assistant',
-          content: 'Connection error — is Ollama running? Start with: ollama serve',
+          content: 'Connection error — check GITHUB_TOKEN in .env.local, or start Ollama with: ollama serve',
           ts: Date.now(),
         },
       ]);
@@ -178,11 +179,13 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
   // Provider status pill
   const providerPill = providerStatus
-    ? providerStatus.activeProvider === 'ollama'
-      ? `🟢 Local (${providerStatus.ollama.model})`
-      : providerStatus.activeProvider === 'openai'
-        ? `🔵 Cloud (${providerStatus.openai.model})`
-        : '🔴 No AI'
+    ? providerStatus.activeProvider === 'github'
+      ? `🟣 GitHub (${providerStatus.github.model})`
+      : providerStatus.activeProvider === 'ollama'
+        ? `🟢 Local (${providerStatus.ollama.model})`
+        : providerStatus.activeProvider === 'openai'
+          ? `🔵 Cloud (${providerStatus.openai.model})`
+          : '🔴 No AI'
     : '⏳ Checking...';
 
   return (
