@@ -647,10 +647,13 @@ export async function POST(req: NextRequest) {
     })),
   ];
 
-  try {
-    // First pass: let the model decide if it needs tools
-    let response = await client.chat.completions.create({
-      model,
+  // Helper: run chat completion with tool loop against a specific provider
+  async function runChat(
+    chatClient: OpenAI,
+    chatModel: string,
+  ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
+    let response = await chatClient.chat.completions.create({
+      model: chatModel,
       messages,
       tools: tools.length > 0 ? tools : undefined,
       tool_choice: tools.length > 0 ? 'auto' : undefined,
@@ -680,8 +683,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      response = await client.chat.completions.create({
-        model,
+      response = await chatClient.chat.completions.create({
+        model: chatModel,
         messages,
         tools: tools.length > 0 ? tools : undefined,
         tool_choice: tools.length > 0 ? 'auto' : undefined,
@@ -692,19 +695,81 @@ export async function POST(req: NextRequest) {
       assistantMessage = response.choices[0]?.message;
     }
 
-    const content = assistantMessage?.content ?? 'No response generated.';
+    return assistantMessage!;
+  }
+
+  // Check if an error is a provider-level failure we can retry (403, 429, 5xx)
+  function isRetriableProviderError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    const msg = err.message.toLowerCase();
+    return msg.includes('403') || msg.includes('429') || msg.includes('budget')
+      || msg.includes('rate limit') || msg.includes('quota') || msg.includes('capacity')
+      || msg.includes('502') || msg.includes('503') || msg.includes('overloaded');
+  }
+
+  try {
+    let assistantMessage: OpenAI.Chat.Completions.ChatCompletionMessage;
+
+    try {
+      assistantMessage = await runChat(client, model);
+    } catch (primaryErr) {
+      // If the primary provider fails with a retriable error, try fallbacks
+      if (!isRetriableProviderError(primaryErr)) throw primaryErr;
+
+      const primaryErrMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      console.warn(`[agent] ${providerLabel} failed (${primaryErrMsg}), trying fallbacks...`);
+
+      // Build fallback chain (skip the provider that just failed)
+      const fallbacks: { p: Provider; label: string }[] = [];
+      if (provider !== 'ollama') {
+        const ollamaUp = await checkOllamaHealth();
+        if (ollamaUp) fallbacks.push({ p: 'ollama', label: 'ollama-fallback' });
+      }
+      if (provider !== 'openai' && OPENAI_KEY) fallbacks.push({ p: 'openai', label: 'openai-fallback' });
+      if (provider !== 'github' && GITHUB_TOKEN) fallbacks.push({ p: 'github', label: 'github-fallback' });
+
+      let fallbackSucceeded = false;
+      for (const fb of fallbacks) {
+        try {
+          const fbClient = createClient(fb.p);
+          const fbModel = getModel(fb.p);
+          assistantMessage = await runChat(fbClient, fbModel);
+          provider = fb.p;
+          providerLabel = fb.label;
+          fallbackSucceeded = true;
+          console.log(`[agent] Fallback to ${fb.label} succeeded`);
+          break;
+        } catch (fbErr) {
+          console.warn(`[agent] Fallback ${fb.label} also failed: ${fbErr instanceof Error ? fbErr.message : fbErr}`);
+        }
+      }
+
+      if (!fallbackSucceeded) {
+        // All providers failed — return helpful error
+        return new Response(
+          JSON.stringify({
+            error: `All AI providers failed.\n\nPrimary (${provider}): ${primaryErrMsg}\n\nOptions:\n1. Run Ollama locally: ollama serve → ollama pull llama3.1\n2. Check GitHub Models budget at github.com/settings\n3. Set OPENAI_API_KEY in .env.local`,
+            provider: 'none',
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+    }
+
+    const content = assistantMessage!.content ?? 'No response generated.';
 
     // Persist conversation to Supabase (fire-and-forget, don't block response)
+    const actualModel = getModel(provider);
     const lastUserMsg = userMessages[userMessages.length - 1];
     if (lastUserMsg) {
       void supabaseAdmin.from('agent_conversations').insert([
-        { session_id: sessionId, role: 'user', content: lastUserMsg.content, mode, provider: providerLabel, model },
-        { session_id: sessionId, role: 'assistant', content, mode, provider: providerLabel, model },
+        { session_id: sessionId, role: 'user', content: lastUserMsg.content, mode, provider: providerLabel, model: actualModel },
+        { session_id: sessionId, role: 'assistant', content, mode, provider: providerLabel, model: actualModel },
       ]);
     }
 
     return new Response(
-      JSON.stringify({ content, provider: providerLabel, model, mode, sessionId }),
+      JSON.stringify({ content, provider: providerLabel, model: actualModel, mode, sessionId }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   } catch (err: unknown) {
