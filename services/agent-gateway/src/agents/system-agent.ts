@@ -472,6 +472,23 @@ export async function systemChat(
     assistantMessage = response.choices[0]?.message;
   }
 
+  // If the model still wants tool calls but we hit the round limit,
+  // or if content is empty, force a final text-only completion.
+  if (!assistantMessage?.content && messages.length > 2) {
+    if (assistantMessage) messages.push(assistantMessage);
+    messages.push({
+      role: 'user',
+      content: 'Now summarize your findings in a clear answer based on the tool results above.',
+    });
+    response = await client.chat.completions.create({
+      model: systemModel,
+      messages,
+      temperature: 0.1,
+      max_tokens: 2048,
+    });
+    assistantMessage = response.choices[0]?.message;
+  }
+
   return {
     content: assistantMessage?.content ?? 'No response.',
     model: systemModel,
