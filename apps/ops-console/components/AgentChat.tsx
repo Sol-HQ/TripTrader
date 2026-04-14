@@ -4,7 +4,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 
 /* ─── Types ──────────────────────────────────────── */
 
-type AgentMode = 'user' | 'dev';
+type AgentMode = 'user' | 'dev' | 'headless-system' | 'headless-project';
 
 interface ChatMessage {
   id: number;
@@ -26,10 +26,50 @@ interface AgentChatProps {
   contextSummary?: string;
 }
 
+/* ─── Known models per provider ──────────────────── */
+
+const KNOWN_MODELS: Record<string, { label: string; id: string }[]> = {
+  groq: [
+    { label: 'Llama 3.3 70B — fast, versatile (default)', id: 'llama-3.3-70b-versatile' },
+    { label: 'Llama 3.1 8B — fastest, lower quality', id: 'llama-3.1-8b-instant' },
+    { label: 'Llama 3.1 70B — quality', id: 'llama-3.1-70b-versatile' },
+    { label: 'Mixtral 8x7B — code/reasoning', id: 'mixtral-8x7b-32768' },
+    { label: 'Gemma 2 9B', id: 'gemma2-9b-it' },
+  ],
+  github: [
+    { label: 'GPT-4o Mini (default)', id: 'openai/gpt-4o-mini' },
+    { label: 'GPT-4o', id: 'openai/gpt-4o' },
+    { label: 'Llama 3.1 70B', id: 'meta/llama-3.1-70b-instruct' },
+    { label: 'Mistral Large', id: 'mistral-ai/mistral-large' },
+    { label: 'Phi-3.5 Mini', id: 'microsoft/phi-3.5-mini-instruct' },
+  ],
+  openai: [
+    { label: 'GPT-4o Mini — cheap, fast (default)', id: 'gpt-4o-mini' },
+    { label: 'GPT-4o — most capable', id: 'gpt-4o' },
+    { label: 'GPT-4 Turbo', id: 'gpt-4-turbo' },
+    { label: 'GPT-3.5 Turbo — cheapest', id: 'gpt-3.5-turbo' },
+    { label: 'o1 Mini — reasoning', id: 'o1-mini' },
+  ],
+  ollama: [
+    { label: 'Llama 3.1 8B (default)', id: 'llama3.1:8b' },
+    { label: 'Llama 3.1', id: 'llama3.1' },
+    { label: 'Mistral 7B', id: 'mistral:7b' },
+    { label: 'CodeLlama 7B', id: 'codellama:7b' },
+    { label: 'Phi-3 Mini', id: 'phi3:mini' },
+    { label: 'Custom (type below)', id: '__custom__' },
+  ],
+};
+
 /* ─── Component ──────────────────────────────────── */
 
 export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [mode, setMode] = useState<AgentMode>('user');
+  const [headlessUrl, setHeadlessUrl] = useState(
+    () => typeof window !== 'undefined' ? localStorage.getItem('ktr_headless_url') ?? '' : '',
+  );
+  const [headlessKey, setHeadlessKey] = useState(
+    () => typeof window !== 'undefined' ? localStorage.getItem('ktr_headless_key') ?? '' : '',
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 0,
@@ -77,18 +117,29 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   // Mode switch handler
   const switchMode = useCallback((newMode: AgentMode) => {
     setMode(newMode);
+    const modeLabels: Record<AgentMode, string> = {
+      user: '👤 USER MODE — Trading assistant. I help with prices, positions, rules, and market guidance.',
+      dev: '⚙ DEV MODE — Full codebase access. I can read files, search the web, and help you debug.',
+      'headless-system': '🖥 HEADLESS SYSTEM AGENT — OS control on the remote machine. I can run commands, check services, and manage infrastructure.',
+      'headless-project': '📦 HEADLESS PROJECT AGENT — Codebase analysis on the remote machine. I can search, read, and explain project code.',
+    };
     setMessages((prev) => [
       ...prev,
       {
         id: Date.now(),
         role: 'system',
-        content: newMode === 'dev'
-          ? '⚙ DEV MODE — Full codebase access. I can read files, search the web, and help you debug.'
-          : '👤 USER MODE — Trading assistant. I help with prices, positions, rules, and market guidance.',
+        content: modeLabels[newMode],
         ts: Date.now(),
       },
     ]);
   }, []);
+
+  const [devHeadless, setDevHeadless] = useState(false); // DEV mode: headless toggle
+
+  // Effective mode for routing: if DEV + headless enabled, route through gateway
+  const effectiveMode: AgentMode = mode === 'dev' && devHeadless
+    ? 'headless-project'
+    : mode;
 
   const sendMessage = useCallback(async () => {
     const text = input.trim();
@@ -106,6 +157,71 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     setLoading(true);
 
     try {
+      const isHeadless = effectiveMode === 'headless-system' || effectiveMode === 'headless-project';
+
+      if (isHeadless) {
+        // Route to headless agent gateway
+        if (!headlessUrl || !headlessKey) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              role: 'assistant',
+              content: 'Headless gateway not configured. Open Settings (⚡) and enter the Gateway URL and API Key.',
+              ts: Date.now(),
+            },
+          ]);
+          return;
+        }
+        const endpoint = effectiveMode === 'headless-system' ? '/api/system' : '/api/project';
+        const history = [...messages, userMsg]
+          .filter((m) => m.role !== 'system' && m.id !== 0)
+          .slice(-16)
+          .map((m) => ({ role: m.role, content: m.content }));
+
+        const res = await fetch(`${headlessUrl}${endpoint}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${headlessKey}`,
+          },
+          body: JSON.stringify({ message: text, history }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              role: 'assistant',
+              content: data.error ?? `Gateway error (${res.status})`,
+              ts: Date.now(),
+              meta: { provider: 'headless' },
+            },
+          ]);
+          return;
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            role: 'assistant',
+            content: data.content ?? 'No response.',
+            ts: Date.now(),
+            meta: {
+              provider: `headless-${data.agent}`,
+              model: data.model,
+              mode: data.agent,
+            },
+          },
+        ]);
+        return;
+      }
+
+      // Local agent (user/dev mode) — existing flow
       const history = [...messages, userMsg]
         .filter((m) => m.role !== 'system' && m.id !== 0)
         .slice(-16)
@@ -166,7 +282,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       setLoading(false);
       inputRef.current?.focus();
     }
-  }, [input, loading, messages, contextSummary, mode, sessionId]);
+  }, [input, loading, messages, contextSummary, mode, effectiveMode, sessionId, headlessUrl, headlessKey]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -190,6 +306,8 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       },
     ]);
   }, [mode]);
+
+  const [customOllamaModel, setCustomOllamaModel] = useState('');
 
   // Save provider settings (hot-swap, no restart needed)
   const saveProviderSettings = useCallback(async () => {
@@ -223,7 +341,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           {
             id: Date.now(),
             role: 'system',
-            content: `Provider updated → ${data.activeProvider}. ${data.note ?? ''}`,
+            content: `Provider updated → ${data.activeProvider} (${getModelLabel(data.activeProvider, data[data.activeProvider]?.model)}). ${data.note ?? ''}`,
             ts: Date.now(),
           },
         ]);
@@ -236,18 +354,31 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     }
   }, [providerOverride, groqKey, groqModel, githubToken, githubModel, openaiKey, openaiModel]);
 
-  // Provider status pill
-  const providerPill = providerStatus
-    ? providerStatus.activeProvider === 'groq'
-      ? `⚡ Groq (${providerStatus.groq.model})`
-      : providerStatus.activeProvider === 'github'
-        ? `🟣 GitHub (${providerStatus.github.model})`
-        : providerStatus.activeProvider === 'ollama'
-          ? `🟢 Local (${providerStatus.ollama.model})`
-          : providerStatus.activeProvider === 'openai'
-            ? `🔵 Cloud (${providerStatus.openai.model})`
-            : '🔴 No AI'
-    : '⏳ Checking...';
+  // Resolve a friendly model label from the known models list
+  function getModelLabel(provider: string, modelId?: string): string {
+    if (!modelId) return 'unknown';
+    const models = KNOWN_MODELS[provider];
+    if (!models) return modelId;
+    const found = models.find((m) => m.id === modelId);
+    return found ? found.label.split(' — ')[0] : modelId;
+  }
+
+  // Provider status pill — always shows provider name + model name clearly
+  const providerPill = effectiveMode.startsWith('headless')
+    ? headlessUrl
+      ? `🖥 Headless (${effectiveMode === 'headless-system' ? 'SYS' : 'PRJ'})`
+      : '🔴 No Gateway'
+    : providerStatus
+      ? providerStatus.activeProvider === 'groq'
+        ? `⚡ Groq · ${getModelLabel('groq', providerStatus.groq.model)}`
+        : providerStatus.activeProvider === 'github'
+          ? `🟣 GitHub · ${getModelLabel('github', providerStatus.github.model)}`
+          : providerStatus.activeProvider === 'ollama'
+            ? `🟢 Ollama · ${getModelLabel('ollama', providerStatus.ollama.model)}`
+            : providerStatus.activeProvider === 'openai'
+              ? `🔵 OpenAI · ${getModelLabel('openai', providerStatus.openai.model)}`
+              : '🔴 No AI'
+      : '⏳ Checking...';
 
   return (
     <div className="agent-chat">
@@ -256,24 +387,38 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         <div className="agent-mode-toggle">
           <button
             className={`agent-mode-btn ${mode === 'user' ? 'active' : ''}`}
-            onClick={() => mode !== 'user' && switchMode('user')}
+            onClick={() => { setMode('user'); setDevHeadless(false); switchMode('user'); }}
             title="Trading assistant — prices, positions, rules, guidance"
           >
             👤 USER
           </button>
           <button
             className={`agent-mode-btn agent-mode-dev ${mode === 'dev' ? 'active' : ''}`}
-            onClick={() => mode !== 'dev' && switchMode('dev')}
-            title="Developer mode — codebase access, file reading, web search, debugging"
+            onClick={() => { setMode('dev'); switchMode('dev'); }}
+            title="Developer mode — deep codebase, system-level, headless toggle"
           >
             ⚙ DEV
           </button>
+          {mode === 'dev' && (
+            <label className="agent-headless-toggle" title="Route through headless agent gateway">
+              <input
+                type="checkbox"
+                checked={devHeadless}
+                onChange={(e) => setDevHeadless(e.target.checked)}
+              />
+              <span className="agent-headless-label">🖥 Remote</span>
+            </label>
+          )}
         </div>
-        <span className="agent-provider-pill">{providerPill}</span>
+        <span className="agent-provider-pill" title={
+          providerStatus
+            ? `${providerStatus.activeProvider}: ${providerStatus[providerStatus.activeProvider as keyof ProviderStatus] && typeof providerStatus[providerStatus.activeProvider as keyof ProviderStatus] === 'object' ? (providerStatus[providerStatus.activeProvider as keyof ProviderStatus] as { model?: string }).model : 'unknown'}`
+            : 'Loading...'
+        }>{providerPill}</span>
         <button
           className={`agent-settings-toggle ${showSettings ? 'active' : ''}`}
           onClick={() => setShowSettings((v) => !v)}
-          title="Provider settings — change API key or model"
+          title="Provider settings — API keys, models, gateway"
         >
           ⚡
         </button>
@@ -282,7 +427,10 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       {/* ── Provider Settings Panel ── */}
       {showSettings && (
         <div className="agent-settings-panel">
-          <div className="agent-settings-title">Provider Settings</div>
+          <div className="agent-settings-title">AI Provider Settings</div>
+          <p className="agent-settings-subtitle">Select a provider, enter your API key, choose a model, and hit Apply.</p>
+
+          {/* Provider selector */}
           <div className="agent-settings-row">
             <label className="agent-settings-label">Active Provider</label>
             <select
@@ -291,81 +439,224 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
               onChange={(e) => setProviderOverride(e.target.value)}
               title="Select AI provider"
             >
-              <option value="">Auto-detect</option>
-              <option value="groq">Groq (fastest free)</option>
-              <option value="github">GitHub Models</option>
-              <option value="ollama">Ollama (local)</option>
-              <option value="openai">OpenAI</option>
+              <option value="">Auto-detect (priority: Groq → GitHub → Ollama → OpenAI)</option>
+              <option value="groq">⚡ Groq — fastest free cloud AI</option>
+              <option value="github">🟣 GitHub Models — free, unlimited daily</option>
+              <option value="ollama">🟢 Ollama — local, no rate limits</option>
+              <option value="openai">🔵 OpenAI — paid, most capable</option>
             </select>
           </div>
+
           <div className="agent-settings-divider" />
-          <div className="agent-settings-row">
-            <label className="agent-settings-label">
-              Groq API Key
+
+          {/* ─ Groq ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">⚡</span>
+              <span className="agent-settings-provider-name">Groq</span>
               <span className={`agent-settings-status ${providerStatus?.groq.available ? 'on' : ''}`}>
-                {providerStatus?.groq.available ? '● connected' : '○ not set'}
+                {providerStatus?.groq.available ? '● Connected' : '○ No key'}
               </span>
-            </label>
-            <input
-              className="agent-settings-input"
-              type="password"
-              placeholder="gsk_..."
-              value={groqKey}
-              onChange={(e) => setGroqKey(e.target.value)}
-              autoComplete="off"
-            />
+              <span className="agent-settings-tier">Free: 30 req/min</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="gsk_..."
+                value={groqKey}
+                onChange={(e) => setGroqKey(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={groqModel || providerStatus?.groq.model || 'llama-3.3-70b-versatile'}
+                onChange={(e) => setGroqModel(e.target.value)}
+                title="Select Groq model"
+              >
+                {KNOWN_MODELS.groq.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="agent-settings-row">
-            <label className="agent-settings-label">Groq Model</label>
-            <input
-              className="agent-settings-input"
-              placeholder={providerStatus?.groq.model || 'llama-3.3-70b-versatile'}
-              value={groqModel}
-              onChange={(e) => setGroqModel(e.target.value)}
-            />
-          </div>
+
           <div className="agent-settings-divider" />
-          <div className="agent-settings-row">
-            <label className="agent-settings-label">
-              GitHub Token
+
+          {/* ─ GitHub Models ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🟣</span>
+              <span className="agent-settings-provider-name">GitHub Models</span>
               <span className={`agent-settings-status ${providerStatus?.github.available ? 'on' : ''}`}>
-                {providerStatus?.github.available ? '● connected' : '○ not set'}
+                {providerStatus?.github.available ? '● Connected' : '○ No token'}
               </span>
-            </label>
-            <input
-              className="agent-settings-input"
-              type="password"
-              placeholder="ghp_..."
-              value={githubToken}
-              onChange={(e) => setGithubToken(e.target.value)}
-              autoComplete="off"
-            />
+              <span className="agent-settings-tier">Free: 15 req/min</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Personal Access Token</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="ghp_..."
+                value={githubToken}
+                onChange={(e) => setGithubToken(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={githubModel || providerStatus?.github.model || 'openai/gpt-4o-mini'}
+                onChange={(e) => setGithubModel(e.target.value)}
+                title="Select GitHub model"
+              >
+                {KNOWN_MODELS.github.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="agent-settings-row">
-            <label className="agent-settings-label">
-              OpenAI API Key
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ OpenAI ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🔵</span>
+              <span className="agent-settings-provider-name">OpenAI</span>
               <span className={`agent-settings-status ${providerStatus?.openai.available ? 'on' : ''}`}>
-                {providerStatus?.openai.available ? '● connected' : '○ not set'}
+                {providerStatus?.openai.available ? '● Connected' : '○ No key'}
               </span>
-            </label>
-            <input
-              className="agent-settings-input"
-              type="password"
-              placeholder="sk-..."
-              value={openaiKey}
-              onChange={(e) => setOpenaiKey(e.target.value)}
-              autoComplete="off"
-            />
+              <span className="agent-settings-tier">Paid</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="sk-..."
+                value={openaiKey}
+                onChange={(e) => setOpenaiKey(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={openaiModel || providerStatus?.openai.model || 'gpt-4o-mini'}
+                onChange={(e) => setOpenaiModel(e.target.value)}
+                title="Select OpenAI model"
+              >
+                {KNOWN_MODELS.openai.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ Ollama ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🟢</span>
+              <span className="agent-settings-provider-name">Ollama (Local)</span>
+              <span className={`agent-settings-status ${providerStatus?.ollama.available ? 'on' : ''}`}>
+                {providerStatus?.ollama.available ? '● Running' : '○ Offline'}
+              </span>
+              <span className="agent-settings-tier">Unlimited</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                title="Select Ollama model"
+                value={
+                  KNOWN_MODELS.ollama.some((m) => m.id === (providerStatus?.ollama.model ?? 'llama3.1'))
+                    ? (providerStatus?.ollama.model || 'llama3.1')
+                    : '__custom__'
+                }
+                onChange={(e) => {
+                  if (e.target.value !== '__custom__') {
+                    setCustomOllamaModel('');
+                  }
+                }}
+              >
+                {KNOWN_MODELS.ollama.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+            {(customOllamaModel || !KNOWN_MODELS.ollama.some((m) => m.id === (providerStatus?.ollama.model ?? 'llama3.1'))) && (
+              <div className="agent-settings-row">
+                <label className="agent-settings-label">Custom Model Name</label>
+                <input
+                  className="agent-settings-input"
+                  placeholder="e.g. deepseek-coder:6.7b"
+                  value={customOllamaModel}
+                  onChange={(e) => setCustomOllamaModel(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
           <div className="agent-settings-actions">
             <button
               className="agent-settings-save"
               onClick={saveProviderSettings}
               disabled={settingsSaving}
             >
-              {settingsSaving ? 'Saving...' : 'Apply'}
+              {settingsSaving ? 'Applying...' : '🔒 Lock In & Apply'}
             </button>
-            <span className="agent-settings-note">In-memory only — add to .env.local for persistence</span>
+            <span className="agent-settings-note">Hot-swap (in-memory). Add keys to .env.local for persistence across restarts.</span>
+          </div>
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ Headless Gateway ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🖥</span>
+              <span className="agent-settings-provider-name">Headless Gateway</span>
+              <span className={`agent-settings-status ${headlessUrl ? 'on' : ''}`}>
+                {headlessUrl ? '● Configured' : '○ Not set'}
+              </span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Gateway URL</label>
+              <input
+                className="agent-settings-input"
+                placeholder="http://192.168.1.XX:4400"
+                value={headlessUrl}
+                onChange={(e) => {
+                  setHeadlessUrl(e.target.value);
+                  localStorage.setItem('ktr_headless_url', e.target.value);
+                }}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="ktr_..."
+                value={headlessKey}
+                onChange={(e) => {
+                  setHeadlessKey(e.target.value);
+                  localStorage.setItem('ktr_headless_key', e.target.value);
+                }}
+                autoComplete="off"
+              />
+            </div>
+            <span className="agent-settings-note">Enable &quot;🖥 Remote&quot; toggle in DEV mode to route queries through the gateway.</span>
           </div>
         </div>
       )}
@@ -377,13 +668,17 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             {m.role !== 'system' && (
               <div className="agent-msg-label">
                 {m.role === 'assistant'
-                  ? mode === 'dev'
-                    ? '⚙ KnighTrader DEV'
-                    : '⚔ KnighTrader AI'
+                  ? effectiveMode === 'headless-system'
+                    ? '🖥 System Agent'
+                    : effectiveMode === 'headless-project'
+                      ? '📦 Project Agent'
+                      : mode === 'dev'
+                        ? '⚙ KnighTrader DEV'
+                        : '⚔ KnighTrader AI'
                   : 'You'}
                 {m.meta?.provider && (
                   <span className="agent-msg-provider">
-                    {m.meta.provider === 'ollama' ? ' · local' : ' · cloud'}
+                    {m.meta.provider?.startsWith('headless') ? ' · headless' : m.meta.provider === 'ollama' ? ' · local' : ' · cloud'}
                   </span>
                 )}
               </div>
@@ -401,7 +696,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         {loading && (
           <div className="agent-msg agent-msg-assistant">
             <div className="agent-msg-label">
-              {mode === 'dev' ? '⚙ KnighTrader DEV' : '⚔ KnighTrader AI'}
+              {effectiveMode === 'headless-system' ? '🖥 System Agent' : effectiveMode === 'headless-project' ? '📦 Project Agent' : mode === 'dev' ? '⚙ KnighTrader DEV' : '⚔ KnighTrader AI'}
             </div>
             <div className="agent-msg-content agent-typing">
               <span className="typing-dot" />
@@ -418,9 +713,13 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           ref={inputRef}
           className="agent-chat-input"
           placeholder={
-            mode === 'dev'
-              ? 'Ask about code, files, architecture, debug issues...'
-              : 'Ask about prices, wallets, rules, positions...'
+            effectiveMode === 'headless-system'
+              ? 'Run commands, check services, manage the headless machine...'
+              : effectiveMode === 'headless-project'
+                ? 'Search code, read files, ask about architecture...'
+                : mode === 'dev'
+                  ? 'Ask about code, files, architecture, debug issues...'
+                  : 'Ask about prices, wallets, rules, positions...'
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}

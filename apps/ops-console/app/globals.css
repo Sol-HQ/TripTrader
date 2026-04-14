@@ -2746,7 +2746,7 @@ body.is-resizing * {
   flex-direction: column;
   gap: 6px;
   background: rgba(0, 0, 0, 0.15);
-  max-height: 340px;
+  max-height: 420px;
   overflow-y: auto;
 }
 .agent-settings-title {
@@ -2757,14 +2757,69 @@ body.is-resizing * {
   color: var(--text-secondary, #787b86);
   margin-bottom: 2px;
 }
+.agent-settings-subtitle {
+  font-size: 10px;
+  color: #555;
+  margin: -2px 0 4px;
+}
 .agent-settings-divider {
   border-top: 1px solid rgba(255, 255, 255, 0.04);
   margin: 2px 0;
+}
+.agent-settings-provider-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agent-settings-provider-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.agent-settings-provider-icon {
+  font-size: 14px;
+}
+.agent-settings-provider-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary, #d1d4dc);
+}
+.agent-settings-tier {
+  font-size: 9px;
+  color: #555;
+  margin-left: auto;
+  font-style: italic;
 }
 .agent-settings-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* Headless toggle in header */
+.agent-headless-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-secondary, #787b86);
+  cursor: pointer;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+.agent-headless-toggle:hover {
+  border-color: rgba(0, 200, 255, 0.3);
+}
+.agent-headless-toggle input[type="checkbox"] {
+  accent-color: #00c8ff;
+  margin: 0;
+  cursor: pointer;
+}
+.agent-headless-label {
+  white-space: nowrap;
 }
 .agent-settings-label {
   font-size: 10px;
