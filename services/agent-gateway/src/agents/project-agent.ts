@@ -92,7 +92,7 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'read_source',
-      description: 'Read a source file from the project (max 16KB). Path relative to project root.',
+      description: 'Read a source file from the project (max 32KB). Path relative to project root.',
       parameters: {
         type: 'object',
         properties: {
@@ -194,7 +194,7 @@ function executeTool(name: string, args: Record<string, unknown>): string {
         const resolved = relative(PROJECT_ROOT, full);
         if (resolved.startsWith('..')) return JSON.stringify({ error: 'Path outside project root' });
         const s = statSync(full);
-        if (s.size > 16384) return JSON.stringify({ error: `File too large: ${s.size} bytes (max 16KB)` });
+        if (s.size > 32768) return JSON.stringify({ error: `File too large: ${s.size} bytes (max 32KB)` });
         return readFileSync(full, 'utf-8');
       } catch {
         return JSON.stringify({ error: `File not found: ${filePath}` });
@@ -204,27 +204,50 @@ function executeTool(name: string, args: Record<string, unknown>): string {
     case 'search_code': {
       const pattern = String(args.pattern ?? '');
       if (!pattern) return JSON.stringify({ error: 'No pattern provided' });
-      // Sanitize the pattern — no shell injection
-      const safePattern = pattern.replace(/[`$(){}|;&<>]/g, '');
-      const ext = args.file_type ? String(args.file_type) : '';
-      try {
-        const includeFlag = ext ? `--include="*.${ext.replace(/[^a-zA-Z0-9]/g, '')}"` : '--include="*.ts" --include="*.tsx" --include="*.js" --include="*.json" --include="*.sql" --include="*.md"';
-        const cmd = `grep -rn ${includeFlag} --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist --exclude-dir=.git "${safePattern}" .`;
-        const output = execSync(cmd, {
-          encoding: 'utf-8',
-          cwd: PROJECT_ROOT,
-          timeout: 10000,
-          maxBuffer: 256 * 1024,
-          windowsHide: true,
-        });
-        // Truncate
-        const maxLen = 8000;
-        return output.length > maxLen
-          ? output.slice(0, maxLen) + `\n... [truncated, ${output.split('\n').length} total matches]`
-          : output;
-      } catch {
-        return 'No matches found.';
+      const ext = args.file_type ? String(args.file_type).replace(/[^a-zA-Z0-9]/g, '') : '';
+      const allowedExts = ext
+        ? [`.${ext}`]
+        : ['.ts', '.tsx', '.js', '.json', '.sql', '.md'];
+      const skipDirs = new Set(['node_modules', '.next', 'dist', '.git', '.turbo']);
+      const matches: string[] = [];
+      const maxMatches = 100;
+      let re: RegExp;
+      try { re = new RegExp(pattern, 'i'); } catch { re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+
+      function walkSearch(dir: string) {
+        if (matches.length >= maxMatches) return;
+        try {
+          const entries = readdirSync(dir);
+          for (const entry of entries) {
+            if (matches.length >= maxMatches) return;
+            if (skipDirs.has(entry) || entry.startsWith('.')) continue;
+            const full = join(dir, entry);
+            try {
+              const s = statSync(full);
+              if (s.isDirectory()) {
+                walkSearch(full);
+              } else if (allowedExts.some(e => entry.endsWith(e)) && s.size < 512 * 1024) {
+                const content = readFileSync(full, 'utf-8');
+                const lines = content.split('\n');
+                for (let i = 0; i < lines.length; i++) {
+                  if (re.test(lines[i])) {
+                    const relPath = relative(PROJECT_ROOT, full).replace(/\\/g, '/');
+                    matches.push(`${relPath}:${i + 1}: ${lines[i].trim()}`);
+                    if (matches.length >= maxMatches) return;
+                  }
+                }
+              }
+            } catch { /* skip files we can't read */ }
+          }
+        } catch { /* skip dirs we can't read */ }
       }
+      walkSearch(PROJECT_ROOT);
+      if (matches.length === 0) return 'No matches found.';
+      const output = matches.join('\n');
+      const maxLen = 8000;
+      return output.length > maxLen
+        ? output.slice(0, maxLen) + `\n... [truncated, ${matches.length} total matches]`
+        : output;
     }
 
     case 'get_git_status': {
