@@ -30,10 +30,13 @@ interface WalletConfig {
 
 interface WalletDiagnostics {
   tradingKeyEnvSet: boolean;
+  tradingAddrEnvSet: boolean;
   fundingKeyEnvSet: boolean;
   fundingAddrEnvSet: boolean;
   coldAddrEnvSet: boolean;
   rpcConfigured: boolean;
+  tradingKeyError: string | null;
+  fundingKeyError: string | null;
 }
 
 interface Props {
@@ -265,9 +268,12 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config?.fundingKeyConfigured ? 'dot-green' : 'dot-yellow'}`} />
                 <span className="wallet-status-text">
-                  {config?.fundingKeyConfigured ? 'Key loaded — can transfer' : 'Watch-only'}
+                  {config?.fundingKeyConfigured ? 'Key loaded — can transfer' : 'Watch-only (address only, no signing key)'}
                 </span>
               </div>
+              {!config?.fundingKeyConfigured && diagnostics?.fundingKeyError && (
+                <div className="wallet-key-error">⚠ {diagnostics.fundingKeyError}</div>
+              )}
             </>
           ) : config?.fundingAddress ? (
             <div className="wallet-balance-block">
@@ -343,9 +349,12 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config?.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
                 <span className="wallet-status-text">
-                  {config?.tradingKeyConfigured ? 'Key loaded — trades active' : 'Not configured'}
+                  {config?.tradingKeyConfigured ? 'Key loaded — trades active' : 'Key not loaded — cannot sign trades'}
                 </span>
               </div>
+              {!config?.tradingKeyConfigured && diagnostics?.tradingKeyError && (
+                <div className="wallet-key-error">⚠ {diagnostics.tradingKeyError}</div>
+              )}
             </>
           ) : config?.tradingAddress ? (
             <div className="wallet-balance-block">
@@ -358,12 +367,25 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
                 <span className="wallet-status-text">
-                  {config.tradingKeyConfigured ? 'Key loaded — trades active' : 'Not configured'}
+                  {config.tradingKeyConfigured ? 'Key loaded — trades active' : 'Address found — key not loaded'}
                 </span>
               </div>
+              {!config.tradingKeyConfigured && diagnostics?.tradingKeyError && (
+                <div className="wallet-key-error">⚠ {diagnostics.tradingKeyError}</div>
+              )}
             </div>
           ) : (
-            <div className="wallet-empty-state">Not configured</div>
+            <div className="wallet-empty-state">
+              <div className="wallet-empty-title">Not configured</div>
+              <div className="wallet-empty-hint">
+                Set <code>TRADING_WALLET_PRIVATE_KEY</code> in .env.local (base58 secret key)
+              </div>
+              {diagnostics?.tradingKeyEnvSet && (
+                <div className="wallet-key-error">
+                  ⚠ {diagnostics.tradingKeyError ?? 'Key is set but failed to load — check format'}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

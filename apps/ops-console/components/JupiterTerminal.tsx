@@ -539,7 +539,7 @@ function ServerSwapPanel({
           Slippage
         </label>
         <div className="jup-slippage-presets">
-          {['25', '50', '100', '300'].map((val) => (
+          {['10', '25', '50', '100', '300'].map((val) => (
             <button
               key={val}
               className={`jup-slippage-btn ${slippage === val ? 'active' : ''}`}

@@ -54,10 +54,13 @@ export async function GET(req: NextRequest) {
   // Enhance config with env var presence diagnostics (helps debug Vercel issues)
   const diagnostics = {
     tradingKeyEnvSet: !!process.env.TRADING_WALLET_PRIVATE_KEY,
+    tradingAddrEnvSet: !!process.env.TRADING_WALLET_ADDRESS,
     fundingKeyEnvSet: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
     fundingAddrEnvSet: !!process.env.FUNDING_WALLET_ADDRESS,
     coldAddrEnvSet: !!process.env.COLD_WALLET_ADDRESS,
     rpcConfigured: !!(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL),
+    tradingKeyError: config.tradingKeyError ?? null,
+    fundingKeyError: config.fundingKeyError ?? null,
   };
 
   let wallets: Awaited<ReturnType<typeof fetchAllWalletBalances>> = [];

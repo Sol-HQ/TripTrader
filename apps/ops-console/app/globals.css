@@ -4757,6 +4757,35 @@ body.is-resizing * {
   padding: 12px 0;
 }
 
+.wallet-empty-title {
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.wallet-empty-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wallet-empty-hint code {
+  background: var(--bg-card);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.wallet-key-error {
+  font-size: 11px;
+  color: var(--accent-red, #e74c3c);
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: rgba(231, 76, 60, 0.08);
+  border-radius: var(--radius-sm);
+  border-left: 2px solid var(--accent-red, #e74c3c);
+}
+
 .wallet-cold-row {
   display: flex;
   align-items: center;

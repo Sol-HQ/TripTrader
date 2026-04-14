@@ -41,10 +41,11 @@ export function getTradingKeypair(): Keypair {
       );
     }
     try {
-      const decoded = bs58.decode(pk);
+      const decoded = bs58.decode(pk.trim());
       _tradingKeypair = Keypair.fromSecretKey(decoded);
-    } catch {
-      throw new Error('TRADING_WALLET_PRIVATE_KEY is not valid base58');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`TRADING_WALLET_PRIVATE_KEY is not valid base58: ${msg}`);
     }
   }
   return _tradingKeypair;
@@ -52,6 +53,19 @@ export function getTradingKeypair(): Keypair {
 
 export function getTradingPublicKey(): string {
   return getTradingKeypair().publicKey.toBase58();
+}
+
+/**
+ * Get trading wallet address even if the private key failed to decode.
+ * Falls back to TRADING_WALLET_ADDRESS env var (read-only).
+ */
+export function getTradingAddress(): string | null {
+  try {
+    return getTradingPublicKey();
+  } catch {
+    // Fall back to address-only env var (like funding wallet does)
+    return process.env.TRADING_WALLET_ADDRESS?.trim() || null;
+  }
 }
 
 // ── Funding Wallet (has optional private key for deposits → trading) ──
@@ -63,7 +77,7 @@ export function getFundingKeypair(): Keypair | null {
   const pk = process.env.FUNDING_WALLET_PRIVATE_KEY;
   if (!pk) return null;
   try {
-    _fundingKeypair = Keypair.fromSecretKey(bs58.decode(pk));
+    _fundingKeypair = Keypair.fromSecretKey(bs58.decode(pk.trim()));
     return _fundingKeypair;
   } catch {
     return null;
@@ -294,11 +308,17 @@ export interface WalletConfig {
   coldAddress: string | null;
   tradingKeyConfigured: boolean;
   fundingKeyConfigured: boolean;
+  /** Human-readable error if trading key failed to load */
+  tradingKeyError?: string;
+  /** Human-readable error if funding key failed to load */
+  fundingKeyError?: string;
 }
 
 export function getWalletConfig(): WalletConfig {
   let tradingAddress: string | null = null;
   let tradingKeyConfigured = false;
+  let tradingKeyError: string | undefined;
+  let fundingKeyError: string | undefined;
 
   try {
     tradingAddress = getTradingPublicKey();
@@ -306,17 +326,23 @@ export function getWalletConfig(): WalletConfig {
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     console.warn('[wallet-manager] Trading key failed:', msg);
-    // Check if the env var exists at all vs bad format
     if (process.env.TRADING_WALLET_PRIVATE_KEY) {
-      console.warn('[wallet-manager] TRADING_WALLET_PRIVATE_KEY is set but failed to decode — check format (must be base58 64-byte secret key)');
+      tradingKeyError = 'Key is set but failed to decode — must be base58 64-byte secret key';
+      console.warn('[wallet-manager]', tradingKeyError);
     } else {
-      console.warn('[wallet-manager] TRADING_WALLET_PRIVATE_KEY is not set in environment');
+      tradingKeyError = 'TRADING_WALLET_PRIVATE_KEY is not set';
+      console.warn('[wallet-manager]', tradingKeyError);
     }
+    // Try address-only fallback
+    tradingAddress = getTradingAddress();
   }
 
   const fundingKp = getFundingKeypair();
   if (!fundingKp && process.env.FUNDING_WALLET_PRIVATE_KEY) {
-    console.warn('[wallet-manager] FUNDING_WALLET_PRIVATE_KEY is set but failed to decode');
+    fundingKeyError = 'Key is set but failed to decode — must be base58 64-byte secret key';
+    console.warn('[wallet-manager] FUNDING_WALLET_PRIVATE_KEY:', fundingKeyError);
+  } else if (!fundingKp && !process.env.FUNDING_WALLET_PRIVATE_KEY) {
+    // Not an error — funding can be address-only (watch mode)
   }
 
   return {
@@ -325,5 +351,7 @@ export function getWalletConfig(): WalletConfig {
     coldAddress: getColdWalletAddress(),
     tradingKeyConfigured,
     fundingKeyConfigured: !!fundingKp,
+    ...(tradingKeyError ? { tradingKeyError } : {}),
+    ...(fundingKeyError ? { fundingKeyError } : {}),
   };
 }
