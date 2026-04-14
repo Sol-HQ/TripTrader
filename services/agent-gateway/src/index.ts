@@ -98,6 +98,12 @@ app.get('/api/health', async (_req, res) => {
   });
 });
 
+// Warm-up endpoint (no auth — just loads model into memory)
+app.post('/api/warm', async (_req, res) => {
+  await warmUpOllama();
+  res.json({ status: 'warm' });
+});
+
 // System Agent — OS-level control
 app.post('/api/system', async (req, res) => {
   try {
@@ -109,11 +115,18 @@ app.post('/api/system', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
+    // 120s timeout for Ollama inference
+    const timeout = setTimeout(() => {
+      if (!res.headersSent) {
+        res.status(504).json({ error: 'Agent response timed out (120s). Model may be cold — call POST /api/warm first.', agent: 'system' });
+      }
+    }, 120_000);
     const result = await systemChat(message, history ?? []);
-    res.json(result);
+    clearTimeout(timeout);
+    if (!res.headersSent) res.json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error';
-    res.status(500).json({ error: msg, agent: 'system' });
+    if (!res.headersSent) res.status(500).json({ error: msg, agent: 'system' });
   }
 });
 
@@ -128,11 +141,18 @@ app.post('/api/project', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
+    // 120s timeout for Ollama inference
+    const timeout = setTimeout(() => {
+      if (!res.headersSent) {
+        res.status(504).json({ error: 'Agent response timed out (120s). Model may be cold — call POST /api/warm first.', agent: 'project' });
+      }
+    }, 120_000);
     const result = await projectChat(message, history ?? []);
-    res.json(result);
+    clearTimeout(timeout);
+    if (!res.headersSent) res.json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error';
-    res.status(500).json({ error: msg, agent: 'project' });
+    if (!res.headersSent) res.status(500).json({ error: msg, agent: 'project' });
   }
 });
 
@@ -145,6 +165,37 @@ async function checkOllama(): Promise<boolean> {
     return r.ok;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Warm up Ollama model — loads it into memory with keep_alive=60m.
+ * First inference after cold start takes 30-90s; after warm-up it's 2-10s.
+ */
+async function warmUpOllama(): Promise<void> {
+  const base = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
+  const model = process.env.SYSTEM_MODEL ?? 'qwen2.5:14b';
+  console.log(`[warm-up] Loading ${model} into memory (keep_alive=60m)...`);
+  try {
+    const r = await fetch(`${base}/api/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        prompt: 'Hello',
+        stream: false,
+        options: { num_predict: 1 },
+        keep_alive: '60m',
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (r.ok) {
+      console.log(`[warm-up] ${model} loaded and warm.`);
+    } else {
+      console.warn(`[warm-up] ${model} responded with ${r.status}`);
+    }
+  } catch (err) {
+    console.warn(`[warm-up] Failed to warm ${model}:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -162,4 +213,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log('║  Auth: Authorization: Bearer <AGENT_GATEWAY_KEY>         ║');
   console.log('╚══════════════════════════════════════════════════════════╝');
   console.log('');
+
+  // Warm up Ollama in background (don't block server start)
+  warmUpOllama().catch(() => {});
 });
