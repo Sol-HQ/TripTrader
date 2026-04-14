@@ -78,7 +78,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
     window.Jupiter.init({
       displayMode: 'integrated',
       integratedTargetId: 'jupiter-swap-container',
-      endpoint: process.env.NEXT_PUBLIC_RPC_URL || 'https://api.mainnet-beta.solana.com',
+      endpoint: process.env.NEXT_PUBLIC_HELIUS_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL || 'https://api.mainnet-beta.solana.com',
       formProps: {
         initialInputMint: inputMint || SOL_MINT,
         initialOutputMint: outputMint || SOL_MINT,
@@ -276,7 +276,27 @@ function ServerSwapPanel({
   const [amount, setAmount] = useState('');
   const [slippage, setSlippage] = useState('50');
   const [executing, setExecuting] = useState(false);
-  const [result, setResult] = useState<{ status: string; signature?: string; error?: string; quote?: Record<string, string> } | null>(null);
+  const [result, setResult] = useState<{
+    status: string;
+    signature?: string;
+    error?: string;
+    quote?: Record<string, string>;
+  } | null>(null);
+
+  // ── Live quote state ──
+  interface LiveQuote {
+    inAmount: string;
+    outAmount: string;
+    otherAmountThreshold: string;
+    priceImpactPct: string;
+    slippageBps: number;
+    routePlan?: { swapInfo: { label: string; inAmount: string; outAmount: string; feeAmount: string }; percent: number }[];
+  }
+  const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
+  const quoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quoteAbort = useRef<AbortController | null>(null);
 
   // The selected token from the chart (what the user is looking at)
   const targetMint = propOutputMint || USDC;
@@ -289,19 +309,68 @@ function ServerSwapPanel({
   const inputInfo = getTokenInfo(inputMint);
   const outputInfo = getTokenInfo(outputMint);
 
-  // Human-readable descriptions
   const spendLabel = inputInfo.symbol;
   const receiveLabel = outputInfo.symbol;
 
-  const handleSwap = useCallback(async (dryRun: boolean) => {
+  // ── Auto-fetch Jupiter quote when amount/side/slippage changes ──
+  useEffect(() => {
+    // Clear previous timer + abort
+    if (quoteTimer.current) clearTimeout(quoteTimer.current);
+    if (quoteAbort.current) quoteAbort.current.abort();
+
     const amt = parseFloat(amount);
-    if (!amt || amt <= 0) return;
-    if (!dryRun && !keyLoaded) return;
+    if (!amt || amt <= 0 || inputMint === outputMint) {
+      setLiveQuote(null);
+      setQuoteError('');
+      return;
+    }
+
+    setQuoteLoading(true);
+    setQuoteError('');
+
+    // Debounce 400ms
+    quoteTimer.current = setTimeout(async () => {
+      const controller = new AbortController();
+      quoteAbort.current = controller;
+
+      try {
+        const lamports = Math.floor(amt * Math.pow(10, inputInfo.decimals));
+        const url = `/api/jupiter/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${lamports}&slippageBps=${parseInt(slippage) || 50}`;
+        const res = await fetch(url, { signal: controller.signal });
+        const data = await res.json();
+
+        if (controller.signal.aborted) return;
+
+        if (data.error) {
+          setQuoteError(data.error);
+          setLiveQuote(null);
+        } else {
+          setLiveQuote(data);
+          setQuoteError('');
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setQuoteError('Failed to fetch quote');
+        setLiveQuote(null);
+      } finally {
+        if (!controller.signal.aborted) setQuoteLoading(false);
+      }
+    }, 400);
+
+    return () => {
+      if (quoteTimer.current) clearTimeout(quoteTimer.current);
+      if (quoteAbort.current) quoteAbort.current.abort();
+    };
+  }, [amount, inputMint, outputMint, inputInfo.decimals, slippage, side]);
+
+  // ── Execute swap (always live — no more dry run button) ──
+  const handleSwap = useCallback(async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0 || !keyLoaded) return;
     setExecuting(true);
     setResult(null);
 
     try {
-      // Use CORRECT decimals for the INPUT token
       const lamports = Math.floor(amt * Math.pow(10, inputInfo.decimals));
 
       const res = await fetch('/api/trade/execute', {
@@ -313,8 +382,8 @@ function ServerSwapPanel({
           amountLamports: String(lamports),
           slippageBps: parseInt(slippage) || 50,
           side,
-          dryRun,
-          botSign: !dryRun,
+          dryRun: false,
+          botSign: true,
           signerWallet: walletRole,
         }),
       });
@@ -331,6 +400,22 @@ function ServerSwapPanel({
   const shortAddr = (addr: string | null | undefined) =>
     addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
 
+  // Computed values from live quote
+  const estimatedOutput = liveQuote
+    ? formatTokenAmount(liveQuote.outAmount, outputInfo.decimals)
+    : null;
+  const minReceived = liveQuote?.otherAmountThreshold
+    ? formatTokenAmount(liveQuote.otherAmountThreshold, outputInfo.decimals)
+    : null;
+  const priceImpact = liveQuote?.priceImpactPct ?? null;
+  const routeHops = liveQuote?.routePlan ?? [];
+
+  // Effective rate (how much output per 1 unit of input)
+  const effectiveRate = liveQuote
+    ? (parseFloat(liveQuote.outAmount) / Math.pow(10, outputInfo.decimals)) /
+      (parseFloat(liveQuote.inAmount) / Math.pow(10, inputInfo.decimals))
+    : null;
+
   return (
     <div className="jup-server-panel">
       <div className="jup-server-panel-title">
@@ -339,21 +424,22 @@ function ServerSwapPanel({
 
       {/* ── Buy/Sell toggle ── */}
       <div className="jup-server-side-toggle">
-        <button className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => { setSide('buy'); setResult(null); }}>
+        <button
+          className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`}
+          onClick={() => { setSide('buy'); setResult(null); setLiveQuote(null); }}
+        >
           Buy {targetInfo.symbol}
         </button>
-        <button className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => { setSide('sell'); setResult(null); }}>
+        <button
+          className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`}
+          onClick={() => { setSide('sell'); setResult(null); setLiveQuote(null); }}
+        >
           Sell {targetInfo.symbol}
         </button>
       </div>
 
-      {/* ── Clear swap direction summary ── */}
+      {/* ── Swap direction ── */}
       <div className="jup-swap-summary">
-        <div className="jup-swap-summary-line">
-          {side === 'buy'
-            ? <>Spending <strong>{spendLabel}</strong> to buy <strong>{receiveLabel}</strong></>
-            : <>Selling <strong>{spendLabel}</strong> to receive <strong>{receiveLabel}</strong></>}
-        </div>
         <div className="jup-swap-direction">
           <span className="jup-swap-token from">{inputInfo.symbol}</span>
           <span className="jup-swap-arrow">→</span>
@@ -361,10 +447,10 @@ function ServerSwapPanel({
         </div>
       </div>
 
-      {/* ── Amount input — clearly labeled ── */}
+      {/* ── Amount input ── */}
       <div className="jup-server-input-group">
         <label className="jup-server-label">
-          Amount of {spendLabel} to spend
+          You spend
         </label>
         <div className="jup-input-with-unit">
           <input
@@ -372,7 +458,7 @@ function ServerSwapPanel({
             type="number"
             min="0"
             step="0.001"
-            placeholder={`0.00 ${spendLabel}`}
+            placeholder="0.00"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
           />
@@ -380,48 +466,135 @@ function ServerSwapPanel({
         </div>
       </div>
 
-      {/* ── Slippage ── */}
-      <div className="jup-server-input-group">
-        <label className="jup-server-label">
-          Max slippage ({parseInt(slippage) ? (parseInt(slippage) / 100).toFixed(2) : '0.50'}%)
-        </label>
-        <input
-          className="jup-server-input"
-          type="number"
-          min="1"
-          max="5000"
-          step="1"
-          placeholder="50"
-          value={slippage}
-          onChange={(e) => setSlippage(e.target.value)}
-        />
+      {/* ── LIVE ESTIMATE — the core feature ── */}
+      <div className="jup-estimate-box">
+        <label className="jup-server-label">You receive (estimated)</label>
+        <div className={`jup-estimate-value ${quoteLoading ? 'loading' : estimatedOutput ? 'ready' : ''}`}>
+          {quoteLoading && <span className="jup-estimate-spinner">⟳</span>}
+          {!quoteLoading && estimatedOutput && (
+            <>
+              <span className="jup-estimate-amount">~{estimatedOutput}</span>
+              <span className="jup-estimate-token">{receiveLabel}</span>
+            </>
+          )}
+          {!quoteLoading && !estimatedOutput && !quoteError && (
+            <span className="jup-estimate-placeholder">Enter amount above</span>
+          )}
+          {!quoteLoading && quoteError && (
+            <span className="jup-estimate-error">{quoteError}</span>
+          )}
+        </div>
+        {effectiveRate !== null && (
+          <div className="jup-estimate-rate">
+            1 {spendLabel} ≈ {effectiveRate >= 1 ? effectiveRate.toFixed(4) : effectiveRate.toFixed(8)} {receiveLabel}
+          </div>
+        )}
       </div>
 
-      {/* ── Actions ── */}
+      {/* ── Route + Fee Details (expand when quote is available) ── */}
+      {liveQuote && (
+        <div className="jup-route-details">
+          <div className="jup-route-header">Route Details</div>
+
+          <div className="jup-route-grid">
+            <div className="jup-route-item">
+              <span className="jup-route-label">Min received</span>
+              <span className="jup-route-value">{minReceived} {receiveLabel}</span>
+            </div>
+            <div className="jup-route-item">
+              <span className="jup-route-label">Price impact</span>
+              <span className={`jup-route-value ${parseFloat(priceImpact || '0') > 1 ? 'warn' : ''}`}>
+                {priceImpact ? `${priceImpact}%` : '<0.01%'}
+              </span>
+            </div>
+            <div className="jup-route-item">
+              <span className="jup-route-label">Slippage tolerance</span>
+              <span className="jup-route-value">
+                {(parseInt(slippage) / 100).toFixed(2)}%
+              </span>
+            </div>
+            <div className="jup-route-item">
+              <span className="jup-route-label">Priority fee</span>
+              <span className="jup-route-value">Auto (Helius)</span>
+            </div>
+          </div>
+
+          {/* Route hops */}
+          {routeHops.length > 0 && (
+            <div className="jup-route-hops">
+              <span className="jup-route-label">Route:</span>
+              {routeHops.map((hop, i) => (
+                <span key={i} className="jup-route-hop">
+                  {hop.swapInfo.label || 'DEX'}
+                  {hop.percent < 100 && <span className="jup-route-pct">({hop.percent}%)</span>}
+                  {i < routeHops.length - 1 && <span className="jup-route-hop-arrow"> → </span>}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Slippage control ── */}
+      <div className="jup-server-input-group jup-slippage-row">
+        <label className="jup-server-label">
+          Slippage
+        </label>
+        <div className="jup-slippage-presets">
+          {['25', '50', '100', '300'].map((val) => (
+            <button
+              key={val}
+              className={`jup-slippage-btn ${slippage === val ? 'active' : ''}`}
+              onClick={() => setSlippage(val)}
+            >
+              {(parseInt(val) / 100).toFixed(2)}%
+            </button>
+          ))}
+          <div className="jup-input-with-unit jup-slippage-custom">
+            <input
+              className="jup-server-input"
+              type="number"
+              min="1"
+              max="5000"
+              step="1"
+              title="Custom slippage in basis points"
+              placeholder="50"
+              value={slippage}
+              onChange={(e) => setSlippage(e.target.value)}
+            />
+            <span className="jup-input-unit">bps</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Execute button ── */}
       <div className="jup-server-actions">
         <button
-          className="jup-server-btn dry"
-          onClick={() => handleSwap(true)}
-          disabled={executing || !amount || parseFloat(amount) <= 0}
-        >
-          {executing ? '...' : `Preview: ${amount || '?'} ${spendLabel} → ? ${receiveLabel}`}
-        </button>
-        <button
           className="jup-server-btn live"
-          onClick={() => handleSwap(false)}
-          disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0}
-          title={!keyLoaded ? 'Wallet key not loaded — cannot sign' : `Execute swap: ${spendLabel} → ${receiveLabel}`}
+          onClick={handleSwap}
+          disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0 || !liveQuote}
+          title={
+            !keyLoaded
+              ? 'Wallet key not loaded — cannot sign'
+              : !liveQuote
+              ? 'Waiting for quote...'
+              : `Swap ${amount} ${spendLabel} → ~${estimatedOutput} ${receiveLabel}`
+          }
         >
-          {executing ? '...' : `⚡ Swap ${amount || '?'} ${spendLabel} → ${receiveLabel}`}
+          {executing
+            ? 'Swapping...'
+            : liveQuote
+            ? `⚡ Swap ${amount || '?'} ${spendLabel} → ~${estimatedOutput} ${receiveLabel}`
+            : `⚡ Swap ${spendLabel} → ${receiveLabel}`}
         </button>
       </div>
 
-      {/* ── Result display with formatted amounts ── */}
+      {/* ── Execution result ── */}
       {result && (
         <div className={`jup-server-result ${result.status === 'confirmed' ? 'success' : result.status === 'simulated' ? 'sim' : 'error'}`}>
           <div className="jup-server-result-status">
             {result.status === 'confirmed' && '✅ Swap Confirmed'}
-            {result.status === 'simulated' && '🧪 Quote Preview (not executed)'}
+            {result.status === 'simulated' && '🧪 Simulated'}
             {(result.status === 'error' || result.status === 'failed') && '❌ Swap Failed'}
           </div>
           {result.signature && (
@@ -438,26 +611,20 @@ function ServerSwapPanel({
           {result.quote && (
             <div className="jup-server-result-quote">
               <div className="jup-quote-line">
-                <span className="jup-quote-label">You spend:</span>
+                <span className="jup-quote-label">Spent:</span>
                 <span className="jup-quote-value">{formatTokenAmount(result.quote.inAmount, inputInfo.decimals)} {inputInfo.symbol}</span>
               </div>
               <div className="jup-quote-line">
-                <span className="jup-quote-label">You receive:</span>
+                <span className="jup-quote-label">Received:</span>
                 <span className="jup-quote-value">{formatTokenAmount(result.quote.outAmount, outputInfo.decimals)} {outputInfo.symbol}</span>
               </div>
-              {result.quote.priceImpactPct && (
-                <div className="jup-quote-line">
-                  <span className="jup-quote-label">Price impact:</span>
-                  <span className="jup-quote-value">{result.quote.priceImpactPct}%</span>
-                </div>
-              )}
             </div>
           )}
         </div>
       )}
 
       <div className="jup-server-info">
-        Route: Jupiter API · Signer: {walletRole} wallet · Sender: Helius staked connections
+        Jupiter v6 API · {walletRole} wallet signs · Helius staked connections send
       </div>
     </div>
   );

@@ -727,6 +727,160 @@ body.is-resizing * {
   color: #ffaa44;
 }
 
+/* ── Live Estimate Box ── */
+.jup-estimate-box {
+  background: var(--surface-alt, rgba(255,255,255,0.03));
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.jup-estimate-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+  transition: opacity 0.2s;
+}
+.jup-estimate-value.loading {
+  opacity: 0.5;
+}
+.jup-estimate-spinner {
+  display: inline-block;
+  animation: spin 1s linear infinite;
+  font-size: 16px;
+  color: var(--text-muted);
+}
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.jup-estimate-amount {
+  color: var(--neon-green, #00FF88);
+}
+.jup-estimate-token {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.jup-estimate-placeholder {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.jup-estimate-error {
+  font-size: 12px;
+  color: #ff6666;
+}
+.jup-estimate-rate {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+  font-family: var(--font-mono);
+}
+
+/* ── Route Details ── */
+.jup-route-details {
+  background: var(--surface-alt, rgba(255,255,255,0.02));
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 6px 0;
+  font-size: 11px;
+}
+.jup-route-header {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.jup-route-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+}
+.jup-route-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+.jup-route-label {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.jup-route-value {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.jup-route-value.warn {
+  color: #ff8844;
+}
+.jup-route-hops {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+}
+.jup-route-hop {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.jup-route-pct {
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+.jup-route-hop-arrow {
+  color: var(--neon-green, #00FF88);
+}
+
+/* ── Slippage Presets ── */
+.jup-slippage-row {
+  border-top: 1px solid rgba(255,255,255,0.06);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+.jup-slippage-presets {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.jup-slippage-btn {
+  background: var(--surface-alt, rgba(255,255,255,0.05));
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.jup-slippage-btn:hover {
+  background: rgba(255,255,255,0.1);
+  color: var(--text-primary);
+}
+.jup-slippage-btn.active {
+  background: rgba(0, 255, 136, 0.15);
+  border-color: var(--neon-green, #00FF88);
+  color: var(--neon-green, #00FF88);
+  font-weight: 700;
+}
+.jup-slippage-custom {
+  max-width: 80px;
+}
+.jup-slippage-custom .jup-server-input {
+  font-size: 10px;
+  padding: 3px 30px 3px 6px;
+}
+
 /* ── Quote result lines ── */
 .jup-quote-line {
   display: flex;
