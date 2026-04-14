@@ -9,21 +9,21 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `ec52a8b` |
-| **Date** | 2026-04-13 |
+| **Last commit** | pending (this session) |
+| **Date** | 2026-04-14 |
 | **Branch** | `main` |
 | **Build** | TS clean |
-| **Pushed** | Yes — Sol-HQ/TripTrader |
+| **Pushed** | Pending |
 
-## What Just Shipped (ec52a8b)
+## What Just Shipped (this session)
 
-16 files changed across 5 areas:
-
-1. **Agent Gateway** — System agent now has 9 tools (added `search_files`, `disk_usage`, `network_info`). Project agent now has 8 tools (added `get_api_routes`, `get_components`). Both have comprehensive system prompts.
-2. **Multi-Provider Chat** — 7 LLM providers: Ollama, OpenAI, Groq, xAI/Grok, Perplexity, Anthropic, Headless agents. Explicit selection (no fallback chain).
-3. **Security** — Site-wide PIN gate (`SitePinGate.tsx`), DEV mode PIN, wallet transfers locked to internal wallets only (trading/funding/cold). No external sends.
-4. **Architecture Docs** — 6 Mermaid diagrams in `docs/architecture/agent-wiring.md`.
-5. **Scripts** — `bundle-secrets.ps1` for secure `.env.local` transfer.
+1. **Ollama Model Upgrade** — TEO now has `qwen2.5:14b` (9GB, much better at tool calling). Gateway .env updated. `llama3.1:8b` kept as backup.
+2. **`gh` CLI installed on TEO** — v2.89.0, ready for `gh auth login`.
+3. **Hardwired Gateway Connection** — `NEXT_PUBLIC_HEADLESS_URL` + `NEXT_PUBLIC_HEADLESS_KEY` env vars. UI auto-connects to TEO without manual settings entry.
+4. **Agent Identity Enhancement** — Both agents now know their machine name (TEO), IP, exact hardware specs, installed software versions, and relationship to the other agent.
+5. **Agent Expandability** — Both prompts explain how to add tools, update knowledge, and reference skill docs. Project agent gained `read_skill` tool (9 tools now, was 8).
+6. **Build History Doc** — `docs/BUILD-HISTORY.md` — complete project history, architecture, lessons learned, Task Scheduler notes.
+7. **HEADLESS-IDENTITY.md** — TEO self-awareness document (from prior session, now tracked).
 
 ## Key Files Quick Reference
 
@@ -69,8 +69,16 @@ NEXT_PUBLIC_DEV_PIN=
 
 # Ollama (headless machine)
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-SYSTEM_MODEL=llama3.1:8b
-PROJECT_MODEL=llama3.1:8b
+SYSTEM_MODEL=qwen2.5:14b
+PROJECT_MODEL=qwen2.5:14b
+
+# Headless Gateway (hardwired in UI)
+NEXT_PUBLIC_HEADLESS_URL=http://192.168.100.150:4400
+NEXT_PUBLIC_HEADLESS_KEY=
+
+# Headless Gateway (hardwired in UI)
+NEXT_PUBLIC_HEADLESS_URL=http://192.168.100.150:4400
+NEXT_PUBLIC_HEADLESS_KEY=
 ```
 
 ## Headless Machine Checklist

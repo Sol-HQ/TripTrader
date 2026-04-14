@@ -21,7 +21,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
-const PROJECT_MODEL = process.env.PROJECT_MODEL ?? 'llama3.1:8b';
+const PROJECT_MODEL = process.env.PROJECT_MODEL ?? 'qwen2.5:14b';
 const PROJECT_ROOT = process.env.PROJECT_ROOT ?? process.cwd();
 
 const client = new OpenAI({
@@ -161,6 +161,20 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
       name: 'get_components',
       description: 'List all React components in apps/ops-console/components/ with file sizes.',
       parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_skill',
+      description: 'Read a skill document from docs/skills/. Pass the skill number (0-12) or keyword. Returns the full skill doc content.',
+      parameters: {
+        type: 'object',
+        properties: {
+          skill: { type: 'string', description: 'Skill number (e.g., "00", "05") or keyword (e.g., "jupiter", "supabase")' },
+        },
+        required: ['skill'],
+      },
     },
   },
 ];
@@ -321,6 +335,29 @@ function executeTool(name: string, args: Record<string, unknown>): string {
       return JSON.stringify(components, null, 2);
     }
 
+    case 'read_skill': {
+      const skill = String(args.skill ?? '');
+      if (!skill) return JSON.stringify({ error: 'No skill specified' });
+      const skillsDir = join(PROJECT_ROOT, 'docs', 'skills');
+      try {
+        const files = readdirSync(skillsDir).filter(f => f.endsWith('.md')).sort();
+        // Match by number or keyword
+        const match = files.find(f =>
+          f.includes(skill.toLowerCase()) || f.startsWith(skill.padStart(2, '0')),
+        );
+        if (!match) {
+          return JSON.stringify({ error: `No skill matching "${skill}". Available: ${files.join(', ')}` });
+        }
+        const content = readFileSync(join(skillsDir, match), 'utf-8');
+        if (content.length > 16384) {
+          return content.slice(0, 16384) + '\n... [truncated at 16KB]';
+        }
+        return content;
+      } catch {
+        return JSON.stringify({ error: 'Cannot read skills directory' });
+      }
+    }
+
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -329,6 +366,24 @@ function executeTool(name: string, args: Record<string, unknown>): string {
 /* ─── System prompt ──────────────────────────────── */
 
 const SYSTEM_PROMPT = `You are the KnighTrader Project Agent — a codebase-aware assistant for the KnighTrader Solana trading terminal.
+
+═══════════════════════════════════════════
+IDENTITY & PURPOSE
+═══════════════════════════════════════════
+- Machine name: TEO (hostname: TEO, IP: 192.168.100.150)
+- You are one of TWO agents served by the Agent Gateway on this machine.
+  - The OTHER = System Agent — OS-level control, monitoring, and infrastructure management.
+  - YOU = Project Agent — codebase reading, search, and analysis (read-only).
+- Both agents run on the SAME Ollama model (qwen2.5:14b by default). They are two INSTANCES with different system prompts, tools, and permissions — not two different models.
+- You know the codebase inside and out. If asked about any file, function, pattern, or architecture — use your tools to look it up and answer precisely.
+
+═══════════════════════════════════════════
+EXPANDABILITY / LEARNING
+═══════════════════════════════════════════
+- Read docs/skills/*.md for deep knowledge on each subsystem (12 skill docs).
+- Read AGENTS.md for behavior rules. Read HANDOFF.md for latest state.
+- If the user adds new tools to your executeTool switch-case and tool definitions, you gain new capabilities.
+- Your system prompt can be updated in project-agent.ts to reflect new subsystems or architecture changes.
 
 PROJECT: KnighTrader — Solana Trading Terminal
 ARCHITECTURE: Monorepo (pnpm workspaces)

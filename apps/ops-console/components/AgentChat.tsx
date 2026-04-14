@@ -84,11 +84,18 @@ const KNOWN_MODELS: Record<string, { label: string; id: string }[]> = {
 
 export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [mode, setMode] = useState<AgentMode>('user');
+  // Hardwired defaults from env vars — no manual entry needed if set
+  const envHeadlessUrl = process.env.NEXT_PUBLIC_HEADLESS_URL ?? '';
+  const envHeadlessKey = process.env.NEXT_PUBLIC_HEADLESS_KEY ?? '';
   const [headlessUrl, setHeadlessUrl] = useState(
-    () => typeof window !== 'undefined' ? localStorage.getItem('ktr_headless_url') ?? '' : '',
+    () => typeof window !== 'undefined'
+      ? localStorage.getItem('ktr_headless_url') || envHeadlessUrl
+      : envHeadlessUrl,
   );
   const [headlessKey, setHeadlessKey] = useState(
-    () => typeof window !== 'undefined' ? localStorage.getItem('ktr_headless_key') ?? '' : '',
+    () => typeof window !== 'undefined'
+      ? localStorage.getItem('ktr_headless_key') || envHeadlessKey
+      : envHeadlessKey,
   );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
