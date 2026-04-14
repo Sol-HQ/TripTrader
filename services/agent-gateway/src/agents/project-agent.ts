@@ -19,15 +19,9 @@ import OpenAI from 'openai';
 import { execSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { getInference } from '../inference.js';
 
-const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
-const PROJECT_MODEL = process.env.PROJECT_MODEL ?? 'qwen2.5:7b';
 const PROJECT_ROOT = process.env.PROJECT_ROOT ?? process.cwd();
-
-const client = new OpenAI({
-  baseURL: `${OLLAMA_BASE}/v1`,
-  apiKey: 'ollama',
-});
 
 /* ─── Security filters ───────────────────────────── */
 
@@ -392,7 +386,9 @@ RULES:
 export async function projectChat(
   message: string,
   history: Array<{ role: string; content: string }>,
-): Promise<{ content: string; model: string; agent: string; toolCalls?: string[] }> {
+): Promise<{ content: string; model: string; agent: string; provider: string; toolCalls?: string[] }> {
+  const { client, provider, projectModel } = getInference();
+
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     ...history.slice(-20).map(m => ({
@@ -405,7 +401,7 @@ export async function projectChat(
   const toolsUsed: string[] = [];
 
   let response = await client.chat.completions.create({
-    model: PROJECT_MODEL,
+    model: projectModel,
     messages,
     tools: TOOLS,
     tool_choice: 'auto',
@@ -435,7 +431,7 @@ export async function projectChat(
     }
 
     response = await client.chat.completions.create({
-      model: PROJECT_MODEL,
+      model: projectModel,
       messages,
       tools: TOOLS,
       tool_choice: 'auto',
@@ -448,8 +444,9 @@ export async function projectChat(
 
   return {
     content: assistantMessage?.content ?? 'No response.',
-    model: PROJECT_MODEL,
+    model: projectModel,
     agent: 'project',
+    provider,
     toolCalls: toolsUsed.length > 0 ? toolsUsed : undefined,
   };
 }

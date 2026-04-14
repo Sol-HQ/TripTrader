@@ -18,6 +18,7 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import { systemChat } from './agents/system-agent.js';
 import { projectChat } from './agents/project-agent.js';
+import { getInference } from './inference.js';
 
 /* ─── Crash protection ──────────────────────────── */
 process.on('uncaughtException', (err) => {
@@ -94,16 +95,19 @@ app.use('/api/project', rateLimit);
 
 // Health check (no auth required — basic status only)
 app.get('/api/health', async (_req, res) => {
-  const ollamaUp = await checkOllama();
+  const inf = getInference();
+  const ollamaUp = inf.provider === 'ollama' ? await checkOllama() : null;
   res.json({
     status: 'ok',
     uptime: process.uptime(),
     hostname: process.env.COMPUTERNAME ?? 'headless',
+    provider: inf.provider,
     ollama: ollamaUp,
     agents: {
-      system: { model: process.env.SYSTEM_MODEL ?? 'qwen2.5:7b' },
-      project: { model: process.env.PROJECT_MODEL ?? 'qwen2.5:7b' },
+      system: { model: inf.systemModel },
+      project: { model: inf.projectModel },
     },
+    timeoutMs: inf.timeoutMs,
   });
 });
 
@@ -124,12 +128,12 @@ app.post('/api/system', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    // 300s timeout for Ollama inference (14b model on 4-core CPU is slow)
+    const { timeoutMs } = getInference();
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
-        res.status(504).json({ error: 'Agent response timed out (300s). Model may be cold — call POST /api/warm first.', agent: 'system' });
+        res.status(504).json({ error: `Agent timed out (${timeoutMs / 1000}s). Try a simpler question.`, agent: 'system' });
       }
-    }, 300_000);
+    }, timeoutMs);
     const result = await systemChat(message, history ?? []);
     clearTimeout(timeout);
     if (!res.headersSent) res.json(result);
@@ -150,12 +154,12 @@ app.post('/api/project', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    // 300s timeout for Ollama inference (14b model on 4-core CPU is slow)
+    const { timeoutMs } = getInference();
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
-        res.status(504).json({ error: 'Agent response timed out (300s). Model may be cold — call POST /api/warm first.', agent: 'project' });
+        res.status(504).json({ error: `Agent timed out (${timeoutMs / 1000}s). Try a simpler question.`, agent: 'project' });
       }
-    }, 300_000);
+    }, timeoutMs);
     const result = await projectChat(message, history ?? []);
     clearTimeout(timeout);
     if (!res.headersSent) res.json(result);

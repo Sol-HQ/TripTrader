@@ -20,14 +20,7 @@ import { execSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-
-const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
-const SYSTEM_MODEL = process.env.SYSTEM_MODEL ?? 'qwen2.5:7b';
-
-const client = new OpenAI({
-  baseURL: `${OLLAMA_BASE}/v1`,
-  apiKey: 'ollama',
-});
+import { getInference } from '../inference.js';
 
 /* ─── Blocked command patterns (security) ─────── */
 
@@ -423,7 +416,9 @@ RULES:
 export async function systemChat(
   message: string,
   history: Array<{ role: string; content: string }>,
-): Promise<{ content: string; model: string; agent: string; toolCalls?: string[] }> {
+): Promise<{ content: string; model: string; agent: string; provider: string; toolCalls?: string[] }> {
+  const { client, provider, systemModel } = getInference();
+
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     ...history.slice(-20).map(m => ({
@@ -436,7 +431,7 @@ export async function systemChat(
   const toolsUsed: string[] = [];
 
   let response = await client.chat.completions.create({
-    model: SYSTEM_MODEL,
+    model: systemModel,
     messages,
     tools: TOOLS,
     tool_choice: 'auto',
@@ -466,7 +461,7 @@ export async function systemChat(
     }
 
     response = await client.chat.completions.create({
-      model: SYSTEM_MODEL,
+      model: systemModel,
       messages,
       tools: TOOLS,
       tool_choice: 'auto',
@@ -479,8 +474,9 @@ export async function systemChat(
 
   return {
     content: assistantMessage?.content ?? 'No response.',
-    model: SYSTEM_MODEL,
+    model: systemModel,
     agent: 'system',
+    provider,
     toolCalls: toolsUsed.length > 0 ? toolsUsed : undefined,
   };
 }

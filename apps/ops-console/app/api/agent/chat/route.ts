@@ -546,11 +546,17 @@ async function executeTool(name: string, args: Record<string, string> = {}): Pro
     }
 
     case 'get_codebase_map': {
+      if (process.env.VERCEL) {
+        return JSON.stringify({ error: 'Codebase map not available in cloud deployment. Use the Headless Project Agent to browse files on TEO.' });
+      }
       const tree = buildFileTree(PROJECT_ROOT);
       return tree.join('\n');
     }
 
     case 'get_file_content': {
+      if (process.env.VERCEL) {
+        return JSON.stringify({ error: 'File reading not available in cloud deployment. Use the Headless Project Agent to read files on TEO.' });
+      }
       const filePath = args.path ?? '';
       if (!filePath) return JSON.stringify({ error: 'No path provided' });
       if (!isPathAllowed(filePath)) {
