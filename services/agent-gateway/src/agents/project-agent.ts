@@ -465,11 +465,12 @@ export async function projectChat(
     }
 
     const tRound = Date.now();
+    // After 3 rounds of tool use, force the model to answer instead of more tool calls
+    const forceAnswer = rounds >= 3;
     response = await client.chat.completions.create({
       model: projectModel,
       messages,
-      tools: TOOLS,
-      tool_choice: 'auto',
+      ...(forceAnswer ? {} : { tools: TOOLS, tool_choice: 'auto' as const }),
       temperature: 0.1,
       max_tokens: 2048,
     });
