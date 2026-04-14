@@ -492,20 +492,23 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
 }
 
 /**
- * Execute a SEND action — transfers SOL from one internal wallet to another address.
+ * Execute a SEND action — transfers SOL between internal wallets only.
+ * SECURITY: destination must be 'trading', 'funding', or 'cold' — external addresses blocked.
  */
 async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
   const fromWallet = rule.wallet_from || 'trading';
-  const toAddress = rule.wallet_to || '';
+  const toWallet = rule.wallet_to || '';
 
-  if (!toAddress) {
-    ctx.addBotLog('error', 'strategy', `Rule #${idx + 1}: SEND — no destination address configured`);
-    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'No destination address' });
+  // SECURITY: Only internal wallet aliases allowed
+  const ALLOWED_DESTINATIONS = ['trading', 'funding', 'cold'];
+  if (!toWallet || !ALLOWED_DESTINATIONS.includes(toWallet)) {
+    ctx.addBotLog('error', 'strategy', `Rule #${idx + 1}: SEND — destination must be trading, funding, or cold (got: "${toWallet}")`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'External addresses blocked — use trading, funding, or cold' });
     return;
   }
 
   if (ctx.dryRun) {
-    ctx.addBotLog('trade', 'strategy', `[DRY RUN] Rule #${idx + 1}: SEND ${amount} SOL ${fromWallet} → ${toAddress.slice(0, 8)}...`);
+    ctx.addBotLog('trade', 'strategy', `[DRY RUN] Rule #${idx + 1}: SEND ${amount} SOL ${fromWallet} → ${toWallet}`);
     showToast('success', 'Strategy Dry Run', `Rule #${idx + 1}: SEND ${amount} SOL — simulated`);
     ctx.onRuleFilled({ ruleId: rule.id, status: 'simulated' });
     return;
@@ -517,7 +520,7 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from: fromWallet,
-        destination: toAddress,
+        destination: toWallet,
         amountSol: amount,
       }),
     });

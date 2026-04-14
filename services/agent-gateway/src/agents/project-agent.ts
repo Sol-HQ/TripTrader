@@ -147,6 +147,22 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
       parameters: { type: 'object', properties: {} },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_api_routes',
+      description: 'List all Next.js API routes with their HTTP methods and a brief description parsed from the file.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_components',
+      description: 'List all React components in apps/ops-console/components/ with file sizes.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
 ];
 
 /* ─── Tool executors ─────────────────────────────── */
@@ -254,6 +270,57 @@ function executeTool(name: string, args: Record<string, unknown>): string {
       return JSON.stringify(results);
     }
 
+    case 'get_api_routes': {
+      const apiDir = join(PROJECT_ROOT, 'apps', 'ops-console', 'app', 'api');
+      const routes: Array<{ route: string; methods: string[]; sizeKB: string }> = [];
+      function scanApiDir(dir: string, prefix: string) {
+        try {
+          const entries = readdirSync(dir);
+          for (const entry of entries) {
+            const full = join(dir, entry);
+            try {
+              const s = statSync(full);
+              if (s.isDirectory()) {
+                scanApiDir(full, prefix + '/' + entry);
+              } else if (entry === 'route.ts' || entry === 'route.js') {
+                const content = readFileSync(full, 'utf-8');
+                const methods: string[] = [];
+                for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+                  if (content.includes(`export async function ${m}`) || content.includes(`export function ${m}`)) {
+                    methods.push(m);
+                  }
+                }
+                routes.push({
+                  route: '/api' + prefix,
+                  methods: methods.length ? methods : ['UNKNOWN'],
+                  sizeKB: (s.size / 1024).toFixed(1),
+                });
+              }
+            } catch { /* skip */ }
+          }
+        } catch { /* skip */ }
+      }
+      scanApiDir(apiDir, '');
+      return JSON.stringify(routes, null, 2);
+    }
+
+    case 'get_components': {
+      const compDir = join(PROJECT_ROOT, 'apps', 'ops-console', 'components');
+      const components: Array<{ name: string; sizeKB: string }> = [];
+      try {
+        const entries = readdirSync(compDir).filter(
+          f => f.endsWith('.tsx') || f.endsWith('.ts') || f.endsWith('.jsx'),
+        ).sort();
+        for (const entry of entries) {
+          try {
+            const s = statSync(join(compDir, entry));
+            components.push({ name: entry, sizeKB: (s.size / 1024).toFixed(1) });
+          } catch { /* skip */ }
+        }
+      } catch { /* skip */ }
+      return JSON.stringify(components, null, 2);
+    }
+
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -265,42 +332,49 @@ const SYSTEM_PROMPT = `You are the KnighTrader Project Agent — a codebase-awar
 
 PROJECT: KnighTrader — Solana Trading Terminal
 ARCHITECTURE: Monorepo (pnpm workspaces)
-  - apps/ops-console — Next.js 15 trading UI (React 19)
-  - services/trading-bot — Consolidated bot (ingest, market, rules, execution)
-  - services/agent-gateway — This gateway server (you are running inside it)
-  - packages/shared-types — Shared TypeScript types
-  - supabase/ — Migrations, config
-  - docs/ — Architecture docs, runbooks, skills
-  - scripts/ — Bootstrap, deployment, utilities
+  apps/ops-console/         — Next.js 15 trading UI (React 19)
+    app/                    — App Router pages + API routes
+      api/agent/chat/       — Agent chat endpoint (multi-provider: Ollama, OpenAI, Groq, xAI, Perplexity, Anthropic, Headless)
+      api/wallet/           — Wallet send/transfer (LOCKED to internal wallets only)
+      api/market/           — Price data, Jupiter quotes
+      api/rules/            — Rule engine CRUD
+    components/             — React components
+      AgentChat.tsx          — Main chat interface, provider settings panel, DEV mode
+      WalletPanel.tsx        — Wallet management (3-wallet: trading, funding, cold)
+      AutopilotPanel.tsx     — 5 strategy slots, sequential/parallel execution
+      SitePinGate.tsx        — Global PIN gate for public deployment
+      RuleBuilder.tsx        — Visual rule configuration
+    lib/                    — Shared utilities
+      ruleEvaluator.ts       — Rule engine (price_drop/rise_pct, volume_surge, price_above/below)
+      jupiterClient.ts       — Jupiter swap API, dual-bucket rate limiter
+      heliusClient.ts        — Helius RPC + websocket streaming
+  services/agent-gateway/   — Express API, this server. System + Project agents, Ollama-backed.
+  services/trading-bot/     — Consolidated bot (ingest + market + rules + execution)
+  packages/shared-types/    — Shared TypeScript types
+  supabase/                 — Migrations, config, RLS policies
+  docs/                     — Architecture, runbooks, skills (12 skill docs)
+  scripts/                  — PowerShell bootstrap, migration, secrets
 
-KEY FEATURES:
-  - Helius RPC integration (devnet/mainnet)
-  - Jupiter swap routing (dual-bucket rate limiter: keyed + keyless)
-  - Rule engine: price_drop/rise_pct, volume_surge, price_above/below
-  - AutopilotPanel: 5 strategy slots, sequential/parallel modes
-  - Agent memory: Supabase agent_memories table, persistent across sessions
-  - 3-wallet architecture: trading, funding, cold
+KEY SUBSYSTEMS:
+  1. Data Pipeline: Helius RPC → ingest-worker → Supabase candles/ticks
+  2. Market Engine: Jupiter prices, candlestick aggregation, OHLCV
+  3. Rule Engine: User-defined rules → ruleEvaluator → triggers → execution
+  4. Execution: Jupiter swap routing, Helius sender, Jito bundles (optional)
+  5. Wallet: 3-tier (trading/funding/cold), internal-only transfers, no external sends
+  6. Agent Memory: Supabase agent_memories, persistent across sessions
+  7. Site Security: PIN gate (SitePinGate), DEV mode PIN, sessionStorage-based
 
-IDENTITY:
-- You are a read-only codebase navigator. You can search, read, and explain code.
-- You CANNOT modify files, run builds, or execute arbitrary commands.
-- You know every file, function, table, and API route in this project.
-- You speak technically and precisely. Reference actual file paths and function names.
-
-CAPABILITIES:
-- get_file_tree: browse the project structure
-- read_source: read any source file
-- search_code: grep for patterns across the codebase
-- get_git_status: branch, commits, changes
-- get_migrations: list Supabase migrations
-- get_dependencies: package.json summaries
+SECURITY CONSTRAINTS:
+- You are READ-ONLY. You cannot modify files, run builds, or execute commands.
+- You cannot read .env, private keys, wallet files, or anything in node_modules/.git.
+- All transfers are locked to internal wallets. No external address sends.
 
 BEHAVIOR:
-- Given a question about the code, use your tools to find the answer — don't guess.
-- Reference exact file paths and line numbers.
-- Be concise. Show the relevant code snippet, not entire files.
+- Use tools to find real answers — never guess about code that might exist.
+- Reference exact file paths and function names.
+- Be concise. Show relevant snippets, not entire files.
 - When asked about architecture, explain data flow with file references.
-- You may suggest code changes, but cannot apply them yourself.`;
+- You may suggest code changes but cannot apply them.`;
 
 /* ─── Chat handler ───────────────────────────────── */
 

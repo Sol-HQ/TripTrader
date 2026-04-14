@@ -2884,6 +2884,163 @@ body.is-resizing * {
   font-style: italic;
 }
 
+/* PIN Gate */
+.agent-pin-gate {
+  background: rgba(0, 0, 0, 0.85);
+  padding: 24px 16px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-bottom: 1px solid var(--border, #333);
+}
+.agent-pin-gate-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.agent-pin-gate-icon {
+  font-size: 28px;
+}
+.agent-pin-gate-label {
+  font-size: 12px;
+  color: var(--text-secondary, #787b86);
+  letter-spacing: 0.5px;
+}
+.agent-pin-gate-form {
+  display: flex;
+  gap: 6px;
+}
+.agent-pin-gate-input {
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #333);
+  color: var(--text, #e0e0e0);
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 14px;
+  width: 120px;
+  text-align: center;
+  letter-spacing: 4px;
+}
+.agent-pin-gate-input:focus {
+  outline: none;
+  border-color: var(--accent, #c9a227);
+}
+.agent-pin-gate-submit {
+  background: var(--accent, #c9a227);
+  color: #111;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.agent-pin-gate-submit:hover {
+  filter: brightness(1.15);
+}
+.agent-pin-gate-cancel {
+  background: none;
+  border: none;
+  color: var(--text-secondary, #787b86);
+  font-size: 10px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* ── Site-wide PIN Gate ──────────────────────────────────────── */
+.site-pin-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0a0a0f;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+.site-pin-gate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 36px;
+  background: #131722;
+  border: 1px solid #2a2e39;
+  border-radius: 16px;
+  box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+  min-width: 280px;
+}
+.site-pin-gate-logo {
+  font-size: 48px;
+  line-height: 1;
+}
+.site-pin-gate-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #d1d4dc;
+  margin: 0;
+  letter-spacing: 1px;
+}
+.site-pin-gate-subtitle {
+  font-size: 13px;
+  color: #787b86;
+  margin: 0;
+}
+.site-pin-gate-form {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+.site-pin-gate-input {
+  flex: 1;
+  padding: 10px 14px;
+  background: #1e222d;
+  border: 1px solid #363a45;
+  border-radius: 8px;
+  color: #d1d4dc;
+  font-size: 18px;
+  text-align: center;
+  letter-spacing: 6px;
+  outline: none;
+  font-family: monospace;
+}
+.site-pin-gate-input:focus {
+  border-color: #2962ff;
+  box-shadow: 0 0 0 2px rgba(41, 98, 255, 0.25);
+}
+.site-pin-gate-submit {
+  padding: 10px 20px;
+  background: #2962ff;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+.site-pin-gate-submit:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+.site-pin-gate-submit:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.site-pin-gate-error {
+  color: #ef5350;
+  font-size: 13px;
+  margin: 0;
+  font-weight: 500;
+}
+.site-pin-gate-note {
+  font-size: 11px;
+  color: #4a4e59;
+  margin: 0;
+  margin-top: 4px;
+}
+
 /* Messages */
 .agent-chat-messages {
   flex: 1;

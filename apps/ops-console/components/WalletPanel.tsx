@@ -60,18 +60,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
   const [transferring, setTransferring] = useState(false);
   const [transferAmount, setTransferAmount] = useState('');
   const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold'>('fund-to-trade');
-  // Devnet external send state
-  const [sendDest, setSendDest] = useState('');
-  const [sendAmount, setSendAmount] = useState('');
-  const [sendFrom, setSendFrom] = useState<'trading' | 'funding'>('trading');
-  const [sending, setSending] = useState(false);
-  const [sendResult, setSendResult] = useState('');
-  // Scheduled send state
-  const [schedDest, setSchedDest] = useState('');
-  const [schedAmount, setSchedAmount] = useState('');
-  const [schedFrom, setSchedFrom] = useState<'trading' | 'funding'>('trading');
-  const [schedTime, setSchedTime] = useState('');
-  const [scheduled, setScheduled] = useState<Array<{ id: string; dest: string; amount: string; from: string; time: string; status: 'pending' | 'sent' | 'failed' }>>([]);
+
 
   const fetchWallets = useCallback(async () => {
     setLoading(true);
@@ -100,77 +89,6 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
 
   const solPrice = prices[SOL_MINT]?.price ?? 0;
 
-  // ── External SOL send (devnet/mainnet — relies on server wallet config) ──
-  const handleExternalSend = async () => {
-    const amt = parseFloat(sendAmount);
-    if (!amt || amt <= 0 || !sendDest || sendDest.length < 32) return;
-    setSending(true);
-    setSendResult('');
-    setError('');
-    try {
-      const res = await fetch('/api/wallet/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: sendFrom, destination: sendDest, amountSol: amt }),
-      });
-      const data = await res.json();
-      if (data.error) {
-        setError(data.error);
-      } else {
-        setSendResult(`Sent ${amt} SOL → tx: ${(data.signature ?? 'pending').slice(0, 16)}...`);
-        setSendAmount('');
-        setSendDest('');
-        fetchWallets();
-      }
-    } catch {
-      setError('Send failed — network error');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  // ── Scheduled send: queue a SOL transfer for a future time ──
-  const handleScheduleSend = () => {
-    const amt = parseFloat(schedAmount);
-    if (!amt || amt <= 0 || !schedDest || schedDest.length < 32 || !schedTime) return;
-    const id = `sched-${Date.now()}`;
-    setScheduled((prev) => [...prev, {
-      id, dest: schedDest, amount: schedAmount, from: schedFrom, time: schedTime, status: 'pending',
-    }]);
-    setSchedDest('');
-    setSchedAmount('');
-    setSchedTime('');
-  };
-
-  // Timer: check if any scheduled sends are due
-  useEffect(() => {
-    if (scheduled.filter((s) => s.status === 'pending').length === 0) return;
-    const iv = setInterval(async () => {
-      const now = Date.now();
-      for (const sched of scheduled) {
-        if (sched.status !== 'pending') continue;
-        const targetTime = new Date(sched.time).getTime();
-        if (isNaN(targetTime) || now < targetTime) continue;
-        // Fire the send
-        setScheduled((prev) => prev.map((s) => s.id === sched.id ? { ...s, status: 'sent' as const } : s));
-        try {
-          const res = await fetch('/api/wallet/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from: sched.from, destination: sched.dest, amountSol: parseFloat(sched.amount) }),
-          });
-          const data = await res.json();
-          if (data.error) {
-            setScheduled((prev) => prev.map((s) => s.id === sched.id ? { ...s, status: 'failed' as const } : s));
-          }
-          fetchWallets();
-        } catch {
-          setScheduled((prev) => prev.map((s) => s.id === sched.id ? { ...s, status: 'failed' as const } : s));
-        }
-      }
-    }, 5_000);
-    return () => clearInterval(iv);
-  }, [scheduled, fetchWallets]);
 
   const fundingWallet = wallets.find((w) => w.role === 'funding');
   const tradingWallet = wallets.find((w) => w.role === 'trading');
@@ -466,72 +384,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
         </div>
       )}
 
-      {/* ── Send to External Address ── */}
-      {(config?.tradingKeyConfigured || config?.fundingKeyConfigured) && (
-        <div className="wallet-transfer-section">
-          <div className="wallet-transfer-title">Send SOL to Address</div>
-          <div className="wallet-transfer-row wallet-transfer-row-wrap">
-            <select className="wallet-transfer-dest wallet-send-from-select" value={sendFrom}
-              onChange={(e) => setSendFrom(e.target.value as 'trading' | 'funding')}
-              title="Send from which wallet">
-              {config?.tradingKeyConfigured && <option value="trading">Trading</option>}
-              {config?.fundingKeyConfigured && <option value="funding">Funding</option>}
-            </select>
-            <input className="wallet-transfer-amount wallet-send-dest-input" type="text" placeholder="Destination address"
-              value={sendDest} onChange={(e) => setSendDest(e.target.value)} />
-            <input className="wallet-transfer-amount wallet-send-sol-input" type="number" step="0.001" min="0"
-              placeholder="SOL" value={sendAmount} onChange={(e) => setSendAmount(e.target.value)} />
-            <button className="wallet-transfer-btn" onClick={handleExternalSend}
-              disabled={sending || !sendAmount || parseFloat(sendAmount) <= 0 || !sendDest || sendDest.length < 32}>
-              {sending ? '...' : 'Send'}
-            </button>
-          </div>
-          {sendResult && <div className="wallet-send-result">{sendResult}</div>}
-        </div>
-      )}
-
-      {/* ── Scheduled Sends ── */}
-      {(config?.tradingKeyConfigured || config?.fundingKeyConfigured) && (
-        <div className="wallet-transfer-section">
-          <div className="wallet-transfer-title">Schedule Send</div>
-          <div className="wallet-transfer-row wallet-transfer-row-wrap">
-            <select className="wallet-transfer-dest wallet-send-from-select" value={schedFrom}
-              onChange={(e) => setSchedFrom(e.target.value as 'trading' | 'funding')}
-              title="Send from which wallet">
-              {config?.tradingKeyConfigured && <option value="trading">Trading</option>}
-              {config?.fundingKeyConfigured && <option value="funding">Funding</option>}
-            </select>
-            <input className="wallet-transfer-amount wallet-send-dest-input" type="text" placeholder="Destination address"
-              value={schedDest} onChange={(e) => setSchedDest(e.target.value)} />
-            <input className="wallet-transfer-amount wallet-send-sol-input" type="number" step="0.001" min="0"
-              placeholder="SOL" value={schedAmount} onChange={(e) => setSchedAmount(e.target.value)} />
-            <input className="wallet-transfer-amount wallet-sched-time-input" type="datetime-local"
-              value={schedTime} onChange={(e) => setSchedTime(e.target.value)}
-              title="When to send" />
-            <button className="wallet-transfer-btn" onClick={handleScheduleSend}
-              disabled={!schedAmount || parseFloat(schedAmount) <= 0 || !schedDest || schedDest.length < 32 || !schedTime}>
-              Schedule
-            </button>
-          </div>
-          {scheduled.length > 0 && (
-            <div className="wallet-scheduled-list">
-              {scheduled.map((s) => (
-                <div className={`wallet-scheduled-row status-${s.status}`} key={s.id}>
-                  <span className="wallet-scheduled-time">{new Date(s.time).toLocaleString()}</span>
-                  <span className="wallet-scheduled-amount">{s.amount} SOL</span>
-                  <span className="wallet-scheduled-dest">{s.dest.slice(0, 8)}...{s.dest.slice(-4)}</span>
-                  <span className={`wallet-scheduled-status ${s.status}`}>{s.status}</span>
-                  {s.status === 'pending' && (
-                    <button className="wallet-scheduled-cancel"
-                      onClick={() => setScheduled((prev) => prev.filter((x) => x.id !== s.id))}
-                      title="Cancel scheduled send">✕</button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* SECURITY: External address sends removed. Transfers only between internal wallets. */}
     </div>
   );
 }

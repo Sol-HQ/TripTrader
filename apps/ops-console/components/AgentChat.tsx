@@ -19,6 +19,9 @@ interface ProviderStatus {
   github: { available: boolean; model: string };
   ollama: { available: boolean; base: string; model: string };
   openai: { available: boolean; model: string };
+  xai: { available: boolean; model: string };
+  perplexity: { available: boolean; model: string };
+  anthropic: { available: boolean; model: string };
   activeProvider: string;
 }
 
@@ -58,6 +61,23 @@ const KNOWN_MODELS: Record<string, { label: string; id: string }[]> = {
     { label: 'Phi-3 Mini', id: 'phi3:mini' },
     { label: 'Custom (type below)', id: '__custom__' },
   ],
+  xai: [
+    { label: 'Grok 2 (default)', id: 'grok-2' },
+    { label: 'Grok 2 Mini — faster', id: 'grok-2-mini' },
+    { label: 'Grok 3', id: 'grok-3' },
+    { label: 'Grok 3 Mini', id: 'grok-3-mini' },
+  ],
+  perplexity: [
+    { label: 'Sonar — online search (default)', id: 'sonar' },
+    { label: 'Sonar Pro — deeper research', id: 'sonar-pro' },
+    { label: 'Sonar Reasoning', id: 'sonar-reasoning' },
+    { label: 'Sonar Reasoning Pro', id: 'sonar-reasoning-pro' },
+  ],
+  anthropic: [
+    { label: 'Claude Sonnet 4 (default)', id: 'claude-sonnet-4-20250514' },
+    { label: 'Claude Opus 4', id: 'claude-opus-4-20250514' },
+    { label: 'Claude Haiku 3.5', id: 'claude-3-5-haiku-20241022' },
+  ],
 };
 
 /* ─── Component ──────────────────────────────────── */
@@ -91,6 +111,14 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [githubModel, setGithubModel] = useState('');
   const [openaiKey, setOpenaiKey] = useState('');
   const [openaiModel, setOpenaiModel] = useState('');
+  const [xaiKey, setXaiKey] = useState('');
+  const [xaiModel, setXaiModel] = useState('');
+  const [perplexityKey, setPerplexityKey] = useState('');
+  const [perplexityModel, setPerplexityModel] = useState('');
+  const [anthropicKey, setAnthropicKey] = useState('');
+  const [anthropicModel, setAnthropicModel] = useState('');
+  const [devPinInput, setDevPinInput] = useState('');
+  const [devUnlocked, setDevUnlocked] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -321,6 +349,12 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       if (githubModel) payload.githubModel = githubModel;
       if (openaiKey) payload.openaiKey = openaiKey;
       if (openaiModel) payload.openaiModel = openaiModel;
+      if (xaiKey) payload.xaiKey = xaiKey;
+      if (xaiModel) payload.xaiModel = xaiModel;
+      if (perplexityKey) payload.perplexityKey = perplexityKey;
+      if (perplexityModel) payload.perplexityModel = perplexityModel;
+      if (anthropicKey) payload.anthropicKey = anthropicKey;
+      if (anthropicModel) payload.anthropicModel = anthropicModel;
 
       const res = await fetch('/api/agent/chat', {
         method: 'PUT',
@@ -334,6 +368,9 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           github: data.github,
           ollama: data.ollama,
           openai: data.openai,
+          xai: data.xai,
+          perplexity: data.perplexity,
+          anthropic: data.anthropic,
           activeProvider: data.activeProvider,
         });
         setMessages((prev) => [
@@ -352,7 +389,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     } finally {
       setSettingsSaving(false);
     }
-  }, [providerOverride, groqKey, groqModel, githubToken, githubModel, openaiKey, openaiModel]);
+  }, [providerOverride, groqKey, groqModel, githubToken, githubModel, openaiKey, openaiModel, xaiKey, xaiModel, perplexityKey, perplexityModel, anthropicKey, anthropicModel]);
 
   // Resolve a friendly model label from the known models list
   function getModelLabel(provider: string, modelId?: string): string {
@@ -377,7 +414,13 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             ? `🟢 Ollama · ${getModelLabel('ollama', providerStatus.ollama.model)}`
             : providerStatus.activeProvider === 'openai'
               ? `🔵 OpenAI · ${getModelLabel('openai', providerStatus.openai.model)}`
-              : '🔴 No AI'
+              : providerStatus.activeProvider === 'xai'
+                ? `🟠 Grok · ${getModelLabel('xai', providerStatus.xai.model)}`
+                : providerStatus.activeProvider === 'perplexity'
+                  ? `🔍 Perplexity · ${getModelLabel('perplexity', providerStatus.perplexity.model)}`
+                  : providerStatus.activeProvider === 'anthropic'
+                    ? `🟤 Claude · ${getModelLabel('anthropic', providerStatus.anthropic.model)}`
+                    : '🔴 No AI'
       : '⏳ Checking...';
 
   return (
@@ -394,8 +437,17 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           </button>
           <button
             className={`agent-mode-btn agent-mode-dev ${mode === 'dev' ? 'active' : ''}`}
-            onClick={() => { setMode('dev'); switchMode('dev'); }}
-            title="Developer mode — deep codebase, system-level, headless toggle"
+            onClick={() => {
+              if (!devUnlocked) {
+                // Show PIN prompt instead of switching immediately
+                setDevPinInput('');
+                setMode('dev');
+                return;
+              }
+              setMode('dev');
+              switchMode('dev');
+            }}
+            title="Developer mode — deep codebase, system-level, headless toggle (PIN required)"
           >
             ⚙ DEV
           </button>
@@ -424,6 +476,52 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         </button>
       </div>
 
+      {/* ── DEV Mode PIN Gate ── */}
+      {mode === 'dev' && !devUnlocked && (
+        <div className="agent-pin-gate">
+          <div className="agent-pin-gate-inner">
+            <span className="agent-pin-gate-icon">🔒</span>
+            <span className="agent-pin-gate-label">DEV Mode requires a PIN</span>
+            <form
+              className="agent-pin-gate-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const envPin = process.env.NEXT_PUBLIC_DEV_PIN;
+                if (envPin && devPinInput === envPin) {
+                  setDevUnlocked(true);
+                  switchMode('dev');
+                } else {
+                  setDevPinInput('');
+                  setMessages((prev) => [
+                    ...prev,
+                    { id: Date.now(), role: 'system', content: '🔴 Incorrect PIN. Access denied.', ts: Date.now() },
+                  ]);
+                  setMode('user');
+                }
+              }}
+            >
+              <input
+                className="agent-pin-gate-input"
+                type="password"
+                placeholder="Enter PIN"
+                value={devPinInput}
+                onChange={(e) => setDevPinInput(e.target.value)}
+                autoFocus
+                autoComplete="off"
+                maxLength={8}
+              />
+              <button className="agent-pin-gate-submit" type="submit">Unlock</button>
+            </form>
+            <button
+              className="agent-pin-gate-cancel"
+              onClick={() => { setMode('user'); setDevPinInput(''); }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Provider Settings Panel ── */}
       {showSettings && (
         <div className="agent-settings-panel">
@@ -444,6 +542,9 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
               <option value="github">🟣 GitHub Models — free, unlimited daily</option>
               <option value="ollama">🟢 Ollama — local, no rate limits</option>
               <option value="openai">🔵 OpenAI — paid, most capable</option>
+              <option value="xai">🟠 xAI Grok — real-time context</option>
+              <option value="perplexity">🔍 Perplexity — search-augmented AI</option>
+              <option value="anthropic">🟤 Anthropic Claude — deep reasoning</option>
             </select>
           </div>
 
@@ -555,6 +656,120 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
                 title="Select OpenAI model"
               >
                 {KNOWN_MODELS.openai.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ xAI (Grok) ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🟠</span>
+              <span className="agent-settings-provider-name">xAI (Grok)</span>
+              <span className={`agent-settings-status ${providerStatus?.xai?.available ? 'on' : ''}`}>
+                {providerStatus?.xai?.available ? '● Connected' : '○ No key'}
+              </span>
+              <span className="agent-settings-tier">Paid</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="xai-..."
+                value={xaiKey}
+                onChange={(e) => setXaiKey(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={xaiModel || providerStatus?.xai?.model || 'grok-2'}
+                onChange={(e) => setXaiModel(e.target.value)}
+                title="Select xAI model"
+              >
+                {KNOWN_MODELS.xai.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ Perplexity ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🔍</span>
+              <span className="agent-settings-provider-name">Perplexity</span>
+              <span className={`agent-settings-status ${providerStatus?.perplexity?.available ? 'on' : ''}`}>
+                {providerStatus?.perplexity?.available ? '● Connected' : '○ No key'}
+              </span>
+              <span className="agent-settings-tier">Paid</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="pplx-..."
+                value={perplexityKey}
+                onChange={(e) => setPerplexityKey(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={perplexityModel || providerStatus?.perplexity?.model || 'sonar'}
+                onChange={(e) => setPerplexityModel(e.target.value)}
+                title="Select Perplexity model"
+              >
+                {KNOWN_MODELS.perplexity.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="agent-settings-divider" />
+
+          {/* ─ Anthropic (Claude) ─ */}
+          <div className="agent-settings-provider-block">
+            <div className="agent-settings-provider-header">
+              <span className="agent-settings-provider-icon">🟤</span>
+              <span className="agent-settings-provider-name">Anthropic (Claude)</span>
+              <span className={`agent-settings-status ${providerStatus?.anthropic?.available ? 'on' : ''}`}>
+                {providerStatus?.anthropic?.available ? '● Connected' : '○ No key'}
+              </span>
+              <span className="agent-settings-tier">Paid</span>
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">API Key</label>
+              <input
+                className="agent-settings-input"
+                type="password"
+                placeholder="sk-ant-..."
+                value={anthropicKey}
+                onChange={(e) => setAnthropicKey(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="agent-settings-row">
+              <label className="agent-settings-label">Model</label>
+              <select
+                className="agent-settings-select"
+                value={anthropicModel || providerStatus?.anthropic?.model || 'claude-sonnet-4-20250514'}
+                onChange={(e) => setAnthropicModel(e.target.value)}
+                title="Select Anthropic model"
+              >
+                {KNOWN_MODELS.anthropic.map((m) => (
                   <option key={m.id} value={m.id}>{m.label}</option>
                 ))}
               </select>

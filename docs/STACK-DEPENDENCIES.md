@@ -13,11 +13,14 @@
 │  ops-console (Next.js 15 · :3100)                           │
 │    ├─ UI: React 19 · TradingView-style dashboard            │
 │    ├─ API: /api/agent/chat, /api/rules, /api/trade/execute  │
-│    ├─ AI:  Groq → GitHub → Ollama → OpenAI (fallback chain) │
+│    ├─ AI:  Selectable — Groq, GitHub, Ollama, OpenAI,       │
+│    │       xAI (Grok), Perplexity, Anthropic (Claude)       │
+│    │       User picks & locks a provider via Settings panel  │
 │    └─ Keys: .env.local (wallet keypairs, all API keys)      │
 │                                                              │
 │  Browser (Vercel-hosted or local dev)                        │
-│    └─ Manual trading, rule management, agent chat            │
+│    ├─ USER mode: trading assistant (open)                    │
+│    └─ DEV  mode: codebase/agent access (PIN-gated)          │
 └──────────────────────────────────────────────────────────────┘
         │ HTTP (Bearer)                │ Supabase (Postgres)
         ▼                             ▼
@@ -52,9 +55,12 @@
 │  Helius  (WebSocket + RPC)       — market data               │
 │  Jupiter (REST API)              — swap quotes + execution   │
 │  Vercel  (Edge CDN + Serverless) — ops-console hosting       │
-│  Groq    (LLM API · 30 RPM)     — fastest AI provider       │
-│  GitHub Models (LLM · 15 RPM)   — free fallback             │
-│  OpenAI  (LLM API · paid)       — last-resort fallback      │
+│  Groq    (LLM API · 30 RPM)     — fast AI, free tier        │
+│  GitHub Models (LLM · 15 RPM)   — free, unlimited daily     │
+│  OpenAI  (LLM API · paid)       — GPT-4o / GPT-4 Turbo     │
+│  xAI     (LLM API · paid)       — Grok 2/3, real-time ctx   │
+│  Perplexity (LLM API · paid)    — search-augmented AI       │
+│  Anthropic  (LLM API · paid)    — Claude Opus/Sonnet/Haiku  │
 └──────────────────────────────────────────────────────────────┘
 ```
 

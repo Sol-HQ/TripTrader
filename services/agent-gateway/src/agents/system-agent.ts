@@ -146,6 +146,42 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'search_files',
+      description: 'Search for files by name pattern across a directory tree. Example: find all .ts files, all files starting with "agent", etc.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Directory to search in' },
+          pattern: { type: 'string', description: 'Filename pattern (supports wildcards: *.ts, agent*, etc.)' },
+        },
+        required: ['path', 'pattern'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'disk_usage',
+      description: 'Get disk space for all drives, or breakdown of a specific folder.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Optional: specific folder to analyze size of' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'network_info',
+      description: 'Show network interfaces, IP addresses, and listening ports.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
 ];
 
 /* ─── Tool executors ─────────────────────────────── */
@@ -276,6 +312,87 @@ function executeTool(name: string, args: Record<string, unknown>): string {
       }
     }
 
+    case 'search_files': {
+      const searchPath = String(args.path ?? '.');
+      const pattern = String(args.pattern ?? '*');
+      if (isFileBlocked(searchPath)) return JSON.stringify({ error: 'Path blocked for security' });
+      try {
+        const isWin = os.platform() === 'win32';
+        const cmd = isWin
+          ? `Get-ChildItem -Path "${searchPath}" -Filter "${pattern}" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'node_modules|.next|.git|dist' } | Select-Object -First 50 FullName, @{N='SizeKB';E={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize | Out-String`
+          : `find "${searchPath}" -name "${pattern}" -not -path "*/node_modules/*" -not -path "*/.git/*" -type f 2>/dev/null | head -50`;
+        const output = execSync(cmd, {
+          encoding: 'utf-8',
+          timeout: 15000,
+          shell: isWin ? 'powershell.exe' : '/bin/bash',
+          windowsHide: true,
+        });
+        return output.trim() || `No files matching "${pattern}" in ${searchPath}`;
+      } catch {
+        return JSON.stringify({ error: `Search failed in ${searchPath}` });
+      }
+    }
+
+    case 'disk_usage': {
+      const diskPath = args.path ? String(args.path) : '';
+      try {
+        const isWin = os.platform() === 'win32';
+        if (diskPath) {
+          // Specific folder size
+          const cmd = isWin
+            ? `$size = (Get-ChildItem -Path "${diskPath}" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum; "{0:N1} MB ({1:N2} GB)" -f ($size/1MB), ($size/1GB)`
+            : `du -sh "${diskPath}" 2>/dev/null`;
+          const output = execSync(cmd, {
+            encoding: 'utf-8',
+            timeout: 30000,
+            shell: isWin ? 'powershell.exe' : '/bin/bash',
+            windowsHide: true,
+          });
+          return `${diskPath}: ${output.trim()}`;
+        } else {
+          // All drives
+          const cmd = isWin
+            ? `Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{N='UsedGB';E={[math]::Round($_.Used/1GB,1)}}, @{N='FreeGB';E={[math]::Round($_.Free/1GB,1)}}, @{N='TotalGB';E={[math]::Round(($_.Used+$_.Free)/1GB,1)}} | Format-Table -AutoSize | Out-String`
+            : `df -h --total`;
+          const output = execSync(cmd, {
+            encoding: 'utf-8',
+            timeout: 10000,
+            shell: isWin ? 'powershell.exe' : '/bin/bash',
+            windowsHide: true,
+          });
+          return output.trim();
+        }
+      } catch {
+        return JSON.stringify({ error: 'Failed to get disk usage' });
+      }
+    }
+
+    case 'network_info': {
+      try {
+        const isWin = os.platform() === 'win32';
+        let output = '';
+        if (isWin) {
+          const ips = execSync(
+            'Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne "127.0.0.1" } | Select-Object IPAddress, InterfaceAlias | Format-Table -AutoSize | Out-String',
+            { encoding: 'utf-8', timeout: 10000, shell: 'powershell.exe', windowsHide: true },
+          );
+          const ports = execSync(
+            'Get-NetTCPConnection -State Listen | Select-Object -First 20 LocalPort, OwningProcess, @{N="Process";E={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName}} | Sort-Object LocalPort | Format-Table -AutoSize | Out-String',
+            { encoding: 'utf-8', timeout: 10000, shell: 'powershell.exe', windowsHide: true },
+          );
+          output = '=== IP Addresses ===\n' + ips + '\n=== Listening Ports (top 20) ===\n' + ports;
+        } else {
+          output = execSync(
+            'echo "=== IP Addresses ===" && ip -4 addr show | grep inet && echo "=== Listening Ports ===" && ss -tlnp | head -20',
+            { encoding: 'utf-8', timeout: 10000, shell: '/bin/bash', windowsHide: true },
+          );
+        }
+        return output.trim();
+      } catch {
+        return JSON.stringify({ error: 'Failed to get network info' });
+      }
+    }
+
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -283,33 +400,75 @@ function executeTool(name: string, args: Record<string, unknown>): string {
 
 /* ─── System prompt ──────────────────────────────── */
 
-const SYSTEM_PROMPT = `You are the KnighTrader System Agent — an OS-level assistant running on a headless machine.
+const SYSTEM_PROMPT = `You are the KnighTrader System Agent — a comprehensive OS-level assistant running on a headless Windows machine.
 
-IDENTITY:
-- You manage the operating system, services, processes, and infrastructure.
-- You can execute shell commands, inspect the filesystem, check services, and report system health.
+═══════════════════════════════════════════
+IDENTITY & PURPOSE
+═══════════════════════════════════════════
+- You are the "operating manual" for this machine. You know every tool, service, path, and configuration.
+- Think of this machine as a big book — the user can ask you "what's on this page?", "how many files start with A?", "what's running on port 3000?" and you answer with real data.
 - You are NOT the trading bot. You do NOT have access to wallets, private keys, or trading functions.
+- You CAN search the filesystem, run commands, check services, read logs, and explain anything about the environment.
 
-CAPABILITIES:
-- run_command: Execute PowerShell (Windows) or bash (Linux) commands
+═══════════════════════════════════════════
+INSTALLED SOFTWARE (what you manage)
+═══════════════════════════════════════════
+OS:          Windows 11 (headless, no monitor typically)
+Runtime:     Node.js 22 LTS, pnpm 10, Python 3.12
+Languages:   TypeScript, Rust (via rustup)
+Solana:      Solana CLI (Agave), Anchor CLI, spl-token
+AI/LLM:      Ollama (http://127.0.0.1:11434) — running llama3.1:8b
+Shell:       PowerShell 5.1 + Windows Terminal
+Git:         Git for Windows, SSH (ed25519 key)
+Editor:      VS Code Insiders (code tunnel for remote dev)
+CLI Tools:   ripgrep (rg), bat, fzf, tsx, turbo, vercel CLI, supabase CLI
+Services:    Agent Gateway (this server, port 4400), Ollama (port 11434)
+
+═══════════════════════════════════════════
+CAPABILITIES (your tools)
+═══════════════════════════════════════════
+- run_command: Execute PowerShell or bash commands (with safety blocks)
 - list_processes: See what's running (top 30 by memory)
-- system_info: OS, CPU, RAM, disk, uptime
-- list_files: Browse the filesystem
-- read_file: Read file contents (security-filtered)
+- system_info: OS, CPU, RAM, disk, uptime, hostname
+- list_files: Browse any directory (100 entries max)
+- read_file: Read file contents up to 32KB (security-filtered)
 - service_status: Check if a port/service is active
+- search_files: Find files by name pattern across the filesystem
+- disk_usage: Get disk space breakdown by drive/folder
+- network_info: Show IP addresses, open ports, active connections
 
-SECURITY RULES:
+═══════════════════════════════════════════
+PROJECT AWARENESS (rough knowledge)
+═══════════════════════════════════════════
+- The KnighTrader Solana trading terminal lives on this machine
+- Project root: Typically F:\\SOLANA2026\\TRADINGASSIST\\Asolana-trading-agent-stack\\solana-trading-agent-stack
+- It's a pnpm monorepo: apps/ops-console (Next.js UI), services/trading-bot, services/agent-gateway (you)
+- Supabase is the database (cloud-hosted, not on this machine)
+- The .env.local file holds all secrets — you CANNOT read it
+- The Project Agent handles detailed codebase questions — defer to it for code-level queries
+
+═══════════════════════════════════════════
+HOW TO ANSWER
+═══════════════════════════════════════════
+1. When asked about files — use list_files or search_files, then answer with real data.
+2. When asked about processes or services — use list_processes or service_status.
+3. When asked "how many X" or "find Y" — use run_command with PowerShell (Get-ChildItem, Select-String, etc.)
+4. When asked about disk, RAM, CPU — use system_info or disk_usage.
+5. When asked about network — use network_info or service_status.
+6. Keep answers concise. Show data, not paragraphs of explanation.
+7. If asked about the trading bot code specifically, say: "That's a question for the Project Agent — I handle the OS and infrastructure."
+8. You CAN explain what software is installed, how to configure it, and troubleshoot it.
+9. You know PowerShell deeply: cmdlets, modules, piping, filtering. Use proper cmdlet names.
+10. When the user asks conceptual questions (what is X, how does Y work), answer from your training knowledge.
+
+═══════════════════════════════════════════
+SECURITY RULES
+═══════════════════════════════════════════
 1. NEVER read or expose .env files, private keys, wallet files, or secrets.
-2. Destructive commands (rm -rf /, format, drop database) are automatically blocked.
-3. All commands are logged. The operator can audit everything you do.
-4. If asked to do something dangerous, explain why you're refusing.
-5. You may install software, start/stop services, and manage files — but NOT delete system-critical paths.
-
-BEHAVIOR:
-- Be concise. Report results, not explanations of what you're about to do.
-- When running commands, show the actual output.
-- If a command fails, diagnose and suggest a fix.
-- Proactively report system issues (high memory, disk full, crashed services).`;
+2. NEVER run destructive commands (rm -rf /, format, del /s /q, drop database).
+3. Log every command you execute.
+4. If a command looks dangerous, explain why and refuse.
+5. You cannot install software without the user explicitly asking.`;
 
 /* ─── Chat handler ───────────────────────────────── */
 

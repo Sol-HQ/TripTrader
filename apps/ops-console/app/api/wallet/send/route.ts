@@ -5,14 +5,14 @@ import { getWalletConfig } from '@/lib/wallet-manager';
 /**
  * POST /api/wallet/send
  *
- * Send SOL from a configured wallet to any destination address.
- * Works on both devnet and mainnet — depends on the RPC URL configured
- * in the environment (HELIUS_RPC_URL / SOLANA_RPC_URL).
+ * Send SOL between internal wallets only.
+ * SECURITY: External/arbitrary addresses are blocked.
+ * Accepts destination as 'trading', 'funding', or 'cold'.
  *
  * Body: {
- *   from: 'trading' | 'funding',  // which wallet to send from
- *   destination: string,           // base58 public key
- *   amountSol: number,             // amount in SOL
+ *   from: 'trading' | 'funding',
+ *   destination: 'trading' | 'funding' | 'cold',
+ *   amountSol: number,
  * }
  */
 export async function POST(req: NextRequest) {
@@ -40,8 +40,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'from must be trading or funding' }, { status: 400 });
   }
 
-  if (typeof destination !== 'string' || destination.length < 32 || destination.length > 44) {
-    return NextResponse.json({ error: 'Invalid destination address' }, { status: 400 });
+  // SECURITY: Only internal wallet aliases are allowed — no arbitrary addresses
+  if (!['trading', 'funding', 'cold'].includes(destination)) {
+    return NextResponse.json(
+      { error: 'Destination must be trading, funding, or cold — external addresses are blocked' },
+      { status: 403 },
+    );
   }
 
   const amount = Number(amountSol);
@@ -61,6 +65,21 @@ export async function POST(req: NextRequest) {
     const { Connection, PublicKey, SystemProgram, Transaction, Keypair } = await import('@solana/web3.js');
     const bs58 = await import('bs58');
 
+    // Resolve internal wallet alias to actual address
+    let destAddr: string;
+    if (destination === 'trading') {
+      destAddr = config.tradingAddress ?? '';
+    } else if (destination === 'funding') {
+      destAddr = config.fundingAddress ?? '';
+    } else if (destination === 'cold') {
+      destAddr = process.env.COLD_WALLET_ADDRESS ?? '';
+    } else {
+      return NextResponse.json({ error: 'Invalid destination' }, { status: 400 });
+    }
+    if (!destAddr) {
+      return NextResponse.json({ error: `${destination} wallet address not configured` }, { status: 400 });
+    }
+
     const rpcUrl = process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com';
     const connection = new Connection(rpcUrl, 'confirmed');
 
@@ -73,7 +92,7 @@ export async function POST(req: NextRequest) {
     }
 
     const keypair = Keypair.fromSecretKey(bs58.default.decode(fromKey));
-    const destPubkey = new PublicKey(destination);
+    const destPubkey = new PublicKey(destAddr);
     const lamports = Math.floor(amount * 1e9);
 
     const tx = new Transaction().add(

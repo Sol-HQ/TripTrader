@@ -73,10 +73,13 @@ export async function POST(req: NextRequest) {
     } catch {
       return NextResponse.json({ error: 'Trading wallet not configured' }, { status: 400 });
     }
-  } else if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(destination)) {
-    destAddress = destination;
   } else {
-    return NextResponse.json({ error: 'Invalid destination address' }, { status: 400 });
+    // SECURITY: Only internal wallets are allowed as destinations.
+    // No arbitrary/external addresses permitted.
+    return NextResponse.json(
+      { error: 'Destination must be cold, funding, or trading — external addresses are blocked' },
+      { status: 403 },
+    );
   }
 
   // Resolve source keypair

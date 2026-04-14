@@ -18,6 +18,15 @@ const GITHUB_MODELS_BASE = 'https://models.github.ai/inference/v1';
 const GROQ_API_KEY = process.env.GROQ_API_KEY ?? '';
 const GROQ_MODEL = process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile';
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
+const XAI_API_KEY = process.env.XAI_API_KEY ?? '';
+const XAI_MODEL = process.env.XAI_MODEL ?? 'grok-3-mini';
+const XAI_BASE_URL = 'https://api.x.ai/v1';
+const PERPLEXITY_API_KEY = process.env.PERPLEXITY_API_KEY ?? '';
+const PERPLEXITY_MODEL = process.env.PERPLEXITY_MODEL ?? 'sonar';
+const PERPLEXITY_BASE_URL = 'https://api.perplexity.ai';
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY ?? '';
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-20250514';
+const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
 
 /* ─── Runtime config (hot-swappable via PUT, lives in-memory) ── */
 
@@ -31,6 +40,12 @@ interface RuntimeConfig {
   openaiModel?: string;
   ollamaBase?: string;
   ollamaModel?: string;
+  xaiKey?: string;
+  xaiModel?: string;
+  perplexityKey?: string;
+  perplexityModel?: string;
+  anthropicKey?: string;
+  anthropicModel?: string;
 }
 
 let runtimeConfig: RuntimeConfig = {};
@@ -46,10 +61,16 @@ function eff() {
     openaiModel: runtimeConfig.openaiModel ?? OPENAI_MODEL,
     ollamaBase: runtimeConfig.ollamaBase ?? OLLAMA_BASE,
     ollamaModel: runtimeConfig.ollamaModel ?? OLLAMA_MODEL,
+    xaiKey: runtimeConfig.xaiKey ?? XAI_API_KEY,
+    xaiModel: runtimeConfig.xaiModel ?? XAI_MODEL,
+    perplexityKey: runtimeConfig.perplexityKey ?? PERPLEXITY_API_KEY,
+    perplexityModel: runtimeConfig.perplexityModel ?? PERPLEXITY_MODEL,
+    anthropicKey: runtimeConfig.anthropicKey ?? ANTHROPIC_API_KEY,
+    anthropicModel: runtimeConfig.anthropicModel ?? ANTHROPIC_MODEL,
   };
 }
 
-type Provider = 'groq' | 'github' | 'ollama' | 'openai';
+type Provider = 'groq' | 'github' | 'ollama' | 'openai' | 'xai' | 'perplexity' | 'anthropic';
 type AgentMode = 'user' | 'dev';
 
 function getProvider(): Provider {
@@ -60,8 +81,11 @@ function getProvider(): Provider {
   if (explicit === 'groq' && e.groqKey) return 'groq';
   if (explicit === 'github' && e.githubToken) return 'github';
   if (explicit === 'openai' && e.openaiKey) return 'openai';
+  if (explicit === 'xai' && e.xaiKey) return 'xai';
+  if (explicit === 'perplexity' && e.perplexityKey) return 'perplexity';
+  if (explicit === 'anthropic' && e.anthropicKey) return 'anthropic';
   if (explicit === 'ollama') return 'ollama';
-  // Auto-detect priority: groq > github > ollama > openai
+  // Auto-detect: first available provider with a key
   if (e.groqKey) return 'groq';
   if (e.githubToken) return 'github';
   return 'ollama';
@@ -87,6 +111,24 @@ function createClient(provider: Provider): OpenAI {
       apiKey: 'ollama', // Ollama ignores API key but OpenAI SDK requires one
     });
   }
+  if (provider === 'xai') {
+    return new OpenAI({
+      baseURL: XAI_BASE_URL,
+      apiKey: e.xaiKey,
+    });
+  }
+  if (provider === 'perplexity') {
+    return new OpenAI({
+      baseURL: PERPLEXITY_BASE_URL,
+      apiKey: e.perplexityKey,
+    });
+  }
+  if (provider === 'anthropic') {
+    return new OpenAI({
+      baseURL: ANTHROPIC_BASE_URL,
+      apiKey: e.anthropicKey,
+    });
+  }
   return new OpenAI({ apiKey: e.openaiKey });
 }
 
@@ -94,6 +136,9 @@ function getModel(provider: Provider): string {
   const e = eff();
   if (provider === 'groq') return e.groqModel;
   if (provider === 'github') return e.githubModel;
+  if (provider === 'xai') return e.xaiModel;
+  if (provider === 'perplexity') return e.perplexityModel;
+  if (provider === 'anthropic') return e.anthropicModel;
   return provider === 'ollama' ? e.ollamaModel : e.openaiModel;
 }
 
@@ -803,6 +848,9 @@ export async function POST(req: NextRequest) {
       const e = eff();
       const fallbacks: { p: Provider; label: string }[] = [];
       if (provider !== 'groq' && e.groqKey) fallbacks.push({ p: 'groq', label: 'groq-fallback' });
+      if (provider !== 'xai' && e.xaiKey) fallbacks.push({ p: 'xai', label: 'xai-fallback' });
+      if (provider !== 'perplexity' && e.perplexityKey) fallbacks.push({ p: 'perplexity', label: 'perplexity-fallback' });
+      if (provider !== 'anthropic' && e.anthropicKey) fallbacks.push({ p: 'anthropic', label: 'anthropic-fallback' });
       if (provider !== 'ollama') {
         const ollamaUp = await checkOllamaHealth();
         if (ollamaUp) fallbacks.push({ p: 'ollama', label: 'ollama-fallback' });
@@ -871,9 +919,13 @@ export async function GET() {
   const hasOpenAI = !!e.openaiKey;
   const hasGitHub = !!e.githubToken;
   const hasGroq = !!e.groqKey;
+  const hasXai = !!e.xaiKey;
+  const hasPerplexity = !!e.perplexityKey;
+  const hasAnthropic = !!e.anthropicKey;
 
-  // Priority: groq > github > ollama > openai
-  const active = hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none';
+  // Active = whichever the user locked in, or first available
+  const active = runtimeConfig.provider
+    ?? (hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none');
 
   return new Response(
     JSON.stringify({
@@ -881,6 +933,9 @@ export async function GET() {
       github: { available: hasGitHub, model: e.githubModel },
       ollama: { available: ollamaUp, base: e.ollamaBase, model: e.ollamaModel },
       openai: { available: hasOpenAI, model: e.openaiModel },
+      xai: { available: hasXai, model: e.xaiModel },
+      perplexity: { available: hasPerplexity, model: e.perplexityModel },
+      anthropic: { available: hasAnthropic, model: e.anthropicModel },
       activeProvider: active,
     }),
     { headers: { 'Content-Type': 'application/json' } },
@@ -904,13 +959,15 @@ export async function PUT(req: NextRequest) {
   const allowed: (keyof RuntimeConfig)[] = [
     'provider', 'groqKey', 'groqModel', 'githubToken', 'githubModel',
     'openaiKey', 'openaiModel', 'ollamaBase', 'ollamaModel',
+    'xaiKey', 'xaiModel', 'perplexityKey', 'perplexityModel',
+    'anthropicKey', 'anthropicModel',
   ];
 
   for (const key of allowed) {
     if (key in body) {
       const val = body[key];
       if (key === 'provider') {
-        if (val && !['groq', 'github', 'ollama', 'openai'].includes(val as string)) {
+        if (val && !['groq', 'github', 'ollama', 'openai', 'xai', 'perplexity', 'anthropic'].includes(val as string)) {
           return new Response(
             JSON.stringify({ error: `Invalid provider: ${val}` }),
             { status: 400, headers: { 'Content-Type': 'application/json' } },
@@ -930,6 +987,9 @@ export async function PUT(req: NextRequest) {
   const hasGroq = !!e.groqKey;
   const hasGitHub = !!e.githubToken;
   const hasOpenAI = !!e.openaiKey;
+  const hasXai = !!e.xaiKey;
+  const hasPerplexity = !!e.perplexityKey;
+  const hasAnthropic = !!e.anthropicKey;
   const active = runtimeConfig.provider
     ?? (hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none');
 
@@ -941,6 +1001,9 @@ export async function PUT(req: NextRequest) {
       github: { available: hasGitHub, model: e.githubModel },
       ollama: { available: ollamaUp, base: e.ollamaBase, model: e.ollamaModel },
       openai: { available: hasOpenAI, model: e.openaiModel },
+      xai: { available: hasXai, model: e.xaiModel },
+      perplexity: { available: hasPerplexity, model: e.perplexityModel },
+      anthropic: { available: hasAnthropic, model: e.anthropicModel },
       note: 'Runtime config updated. These changes live in-memory and reset on server restart. Add to .env.local for persistence.',
     }),
     { headers: { 'Content-Type': 'application/json' } },

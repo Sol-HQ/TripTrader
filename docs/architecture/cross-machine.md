@@ -110,19 +110,23 @@ WHERE status='pending' AND id=<task_id>;
 2. **SSH/SCP** — for one-off file transfers: `scp file.txt headless:/path/`
 3. **Supabase** — for structured data (agent memories, tasks, positions)
 
-## Provider Fallback Chain
+## Provider Selection
 
 ```
-Priority: Groq → GitHub Models → Ollama → OpenAI
+User selects & locks a provider via Settings panel (⚡):
 
-Each provider uses OpenAI SDK with different baseURL:
-  Groq:    https://api.groq.com/openai/v1      (30 RPM free)
-  GitHub:  https://models.github.ai/inference/v1 (15 RPM free)
-  Ollama:  http://127.0.0.1:11434/v1            (unlimited)
-  OpenAI:  https://api.openai.com/v1             (paid)
+  Groq:       https://api.groq.com/openai/v1      (30 RPM free)
+  GitHub:     https://models.github.ai/inference/v1 (15 RPM free)
+  Ollama:     http://127.0.0.1:11434/v1            (unlimited, local)
+  OpenAI:     https://api.openai.com/v1             (paid)
+  xAI (Grok): https://api.x.ai/v1                  (paid)
+  Perplexity: https://api.perplexity.ai             (paid, search-augmented)
+  Anthropic:  https://api.anthropic.com/v1          (paid, deep reasoning)
 
-On failure → auto-fallback to next provider in chain
-Hot-swap via PUT /api/agent/chat or Settings panel (⚡)
+Selection is explicit — user picks ONE provider and enters their API key.
+On send failure → auto-fallback to other configured providers.
+Hot-swap via PUT /api/agent/chat or Settings panel (⚡).
+DEV mode is PIN-gated (NEXT_PUBLIC_DEV_PIN in .env.local).
 ```
 
 ## Migration Workflow
