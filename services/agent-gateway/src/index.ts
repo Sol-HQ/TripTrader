@@ -101,8 +101,8 @@ app.get('/api/health', async (_req, res) => {
     hostname: process.env.COMPUTERNAME ?? 'headless',
     ollama: ollamaUp,
     agents: {
-      system: { model: process.env.SYSTEM_MODEL ?? 'llama3.1:8b' },
-      project: { model: process.env.PROJECT_MODEL ?? 'knightrader' },
+      system: { model: process.env.SYSTEM_MODEL ?? 'qwen2.5:7b' },
+      project: { model: process.env.PROJECT_MODEL ?? 'qwen2.5:7b' },
     },
   });
 });
@@ -183,7 +183,7 @@ async function checkOllama(): Promise<boolean> {
  */
 async function warmUpOllama(): Promise<void> {
   const base = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
-  const model = process.env.SYSTEM_MODEL ?? 'qwen2.5:14b';
+  const model = process.env.SYSTEM_MODEL ?? 'qwen2.5:7b';
   console.log(`[warm-up] Loading ${model} into memory (keep_alive=60m)...`);
   try {
     const r = await fetch(`${base}/api/generate`, {
