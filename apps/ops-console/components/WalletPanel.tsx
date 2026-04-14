@@ -28,6 +28,14 @@ interface WalletConfig {
   fundingKeyConfigured: boolean;
 }
 
+interface WalletDiagnostics {
+  tradingKeyEnvSet: boolean;
+  fundingKeyEnvSet: boolean;
+  fundingAddrEnvSet: boolean;
+  coldAddrEnvSet: boolean;
+  rpcConfigured: boolean;
+}
+
 interface Props {
   prices: Record<string, { price: number; change24h: number }>;
   refreshKey?: number;
@@ -54,9 +62,11 @@ function CopyAddr({ address, label }: { address: string; label?: string }) {
 
 export default function WalletPanel({ prices, refreshKey, strategies = [] }: Props) {
   const [config, setConfig] = useState<WalletConfig | null>(null);
+  const [diagnostics, setDiagnostics] = useState<WalletDiagnostics | null>(null);
   const [wallets, setWallets] = useState<WalletBalance[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [balanceError, setBalanceError] = useState('');
   const [transferring, setTransferring] = useState(false);
   const [transferAmount, setTransferAmount] = useState('');
   const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold'>('fund-to-trade');
@@ -65,15 +75,16 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
   const fetchWallets = useCallback(async () => {
     setLoading(true);
     setError('');
+    setBalanceError('');
     try {
       const res = await fetch('/api/wallet/balances');
       const data = await res.json();
-      if (data.error) {
-        setError(data.error);
-        return;
-      }
+      // Always grab config + diagnostics even if there's an error
       setConfig(data.config ?? null);
+      setDiagnostics(data.diagnostics ?? null);
       setWallets(Array.isArray(data.wallets) ? data.wallets : []);
+      if (data.balanceError) setBalanceError(data.balanceError);
+      if (data.error) setError(data.error);
     } catch {
       setError('Failed to fetch wallet data');
     } finally {
@@ -147,26 +158,49 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
   const tradingStrategies = strategies.filter((s) => s.armed && s.token_mint);
   const tradingAddr = config?.tradingAddress ?? tradingWallet?.address ?? '';
 
-  // ── Not configured state (show only if config confirms no keys) ──
-  if (!loading && config && !config.tradingKeyConfigured && !config.fundingKeyConfigured && !error) {
+  // ── Not configured state (show only if NO env vars set at all) ──
+  if (!loading && config && !config.tradingKeyConfigured && !config.fundingKeyConfigured && !config.tradingAddress && !config.fundingAddress && !error) {
+    // Check if env vars ARE set but failed to decode (bad format)
+    const tradingEnvSet = diagnostics?.tradingKeyEnvSet ?? false;
+    const fundingEnvSet = diagnostics?.fundingKeyEnvSet ?? false;
+    const hasEnvButBadFormat = tradingEnvSet || fundingEnvSet;
+
     return (
       <div className="wallet-panel">
         <div className="wallet-setup-notice">
-          <div className="wallet-setup-title">Wallet Setup Required</div>
-          <div className="wallet-setup-steps">
-            <div className="wallet-setup-step">
-              <span className="wallet-step-num">1</span>
-              <span>Add <code>TRADING_WALLET_PRIVATE_KEY</code> to <code>.env.local</code></span>
-            </div>
-            <div className="wallet-setup-step">
-              <span className="wallet-step-num">2</span>
-              <span>Add <code>FUNDING_WALLET_PRIVATE_KEY</code> for deposit control</span>
-            </div>
-            <div className="wallet-setup-step">
-              <span className="wallet-step-num">3</span>
-              <span>Restart the dev server</span>
-            </div>
+          <div className="wallet-setup-title">
+            {hasEnvButBadFormat ? '⚠ Wallet Key Format Error' : 'Wallet Setup Required'}
           </div>
+          {hasEnvButBadFormat ? (
+            <div className="wallet-setup-steps">
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">!</span>
+                <span>
+                  {tradingEnvSet && !config.tradingKeyConfigured && 'TRADING_WALLET_PRIVATE_KEY is set but failed to decode — must be base58 (64 bytes). '}
+                  {fundingEnvSet && !config.fundingKeyConfigured && 'FUNDING_WALLET_PRIVATE_KEY is set but failed to decode.'}
+                </span>
+              </div>
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">→</span>
+                <span>Export from Phantom: Settings → Security → Export Private Key → paste the base58 string</span>
+              </div>
+            </div>
+          ) : (
+            <div className="wallet-setup-steps">
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">1</span>
+                <span>Add <code>TRADING_WALLET_PRIVATE_KEY</code> to <code>.env.local</code> (or Vercel env vars)</span>
+              </div>
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">2</span>
+                <span>Add <code>FUNDING_WALLET_PRIVATE_KEY</code> for deposit control</span>
+              </div>
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">3</span>
+                <span>Restart the dev server (or redeploy on Vercel)</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -189,6 +223,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
       </div>
 
       {error && <div className="wallet-error">{error}</div>}
+      {balanceError && !error && <div className="wallet-error wallet-error-rpc">{balanceError}</div>}
 
       {/* ── Two-Column Layout: Funding | Trading ── */}
       <div className="wallet-dual-layout">

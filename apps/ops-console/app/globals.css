@@ -660,6 +660,19 @@ body.is-resizing * {
 .jup-server-result-quote { color: var(--text-secondary); font-family: var(--font-mono); }
 
 /* ── Swap direction display ── */
+.jup-swap-summary {
+  padding: 8px 0;
+  text-align: center;
+}
+.jup-swap-summary-line {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+.jup-swap-summary-line strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
 .jup-swap-direction {
   display: flex;
   align-items: center;
@@ -678,6 +691,40 @@ body.is-resizing * {
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--surface-alt, rgba(255,255,255,0.05));
+}
+.jup-swap-token.from {
+  background: rgba(255, 100, 100, 0.15);
+  color: #ff8888;
+}
+.jup-swap-token.to {
+  background: rgba(0, 255, 136, 0.15);
+  color: var(--neon-green, #00FF88);
+}
+
+/* ── Input with unit suffix ── */
+.jup-input-with-unit {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.jup-input-with-unit .jup-server-input {
+  flex: 1;
+  padding-right: 48px;
+}
+.jup-input-unit {
+  position: absolute;
+  right: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+/* ── Wallet RPC error ── */
+.wallet-error-rpc {
+  background: rgba(255, 165, 0, 0.15);
+  border-color: rgba(255, 165, 0, 0.3);
+  color: #ffaa44;
 }
 
 /* ── Quote result lines ── */

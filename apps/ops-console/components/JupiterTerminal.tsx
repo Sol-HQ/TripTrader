@@ -85,7 +85,9 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
         fixedInputMint: false,
         fixedOutputMint: false,
       },
-      enableWalletPassthrough: true,
+      // Let Jupiter handle wallet connection internally (Phantom, Backpack, etc.)
+      // We have no wallet adapter provider, so passthrough must be false
+      enableWalletPassthrough: false,
       strictTokenList: false,
       defaultExplorer: 'Solscan',
       onSuccess: ({ txid }: { txid: string }) => {
@@ -276,15 +278,20 @@ function ServerSwapPanel({
   const [executing, setExecuting] = useState(false);
   const [result, setResult] = useState<{ status: string; signature?: string; error?: string; quote?: Record<string, string> } | null>(null);
 
-  // Determine token pair based on side
-  // "Buy" = spend SOL to get the target token
-  // "Sell" = spend the target token to get SOL
-  const targetToken = propOutputMint || USDC;
-  const inputMint = side === 'buy' ? SOL : targetToken;
-  const outputMint = side === 'buy' ? targetToken : SOL;
+  // The selected token from the chart (what the user is looking at)
+  const targetMint = propOutputMint || USDC;
+  const targetInfo = getTokenInfo(targetMint);
 
+  // BUY = you SPEND SOL → you GET the target token
+  // SELL = you SPEND the target token → you GET SOL
+  const inputMint = side === 'buy' ? SOL : targetMint;
+  const outputMint = side === 'buy' ? targetMint : SOL;
   const inputInfo = getTokenInfo(inputMint);
   const outputInfo = getTokenInfo(outputMint);
+
+  // Human-readable descriptions
+  const spendLabel = inputInfo.symbol;
+  const receiveLabel = outputInfo.symbol;
 
   const handleSwap = useCallback(async (dryRun: boolean) => {
     const amt = parseFloat(amount);
@@ -327,46 +334,56 @@ function ServerSwapPanel({
   return (
     <div className="jup-server-panel">
       <div className="jup-server-panel-title">
-        Server-Signed Swap — {walletRole.toUpperCase()} ({shortAddr(activeAddr)})
+        Swap via {walletRole.toUpperCase()} wallet ({shortAddr(activeAddr)})
       </div>
 
       {/* ── Buy/Sell toggle ── */}
       <div className="jup-server-side-toggle">
         <button className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => { setSide('buy'); setResult(null); }}>
-          Buy {getTokenInfo(targetToken).symbol}
+          Buy {targetInfo.symbol}
         </button>
         <button className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => { setSide('sell'); setResult(null); }}>
-          Sell {getTokenInfo(targetToken).symbol}
+          Sell {targetInfo.symbol}
         </button>
       </div>
 
-      {/* ── Swap direction display ── */}
-      <div className="jup-swap-direction">
-        <span className="jup-swap-token">{inputInfo.symbol}</span>
-        <span className="jup-swap-arrow">→</span>
-        <span className="jup-swap-token">{outputInfo.symbol}</span>
+      {/* ── Clear swap direction summary ── */}
+      <div className="jup-swap-summary">
+        <div className="jup-swap-summary-line">
+          {side === 'buy'
+            ? <>Spending <strong>{spendLabel}</strong> to buy <strong>{receiveLabel}</strong></>
+            : <>Selling <strong>{spendLabel}</strong> to receive <strong>{receiveLabel}</strong></>}
+        </div>
+        <div className="jup-swap-direction">
+          <span className="jup-swap-token from">{inputInfo.symbol}</span>
+          <span className="jup-swap-arrow">→</span>
+          <span className="jup-swap-token to">{outputInfo.symbol}</span>
+        </div>
       </div>
 
-      {/* ── Amount input with correct token label ── */}
+      {/* ── Amount input — clearly labeled ── */}
       <div className="jup-server-input-group">
         <label className="jup-server-label">
-          You pay ({inputInfo.symbol})
+          Amount of {spendLabel} to spend
         </label>
-        <input
-          className="jup-server-input"
-          type="number"
-          min="0"
-          step="0.001"
-          placeholder="0.00"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-        />
+        <div className="jup-input-with-unit">
+          <input
+            className="jup-server-input"
+            type="number"
+            min="0"
+            step="0.001"
+            placeholder={`0.00 ${spendLabel}`}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          <span className="jup-input-unit">{spendLabel}</span>
+        </div>
       </div>
 
       {/* ── Slippage ── */}
       <div className="jup-server-input-group">
         <label className="jup-server-label">
-          Slippage ({parseInt(slippage) ? (parseInt(slippage) / 100).toFixed(2) : '0.50'}%)
+          Max slippage ({parseInt(slippage) ? (parseInt(slippage) / 100).toFixed(2) : '0.50'}%)
         </label>
         <input
           className="jup-server-input"
@@ -387,15 +404,15 @@ function ServerSwapPanel({
           onClick={() => handleSwap(true)}
           disabled={executing || !amount || parseFloat(amount) <= 0}
         >
-          {executing ? '...' : 'Preview Quote'}
+          {executing ? '...' : `Preview: ${amount || '?'} ${spendLabel} → ? ${receiveLabel}`}
         </button>
         <button
           className="jup-server-btn live"
           onClick={() => handleSwap(false)}
           disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0}
-          title={!keyLoaded ? 'Wallet key not loaded — cannot sign' : 'Execute live swap via Helius'}
+          title={!keyLoaded ? 'Wallet key not loaded — cannot sign' : `Execute swap: ${spendLabel} → ${receiveLabel}`}
         >
-          {executing ? '...' : '⚡ Execute'}
+          {executing ? '...' : `⚡ Swap ${amount || '?'} ${spendLabel} → ${receiveLabel}`}
         </button>
       </div>
 
@@ -403,9 +420,9 @@ function ServerSwapPanel({
       {result && (
         <div className={`jup-server-result ${result.status === 'confirmed' ? 'success' : result.status === 'simulated' ? 'sim' : 'error'}`}>
           <div className="jup-server-result-status">
-            {result.status === 'confirmed' && '✅ Confirmed'}
-            {result.status === 'simulated' && '🧪 Quote Preview'}
-            {(result.status === 'error' || result.status === 'failed') && '❌ Failed'}
+            {result.status === 'confirmed' && '✅ Swap Confirmed'}
+            {result.status === 'simulated' && '🧪 Quote Preview (not executed)'}
+            {(result.status === 'error' || result.status === 'failed') && '❌ Swap Failed'}
           </div>
           {result.signature && (
             <a
@@ -414,23 +431,23 @@ function ServerSwapPanel({
               target="_blank"
               rel="noopener noreferrer"
             >
-              {result.signature.slice(0, 12)}...{result.signature.slice(-8)}
+              View on Solscan: {result.signature.slice(0, 12)}...{result.signature.slice(-8)}
             </a>
           )}
           {result.error && <div className="jup-server-result-error">{result.error}</div>}
           {result.quote && (
             <div className="jup-server-result-quote">
               <div className="jup-quote-line">
-                <span className="jup-quote-label">You pay:</span>
+                <span className="jup-quote-label">You spend:</span>
                 <span className="jup-quote-value">{formatTokenAmount(result.quote.inAmount, inputInfo.decimals)} {inputInfo.symbol}</span>
               </div>
               <div className="jup-quote-line">
-                <span className="jup-quote-label">You get:</span>
+                <span className="jup-quote-label">You receive:</span>
                 <span className="jup-quote-value">{formatTokenAmount(result.quote.outAmount, outputInfo.decimals)} {outputInfo.symbol}</span>
               </div>
               {result.quote.priceImpactPct && (
                 <div className="jup-quote-line">
-                  <span className="jup-quote-label">Impact:</span>
+                  <span className="jup-quote-label">Price impact:</span>
                   <span className="jup-quote-value">{result.quote.priceImpactPct}%</span>
                 </div>
               )}
@@ -440,7 +457,7 @@ function ServerSwapPanel({
       )}
 
       <div className="jup-server-info">
-        Signing with {walletRole} wallet · Sent via Helius staked connections
+        Route: Jupiter API · Signer: {walletRole} wallet · Sender: Helius staked connections
       </div>
     </div>
   );

@@ -16,12 +16,12 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get('address');
 
-  try {
-    if (address) {
-      // Legacy single-address mode
-      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
-        return NextResponse.json({ error: 'Valid Solana address required' }, { status: 400 });
-      }
+  if (address) {
+    // Legacy single-address mode
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+      return NextResponse.json({ error: 'Valid Solana address required' }, { status: 400 });
+    }
+    try {
       const balance = await fetchWalletBalance(address, 'trading');
       return NextResponse.json({
         address: balance.address,
@@ -29,27 +29,51 @@ export async function GET(req: NextRequest) {
         tokens: balance.tokens,
         totalTokenAccounts: balance.totalTokenAccounts,
       });
+    } catch (err) {
+      console.error('[wallet/balances] single-address error:', err);
+      return NextResponse.json({ error: 'Failed to fetch balance' }, { status: 502 });
     }
-
-    // Multi-wallet mode — fetch config first (no RPC needed), then balances separately
-    const config = getWalletConfig();
-    let wallets: Awaited<ReturnType<typeof fetchAllWalletBalances>> = [];
-    let balanceError: string | null = null;
-
-    try {
-      wallets = await fetchAllWalletBalances();
-    } catch (balErr) {
-      console.error('[wallet/balances] RPC error (config still returned):', balErr);
-      balanceError = 'RPC error fetching balances — wallet config still loaded';
-    }
-
-    return NextResponse.json({
-      config,
-      wallets,
-      ...(balanceError ? { balanceError } : {}),
-    });
-  } catch (err) {
-    console.error('[wallet/balances] error:', err);
-    return NextResponse.json({ error: 'Failed to fetch wallet balances' }, { status: 502 });
   }
+
+  // Multi-wallet mode — ALWAYS return config even if balance fetch fails
+  let config: ReturnType<typeof getWalletConfig>;
+  try {
+    config = getWalletConfig();
+  } catch (cfgErr) {
+    console.error('[wallet/balances] getWalletConfig crash:', cfgErr);
+    // Return a safe fallback config so the UI never shows 'setup required' incorrectly
+    config = {
+      tradingAddress: null,
+      fundingAddress: null,
+      coldAddress: null,
+      tradingKeyConfigured: !!process.env.TRADING_WALLET_PRIVATE_KEY,
+      fundingKeyConfigured: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
+    };
+  }
+
+  // Enhance config with env var presence diagnostics (helps debug Vercel issues)
+  const diagnostics = {
+    tradingKeyEnvSet: !!process.env.TRADING_WALLET_PRIVATE_KEY,
+    fundingKeyEnvSet: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
+    fundingAddrEnvSet: !!process.env.FUNDING_WALLET_ADDRESS,
+    coldAddrEnvSet: !!process.env.COLD_WALLET_ADDRESS,
+    rpcConfigured: !!(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL),
+  };
+
+  let wallets: Awaited<ReturnType<typeof fetchAllWalletBalances>> = [];
+  let balanceError: string | null = null;
+
+  try {
+    wallets = await fetchAllWalletBalances();
+  } catch (balErr) {
+    console.error('[wallet/balances] RPC error (config still returned):', balErr);
+    balanceError = balErr instanceof Error ? balErr.message : 'RPC error fetching balances';
+  }
+
+  return NextResponse.json({
+    config,
+    wallets,
+    diagnostics,
+    ...(balanceError ? { balanceError } : {}),
+  });
 }
