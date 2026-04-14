@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Fix TEO connectivity issues — run ON TEO as Administrator.
+    Fix TEO connectivity issues - run ON TEO as Administrator.
 
 .DESCRIPTION
     Fixes: sshd hanging from zombie sessions, ICMP ping blocked,
@@ -20,8 +20,8 @@ Write-Host "  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 
-# ─── 1. Fix sshd config ─────────────────────────────────────────────────────
-Write-Host "── 1. SSHD CONFIGURATION ──" -ForegroundColor White
+# --- 1. Fix sshd config ---
+Write-Host "-- 1. SSHD CONFIGURATION --" -ForegroundColor White
 
 $sshdConfig = "$env:ProgramData\ssh\sshd_config"
 if (Test-Path $sshdConfig) {
@@ -36,28 +36,28 @@ if (Test-Path $sshdConfig) {
         $changes += "MaxStartups 30:50:80"
     }
 
-    # UseDNS no — prevents sshd from doing reverse DNS lookups (causes banner delays)
+    # UseDNS no - prevents sshd from doing reverse DNS lookups (causes banner delays)
     if ($config -notmatch "(?m)^\s*UseDNS\s+no") {
         $config = $config -replace "(?m)^#?\s*UseDNS.*$", ""
         $config += "UseDNS no`n"
         $changes += "UseDNS no"
     }
 
-    # LoginGraceTime — how long sshd waits for auth before dropping connection
+    # LoginGraceTime - how long sshd waits for auth before dropping connection
     if ($config -notmatch "(?m)^\s*LoginGraceTime\s+30") {
         $config = $config -replace "(?m)^#?\s*LoginGraceTime.*$", ""
         $config += "LoginGraceTime 30`n"
         $changes += "LoginGraceTime 30"
     }
 
-    # ClientAliveInterval — detect dead clients faster
+    # ClientAliveInterval - detect dead clients faster
     if ($config -notmatch "(?m)^\s*ClientAliveInterval\s+30") {
         $config = $config -replace "(?m)^#?\s*ClientAliveInterval.*$", ""
         $config += "ClientAliveInterval 30`n"
         $changes += "ClientAliveInterval 30"
     }
 
-    # ClientAliveCountMax — disconnect after 3 missed keepalives (90s total)
+    # ClientAliveCountMax - disconnect after 3 missed keepalives (90s total)
     if ($config -notmatch "(?m)^\s*ClientAliveCountMax\s+3") {
         $config = $config -replace "(?m)^#?\s*ClientAliveCountMax.*$", ""
         $config += "ClientAliveCountMax 3`n"
@@ -89,8 +89,8 @@ if ($sshStatus -eq "Running") {
 
 Write-Host ""
 
-# ─── 2. Firewall rules ──────────────────────────────────────────────────────
-Write-Host "── 2. FIREWALL RULES ──" -ForegroundColor White
+# --- 2. Firewall rules ---
+Write-Host "-- 2. FIREWALL RULES --" -ForegroundColor White
 
 # Allow ICMP ping (so the primary machine can tell if TEO is alive)
 $icmpRule = Get-NetFirewallRule -DisplayName "Allow ICMPv4 Ping" -ErrorAction SilentlyContinue
@@ -126,8 +126,8 @@ if (-not $gwRule) {
 
 Write-Host ""
 
-# ─── 3. Power settings ──────────────────────────────────────────────────────
-Write-Host "── 3. POWER SETTINGS ──" -ForegroundColor White
+# --- 3. Power settings ---
+Write-Host "-- 3. POWER SETTINGS --" -ForegroundColor White
 
 # Disable ALL sleep/hibernate/display timeout on BOTH AC and DC
 powercfg /change standby-timeout-ac 0
@@ -138,7 +138,7 @@ powercfg /change monitor-timeout-ac 0
 powercfg /change monitor-timeout-dc 0
 
 # Disable Modern Standby (S0 Low Power Idle) if it exists
-# This is the #1 reason Windows machines "sleep" even when powercfg says never
+# This is the top reason Windows machines "sleep" even when powercfg says never
 $s0 = powercfg /a 2>&1 | Select-String "S0 Low Power Idle"
 if ($s0) {
     # Disable connected standby via registry
@@ -146,7 +146,7 @@ if ($s0) {
     $current = Get-ItemProperty -Path $regPath -Name "PlatformAoAcOverride" -ErrorAction SilentlyContinue
     if (-not $current -or $current.PlatformAoAcOverride -ne 0) {
         Set-ItemProperty -Path $regPath -Name "PlatformAoAcOverride" -Value 0 -Type DWord
-        Write-Host "  [FIXED] Disabled Modern Standby (S0 Low Power Idle) — REBOOT REQUIRED" -ForegroundColor Yellow
+        Write-Host "  [FIXED] Disabled Modern Standby (S0 Low Power Idle) - REBOOT REQUIRED" -ForegroundColor Yellow
     } else {
         Write-Host "  [OK] Modern Standby already disabled" -ForegroundColor Green
     }
@@ -158,8 +158,8 @@ Write-Host "  [OK] All sleep/hibernate/display timeouts set to NEVER (AC + DC)" 
 
 Write-Host ""
 
-# ─── 4. SSH client config on TEO ─────────────────────────────────────────────
-Write-Host "── 4. SSH CLIENT KEEPALIVE ──" -ForegroundColor White
+# --- 4. SSH client config on TEO ---
+Write-Host "-- 4. SSH CLIENT KEEPALIVE --" -ForegroundColor White
 
 $sshClientConfig = "$env:USERPROFILE\.ssh\config"
 if (Test-Path $sshClientConfig) {
@@ -180,8 +180,8 @@ if (Test-Path $sshClientConfig) {
 
 Write-Host ""
 
-# ─── 5. Ollama warm-up ──────────────────────────────────────────────────────
-Write-Host "── 5. OLLAMA WARM-UP ──" -ForegroundColor White
+# --- 5. Ollama warm-up ---
+Write-Host "-- 5. OLLAMA WARM-UP --" -ForegroundColor White
 
 try {
     $ollamaResp = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 3
@@ -203,18 +203,18 @@ try {
             $null = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/generate" -Method POST -Body $body -ContentType "application/json" -TimeoutSec 120
             Write-Host " [OK] Model loaded and warm (keep_alive=60m)" -ForegroundColor Green
         } catch {
-            Write-Host " [WARN] Warm-up timed out — model may still be loading" -ForegroundColor Yellow
+            Write-Host " [WARN] Warm-up timed out - model may still be loading" -ForegroundColor Yellow
         }
     } else {
-        Write-Host "  [WARN] $warmModel not found — pull it: ollama pull $warmModel" -ForegroundColor Yellow
+        Write-Host "  [WARN] $warmModel not found - pull it: ollama pull $warmModel" -ForegroundColor Yellow
     }
 } catch {
-    Write-Host "  [FAIL] Ollama not responding — run: ollama serve" -ForegroundColor Red
+    Write-Host "  [FAIL] Ollama not responding - run: ollama serve" -ForegroundColor Red
 }
 
 Write-Host ""
 
-# ─── 6. Summary ─────────────────────────────────────────────────────────────
+# --- 6. Summary ---
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "  TEO CONNECTIVITY FIX COMPLETE" -ForegroundColor Cyan
 Write-Host ""
