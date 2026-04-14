@@ -6,6 +6,11 @@ const nextConfig = {
     // Lint locally with `pnpm lint`, skip during Vercel builds
     ignoreDuringBuilds: true,
   },
+  // Include the LLM knowledge base in serverless function bundles so all
+  // AI providers (Ollama, Groq, etc.) get full project context.
+  outputFileTracingIncludes: {
+    '/api/agent/chat': ['../../docs/llm/knightrader-knowledge-base.md'],
+  },
 };
 
 export default nextConfig;

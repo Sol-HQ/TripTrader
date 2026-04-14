@@ -160,6 +160,10 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
           <path d="M8 12h8M12 8l4 4-4 4" />
         </svg>
         Jupiter Swap
+        <span className="jup-manual-badge">MANUAL</span>
+      </div>
+      <div className="jup-panel-hint">
+        One-off swaps only · For automated trading → Autopilot tab below
       </div>
 
       {/* ── Active Wallet Display (driven by header selector) ── */}
@@ -224,6 +228,32 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
 
 /* ─── Server-Signed Swap Panel ──────────────────────────────────── */
 
+/** Known token metadata for display + correct decimal conversion */
+const TOKEN_META: Record<string, { symbol: string; name: string; decimals: number }> = {
+  'So11111111111111111111111111111111111111112': { symbol: 'SOL', name: 'Solana', decimals: 9 },
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v': { symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB': { symbol: 'USDT', name: 'Tether', decimals: 6 },
+  'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN': { symbol: 'JUP', name: 'Jupiter', decimals: 6 },
+  'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263': { symbol: 'BONK', name: 'Bonk', decimals: 5 },
+  'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof': { symbol: 'RENDER', name: 'Render', decimals: 8 },
+  'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL': { symbol: 'JTO', name: 'Jito', decimals: 9 },
+  'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3': { symbol: 'PYTH', name: 'Pyth', decimals: 6 },
+};
+
+function getTokenInfo(mint: string) {
+  return TOKEN_META[mint] ?? { symbol: mint.slice(0, 6) + '...', name: 'Unknown', decimals: 9 };
+}
+
+/** Format raw lamports/smallest-unit to human-readable amount */
+function formatTokenAmount(raw: string | number, decimals: number): string {
+  const n = typeof raw === 'string' ? parseFloat(raw) : raw;
+  if (isNaN(n)) return '0';
+  const val = n / Math.pow(10, decimals);
+  if (val >= 1) return val.toFixed(4);
+  if (val >= 0.01) return val.toFixed(6);
+  return val.toFixed(8);
+}
+
 function ServerSwapPanel({
   walletRole,
   activeAddr,
@@ -246,18 +276,26 @@ function ServerSwapPanel({
   const [executing, setExecuting] = useState(false);
   const [result, setResult] = useState<{ status: string; signature?: string; error?: string; quote?: Record<string, string> } | null>(null);
 
-  const inputMint = side === 'buy' ? SOL : (propOutputMint || USDC);
-  const outputMint = side === 'buy' ? (propOutputMint || USDC) : SOL;
+  // Determine token pair based on side
+  // "Buy" = spend SOL to get the target token
+  // "Sell" = spend the target token to get SOL
+  const targetToken = propOutputMint || USDC;
+  const inputMint = side === 'buy' ? SOL : targetToken;
+  const outputMint = side === 'buy' ? targetToken : SOL;
 
-  const handleExecute = useCallback(async () => {
+  const inputInfo = getTokenInfo(inputMint);
+  const outputInfo = getTokenInfo(outputMint);
+
+  const handleSwap = useCallback(async (dryRun: boolean) => {
     const amt = parseFloat(amount);
-    if (!amt || amt <= 0 || !keyLoaded) return;
+    if (!amt || amt <= 0) return;
+    if (!dryRun && !keyLoaded) return;
     setExecuting(true);
     setResult(null);
 
     try {
-      const decimals = 9;
-      const lamports = Math.floor(amt * Math.pow(10, decimals));
+      // Use CORRECT decimals for the INPUT token
+      const lamports = Math.floor(amt * Math.pow(10, inputInfo.decimals));
 
       const res = await fetch('/api/trade/execute', {
         method: 'POST',
@@ -268,8 +306,8 @@ function ServerSwapPanel({
           amountLamports: String(lamports),
           slippageBps: parseInt(slippage) || 50,
           side,
-          dryRun: false,
-          botSign: true,
+          dryRun,
+          botSign: !dryRun,
           signerWallet: walletRole,
         }),
       });
@@ -281,39 +319,7 @@ function ServerSwapPanel({
     } finally {
       setExecuting(false);
     }
-  }, [amount, keyLoaded, inputMint, outputMint, slippage, side, walletRole]);
-
-  const handleDryRun = useCallback(async () => {
-    const amt = parseFloat(amount);
-    if (!amt || amt <= 0) return;
-    setExecuting(true);
-    setResult(null);
-
-    try {
-      const decimals = 9;
-      const lamports = Math.floor(amt * Math.pow(10, decimals));
-
-      const res = await fetch('/api/trade/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          inputMint,
-          outputMint,
-          amountLamports: String(lamports),
-          slippageBps: parseInt(slippage) || 50,
-          side,
-          dryRun: true,
-        }),
-      });
-
-      const data = await res.json();
-      setResult(data);
-    } catch {
-      setResult({ status: 'error', error: 'Network error' });
-    } finally {
-      setExecuting(false);
-    }
-  }, [amount, inputMint, outputMint, slippage, side]);
+  }, [amount, keyLoaded, inputMint, outputMint, inputInfo.decimals, slippage, side, walletRole]);
 
   const shortAddr = (addr: string | null | undefined) =>
     addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
@@ -324,13 +330,28 @@ function ServerSwapPanel({
         Server-Signed Swap — {walletRole.toUpperCase()} ({shortAddr(activeAddr)})
       </div>
 
+      {/* ── Buy/Sell toggle ── */}
       <div className="jup-server-side-toggle">
-        <button className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => setSide('buy')}>Buy</button>
-        <button className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => setSide('sell')}>Sell</button>
+        <button className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => { setSide('buy'); setResult(null); }}>
+          Buy {getTokenInfo(targetToken).symbol}
+        </button>
+        <button className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => { setSide('sell'); setResult(null); }}>
+          Sell {getTokenInfo(targetToken).symbol}
+        </button>
       </div>
 
+      {/* ── Swap direction display ── */}
+      <div className="jup-swap-direction">
+        <span className="jup-swap-token">{inputInfo.symbol}</span>
+        <span className="jup-swap-arrow">→</span>
+        <span className="jup-swap-token">{outputInfo.symbol}</span>
+      </div>
+
+      {/* ── Amount input with correct token label ── */}
       <div className="jup-server-input-group">
-        <label className="jup-server-label">Amount (SOL)</label>
+        <label className="jup-server-label">
+          You pay ({inputInfo.symbol})
+        </label>
         <input
           className="jup-server-input"
           type="number"
@@ -342,30 +363,35 @@ function ServerSwapPanel({
         />
       </div>
 
+      {/* ── Slippage ── */}
       <div className="jup-server-input-group">
-        <label className="jup-server-label">Slippage (bps)</label>
+        <label className="jup-server-label">
+          Slippage ({parseInt(slippage) ? (parseInt(slippage) / 100).toFixed(2) : '0.50'}%)
+        </label>
         <input
           className="jup-server-input"
           type="number"
           min="1"
           max="5000"
           step="1"
+          placeholder="50"
           value={slippage}
           onChange={(e) => setSlippage(e.target.value)}
         />
       </div>
 
+      {/* ── Actions ── */}
       <div className="jup-server-actions">
         <button
           className="jup-server-btn dry"
-          onClick={handleDryRun}
+          onClick={() => handleSwap(true)}
           disabled={executing || !amount || parseFloat(amount) <= 0}
         >
-          {executing ? '...' : 'Dry Run'}
+          {executing ? '...' : 'Preview Quote'}
         </button>
         <button
           className="jup-server-btn live"
-          onClick={handleExecute}
+          onClick={() => handleSwap(false)}
           disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0}
           title={!keyLoaded ? 'Wallet key not loaded — cannot sign' : 'Execute live swap via Helius'}
         >
@@ -373,11 +399,12 @@ function ServerSwapPanel({
         </button>
       </div>
 
+      {/* ── Result display with formatted amounts ── */}
       {result && (
         <div className={`jup-server-result ${result.status === 'confirmed' ? 'success' : result.status === 'simulated' ? 'sim' : 'error'}`}>
           <div className="jup-server-result-status">
             {result.status === 'confirmed' && '✅ Confirmed'}
-            {result.status === 'simulated' && '🧪 Dry Run Quote'}
+            {result.status === 'simulated' && '🧪 Quote Preview'}
             {(result.status === 'error' || result.status === 'failed') && '❌ Failed'}
           </div>
           {result.signature && (
@@ -393,8 +420,20 @@ function ServerSwapPanel({
           {result.error && <div className="jup-server-result-error">{result.error}</div>}
           {result.quote && (
             <div className="jup-server-result-quote">
-              {result.quote.inAmount} → {result.quote.outAmount}
-              {result.quote.priceImpactPct && ` (${result.quote.priceImpactPct}% impact)`}
+              <div className="jup-quote-line">
+                <span className="jup-quote-label">You pay:</span>
+                <span className="jup-quote-value">{formatTokenAmount(result.quote.inAmount, inputInfo.decimals)} {inputInfo.symbol}</span>
+              </div>
+              <div className="jup-quote-line">
+                <span className="jup-quote-label">You get:</span>
+                <span className="jup-quote-value">{formatTokenAmount(result.quote.outAmount, outputInfo.decimals)} {outputInfo.symbol}</span>
+              </div>
+              {result.quote.priceImpactPct && (
+                <div className="jup-quote-line">
+                  <span className="jup-quote-label">Impact:</span>
+                  <span className="jup-quote-value">{result.quote.priceImpactPct}%</span>
+                </div>
+              )}
             </div>
           )}
         </div>

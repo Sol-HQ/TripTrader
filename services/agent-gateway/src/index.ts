@@ -95,7 +95,7 @@ app.use('/api/project', rateLimit);
 
 // Health check (no auth required — basic status only)
 app.get('/api/health', async (_req, res) => {
-  const inf = getInference();
+  const inf = await getInference();
   const ollamaUp = inf.provider === 'ollama' ? await checkOllama() : null;
   res.json({
     status: 'ok',
@@ -128,7 +128,7 @@ app.post('/api/system', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    const { timeoutMs } = getInference();
+    const { timeoutMs } = await getInference();
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
         res.status(504).json({ error: `Agent timed out (${timeoutMs / 1000}s). Try a simpler question.`, agent: 'system' });
@@ -154,7 +154,7 @@ app.post('/api/project', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    const { timeoutMs } = getInference();
+    const { timeoutMs } = await getInference();
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
         res.status(504).json({ error: `Agent timed out (${timeoutMs / 1000}s). Try a simpler question.`, agent: 'project' });
@@ -214,7 +214,7 @@ async function warmUpOllama(): Promise<void> {
 
 /* ─── Start ──────────────────────────────────────── */
 
-app.listen(PORT, '0.0.0.0', () => {
+app.listen(PORT, '0.0.0.0', async () => {
   console.log('');
   console.log('╔══════════════════════════════════════════════════════════╗');
   console.log(`║  Agent Gateway running on http://0.0.0.0:${PORT}            ║`);
@@ -227,7 +227,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log('╚══════════════════════════════════════════════════════════╝');
   console.log('');
 
-  const inf = getInference();
+  const inf = await getInference();
   console.log(`[provider] Using ${inf.provider.toUpperCase()} — model: ${inf.systemModel} — timeout: ${inf.timeoutMs / 1000}s`);
 
   // Only warm up Ollama if it's the active provider

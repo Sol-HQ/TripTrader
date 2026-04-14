@@ -417,7 +417,7 @@ export async function systemChat(
   message: string,
   history: Array<{ role: string; content: string }>,
 ): Promise<{ content: string; model: string; agent: string; provider: string; toolCalls?: string[] }> {
-  const { client, provider, systemModel } = getInference();
+  const { client, provider, systemModel } = await getInference();
 
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
