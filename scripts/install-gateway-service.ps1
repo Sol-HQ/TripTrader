@@ -50,16 +50,16 @@ $settings = New-ScheduledTaskSettingsSet `
     -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit (New-TimeSpan -Days 365)
 
-# Run as iokit user — will prompt for password
+# Run as iokit user - will prompt for password
 $principal = New-ScheduledTaskPrincipal -UserId "teo\iokit" -LogonType ServiceAccount -RunLevel Highest
 
 try {
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description "KnighTrader Agent Gateway — dual Ollama agents on port 4400" | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description "KnighTrader Agent Gateway - dual Ollama agents on port 4400" | Out-Null
     Write-Host "[OK] Scheduled task '$TaskName' created" -ForegroundColor Green
     Write-Host "     Starts on boot, restarts on failure (3x), runs as iokit" -ForegroundColor White
 } catch {
     Write-Host "[WARN] Could not create with ServiceAccount. Trying interactive..." -ForegroundColor Yellow
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "KnighTrader Agent Gateway — dual Ollama agents on port 4400" | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "KnighTrader Agent Gateway - dual Ollama agents on port 4400" | Out-Null
     Write-Host "[OK] Scheduled task created (interactive logon)" -ForegroundColor Green
 }
 
@@ -72,7 +72,7 @@ try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:4400/api/health" -TimeoutSec 5
     Write-Host "[OK] Gateway responding: $($health | ConvertTo-Json -Compress)" -ForegroundColor Green
 } catch {
-    Write-Host "[WARN] Gateway not yet responding — check log: $LogFile" -ForegroundColor Yellow
+    Write-Host "[WARN] Gateway not yet responding - check log: $LogFile" -ForegroundColor Yellow
     if (Test-Path $LogFile) {
         Write-Host "Last 5 lines of log:" -ForegroundColor White
         Get-Content $LogFile -Tail 5

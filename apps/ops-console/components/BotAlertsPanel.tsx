@@ -1,20 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { BotLogEntry } from '@/components/AutopilotPanel';
 
 /**
  * Bot Alerts — system/operational log for the trading bot engine.
  * Trade executions, rule-engine errors, mode changes, incident_log events,
  * connection status, API errors. NOT personal price alerts.
  */
-
-export interface BotLogEntry {
-  id: number;
-  ts: number;
-  level: 'info' | 'warn' | 'error' | 'trade' | 'system';
-  source: string;
-  message: string;
-}
 
 interface Props {
   entries: BotLogEntry[];

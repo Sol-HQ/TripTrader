@@ -39,6 +39,30 @@ export async function evaluateRules(
     let message = '';
 
     switch (rule.triggerType) {
+      case 'price_above': {
+        const threshold = Number(rule.threshold);
+        if (Number.isNaN(threshold)) break;
+
+        const newest = candles[candles.length - 1];
+        if (newest.close >= threshold) {
+          triggered = true;
+          message = `Price ${newest.close.toFixed(6)} >= ${threshold} (price_above threshold)`;
+        }
+        break;
+      }
+
+      case 'price_below': {
+        const threshold = Number(rule.threshold);
+        if (Number.isNaN(threshold)) break;
+
+        const newest = candles[candles.length - 1];
+        if (newest.close > 0 && newest.close <= threshold) {
+          triggered = true;
+          message = `Price ${newest.close.toFixed(6)} <= ${threshold} (price_below threshold)`;
+        }
+        break;
+      }
+
       case 'price_drop_pct': {
         const thresholdPct = Number(rule.threshold);
         if (Number.isNaN(thresholdPct)) break;
