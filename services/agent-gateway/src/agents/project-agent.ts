@@ -92,7 +92,7 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'read_source',
-      description: 'Read a source file from the project (max 32KB). Path relative to project root.',
+      description: 'Read a source file from the project (truncates at 12KB for large files). Path relative to project root.',
       parameters: {
         type: 'object',
         properties: {
@@ -194,8 +194,13 @@ function executeTool(name: string, args: Record<string, unknown>): string {
         const resolved = relative(PROJECT_ROOT, full);
         if (resolved.startsWith('..')) return JSON.stringify({ error: 'Path outside project root' });
         const s = statSync(full);
-        if (s.size > 32768) return JSON.stringify({ error: `File too large: ${s.size} bytes (max 32KB)` });
-        return readFileSync(full, 'utf-8');
+        if (s.size > 65536) return JSON.stringify({ error: `File too large: ${s.size} bytes (max 64KB)` });
+        let content = readFileSync(full, 'utf-8');
+        // Truncate content to keep LLM context manageable
+        if (content.length > 12288) {
+          content = content.slice(0, 12288) + `\n\n... [truncated at 12KB of ${(s.size / 1024).toFixed(1)}KB total]`;
+        }
+        return content;
       } catch {
         return JSON.stringify({ error: `File not found: ${filePath}` });
       }
