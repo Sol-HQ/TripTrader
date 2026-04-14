@@ -31,10 +31,11 @@
 │  │  ├── POST /api/project → Project Agent (codebase reader)  │ │
 │  │  └── GET  /api/health  → Health check                     │ │
 │  │                                                            │ │
-│  │  Ollama (qwen2.5:7b, CPU-only, ~60-120s per response)    │ │
+│  │  Groq Cloud (llama-3.3-70b-versatile, ~0.8-3.5s)         │ │
+│  │  Ollama fallback (qwen2.5:7b, CPU-only, ~60-120s)        │ │
 │  └────────────────────────────────────────────────────────────┘ │
 │  Purpose: Remote system inspection + codebase Q&A              │
-│  NOT for fast chat — use cloud providers for that              │
+│  Groq = default (fast). Ollama = offline fallback.            │
 └─────────────────────────────────────────────────────────────────┘
             │
             │ (optional — Vercel deployment)
@@ -66,7 +67,7 @@
 |---------|---------|------|---------|------|
 | Ops-Console UI | Primary (dev) or Vercel | 3100 | `pnpm dev` | Cloud providers |
 | Trading Bot | Primary (ONLY) | — | `pnpm start` | NEVER |
-| Agent Gateway | TEO | 4400 | Scheduled task (auto-restart) | Ollama (qwen2.5:7b) |
+| Agent Gateway | TEO | 4400 | Scheduled task (auto-restart) | Groq (cloud) + Ollama (fallback) |
 | Ollama | TEO | 11434 | System service | — |
 | Supabase | Cloud | — | Managed | — |
 
