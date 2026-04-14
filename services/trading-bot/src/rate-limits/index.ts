@@ -11,6 +11,7 @@
 
 import { RateLimiter } from './limiter.js';
 import { CreditTracker } from './credits.js';
+import { DualBucketLimiter } from './dual-bucket.js';
 import {
   HELIUS_PLANS,
   JUPITER_PLANS,
@@ -24,6 +25,8 @@ export interface RateLimitManagerOpts {
   /** Optional user overrides — never exceed plan limits, but can lower */
   heliusRpsOverride?: number;
   jupiterRpsOverride?: number;
+  /** Enable dual-bucket (keyed + keyless) Jupiter strategy. Default: true */
+  jupiterDualBucket?: boolean;
 }
 
 export interface RateLimitManager {
@@ -32,7 +35,11 @@ export interface RateLimitManager {
   heliusSendTx: RateLimiter;
   heliusCredits: CreditTracker;
 
+  /** Single-bucket Jupiter limiter (legacy compat) */
   jupiterApi: RateLimiter;
+
+  /** Dual-bucket Jupiter limiter (keyed + keyless for ~1.5x throughput) */
+  jupiterDual: DualBucketLimiter;
 
   /** Dump all stats for observability / settings page */
   allStats(): Record<string, unknown>;
@@ -64,7 +71,7 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
   });
 
   // ── Jupiter ──
-  const jp: JupiterPlanLimits = JUPITER_PLANS[opts.jupiterPlan] ?? JUPITER_PLANS.basic;
+  const jp: JupiterPlanLimits = JUPITER_PLANS[opts.jupiterPlan] ?? JUPITER_PLANS.free;
   const jupRps = clampOverride(jp.rps, opts.jupiterRpsOverride);
 
   const jupiterApi = new RateLimiter({
@@ -73,12 +80,21 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
     name: 'jupiter-api',
   });
 
+  // Dual-bucket: keyed plan RPS + keyless 0.5 RPS for ~1.5x throughput
+  const keylessRps = JUPITER_PLANS.keyless.rps; // 0.5
+  const jupiterDual = new DualBucketLimiter({
+    keyedRps: jupRps,
+    keylessRps,
+    enableKeyless: opts.jupiterDualBucket !== false,
+  });
+
   return {
     heliusRpc,
     heliusDas,
     heliusSendTx,
     heliusCredits,
     jupiterApi,
+    jupiterDual,
     allStats() {
       return {
         heliusRpc: heliusRpc.stats(),
@@ -86,6 +102,7 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
         heliusSendTx: heliusSendTx.stats(),
         heliusCredits: heliusCredits.stats(),
         jupiterApi: jupiterApi.stats(),
+        jupiterDual: jupiterDual.stats(),
       };
     },
   };
@@ -98,5 +115,6 @@ function clampOverride(planMax: number, override?: number): number {
 }
 
 export { RateLimiter } from './limiter.js';
+export { DualBucketLimiter, type BucketKind } from './dual-bucket.js';
 export { CreditTracker } from './credits.js';
 export * from './plans.js';

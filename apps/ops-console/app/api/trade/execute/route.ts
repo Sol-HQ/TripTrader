@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
     dryRun = true,
     botSign = false,
     userPublicKey,
+    priorityFeeLamports,
   } = body as {
     inputMint?: string;
     outputMint?: string;
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
     dryRun?: boolean;
     botSign?: boolean;
     userPublicKey?: string;
+    priorityFeeLamports?: number;
   };
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
@@ -72,16 +74,20 @@ export async function POST(req: NextRequest) {
   const slippage = Math.min(Math.max(Number(slippageBps) || 50, 1), 5000);
 
   // ── Step 1: Get Jupiter quote ──
-    const quoteUrl = new URL('https://api.jup.ag/swap/v1/quote');
+  const jupiterKey = process.env.JUPITER_API_KEY ?? '';
+  const quoteUrl = new URL('https://api.jup.ag/swap/v1/quote');
   quoteUrl.searchParams.set('inputMint', inputMint);
   quoteUrl.searchParams.set('outputMint', outputMint);
   quoteUrl.searchParams.set('amount', String(amountLamports));
   quoteUrl.searchParams.set('slippageBps', String(slippage));
 
+  const jupHeaders: Record<string, string> = { 'Accept': 'application/json' };
+  if (jupiterKey) jupHeaders['x-api-key'] = jupiterKey;
+
   let quote: Record<string, unknown>;
   try {
     const qRes = await fetch(quoteUrl.toString(), {
-      headers: { 'Accept': 'application/json' },
+      headers: jupHeaders,
       signal: AbortSignal.timeout(10_000),
     });
     if (!qRes.ok) {
@@ -158,15 +164,18 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+      const swapHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (jupiterKey) swapHeaders['x-api-key'] = jupiterKey;
+
       const swapRes = await fetch('https://api.jup.ag/swap/v1/swap', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: swapHeaders,
       body: JSON.stringify({
         quoteResponse: quote,
         userPublicKey: signerPublicKey,
         wrapAndUnwrapSol: true,
         dynamicComputeUnitLimit: true,
-        prioritizationFeeLamports: 'auto',
+        prioritizationFeeLamports: (priorityFeeLamports && priorityFeeLamports > 0) ? priorityFeeLamports : 'auto',
       }),
       signal: AbortSignal.timeout(15_000),
     });

@@ -15,44 +15,115 @@ const OPENAI_MODEL = process.env.AGENT_MODEL ?? 'gpt-4o-mini';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN ?? '';
 const GITHUB_MODEL = process.env.GITHUB_MODEL ?? 'openai/gpt-4o-mini';
 const GITHUB_MODELS_BASE = 'https://models.github.ai/inference/v1';
+const GROQ_API_KEY = process.env.GROQ_API_KEY ?? '';
+const GROQ_MODEL = process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile';
+const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 
-type Provider = 'github' | 'ollama' | 'openai';
+/* ─── Runtime config (hot-swappable via PUT, lives in-memory) ── */
+
+interface RuntimeConfig {
+  provider?: Provider;
+  groqKey?: string;
+  groqModel?: string;
+  githubToken?: string;
+  githubModel?: string;
+  openaiKey?: string;
+  openaiModel?: string;
+  ollamaBase?: string;
+  ollamaModel?: string;
+}
+
+let runtimeConfig: RuntimeConfig = {};
+
+// Effective values: runtime override > env > defaults
+function eff() {
+  return {
+    groqKey: runtimeConfig.groqKey ?? GROQ_API_KEY,
+    groqModel: runtimeConfig.groqModel ?? GROQ_MODEL,
+    githubToken: runtimeConfig.githubToken ?? GITHUB_TOKEN,
+    githubModel: runtimeConfig.githubModel ?? GITHUB_MODEL,
+    openaiKey: runtimeConfig.openaiKey ?? OPENAI_KEY,
+    openaiModel: runtimeConfig.openaiModel ?? OPENAI_MODEL,
+    ollamaBase: runtimeConfig.ollamaBase ?? OLLAMA_BASE,
+    ollamaModel: runtimeConfig.ollamaModel ?? OLLAMA_MODEL,
+  };
+}
+
+type Provider = 'groq' | 'github' | 'ollama' | 'openai';
 type AgentMode = 'user' | 'dev';
 
 function getProvider(): Provider {
+  // Runtime override takes highest priority
+  if (runtimeConfig.provider) return runtimeConfig.provider;
+  const e = eff();
   const explicit = process.env.AGENT_PROVIDER;
-  if (explicit === 'github' && GITHUB_TOKEN) return 'github';
-  if (explicit === 'openai' && OPENAI_KEY) return 'openai';
+  if (explicit === 'groq' && e.groqKey) return 'groq';
+  if (explicit === 'github' && e.githubToken) return 'github';
+  if (explicit === 'openai' && e.openaiKey) return 'openai';
   if (explicit === 'ollama') return 'ollama';
-  // Auto-detect priority: github > ollama > openai
-  if (GITHUB_TOKEN) return 'github';
+  // Auto-detect priority: groq > github > ollama > openai
+  if (e.groqKey) return 'groq';
+  if (e.githubToken) return 'github';
   return 'ollama';
 }
 
 function createClient(provider: Provider): OpenAI {
+  const e = eff();
+  if (provider === 'groq') {
+    return new OpenAI({
+      baseURL: GROQ_BASE_URL,
+      apiKey: e.groqKey,
+    });
+  }
   if (provider === 'github') {
     return new OpenAI({
       baseURL: GITHUB_MODELS_BASE,
-      apiKey: GITHUB_TOKEN,
+      apiKey: e.githubToken,
     });
   }
   if (provider === 'ollama') {
     return new OpenAI({
-      baseURL: `${OLLAMA_BASE}/v1`,
+      baseURL: `${e.ollamaBase}/v1`,
       apiKey: 'ollama', // Ollama ignores API key but OpenAI SDK requires one
     });
   }
-  return new OpenAI({ apiKey: OPENAI_KEY });
+  return new OpenAI({ apiKey: e.openaiKey });
 }
 
 function getModel(provider: Provider): string {
-  if (provider === 'github') return GITHUB_MODEL;
-  return provider === 'ollama' ? OLLAMA_MODEL : OPENAI_MODEL;
+  const e = eff();
+  if (provider === 'groq') return e.groqModel;
+  if (provider === 'github') return e.githubModel;
+  return provider === 'ollama' ? e.ollamaModel : e.openaiModel;
 }
 
 /* ─── System prompts per mode ────────────────────── */
 
+const PROJECT_CONTEXT = `
+PROJECT: KnighTrader — Solana Trading Terminal
+ARCHITECTURE: Monorepo (pnpm workspaces). apps/ops-console (Next.js 15 UI), services/trading-bot (consolidated), packages/shared-types, supabase/migrations.
+TRADING BOT MODULES:
+  - ingest/ — Helius Enhanced WSS subscriptions, normalized trade events
+  - market/ — 1s candle engine (ring buffer), flushed to Supabase
+  - rules/ — Deterministic trigger evaluation (price_drop/rise_pct, volume_surge). NO AI in hot path.
+  - execution/ — Jupiter swap routing (dry-run by default, live requires explicit arm+live mode)
+  - state/ — Supabase persistence (watchlists, rules, candles, positions, alerts)
+DATABASE: Supabase Postgres — tables: bot_settings (KV), strategy_rules, positions, execution_attempts, candles_1s, watchlists, market_events, incident_log, agent_memories, agent_conversations
+WALLETS: 3-wallet architecture (trading, funding, cold) — keys in .env.local only, never in DB/git
+TOKENS: SOL, USDC, JUP, BONK, RENDER, JTO, PYTH (expandable via lib/tokens.ts)
+UI COMPONENTS: AutopilotPanel (5 strategy slots, rules/ladder/config, sequential/parallel modes), SettingsPanel, WalletPanel, PositionsPanel, RuleBuilder, EmbedChart, JupiterTerminal, AgentChat, EventLog, UserAlertsPanel, ToastContainer
+EXECUTION MODES: observe (silent tracking), alert (notifications on triggers), autopilot (auto-trade with dry-run or live)
+SAFETY RULES (from AGENTS.md):
+  - AI may NOT independently mutate live trading risk controls without operator approval
+  - Hot path must remain deterministic — no AI in latency-critical execution
+  - Wallet signing isolated from UI code
+  - Every live-trading change must be replay-tested before deployment
+  - Never broaden slippage in production without approval
+  - Never modify token allowlists silently
+  - Never convert alert-only logic to auto-execute by default`;
+
 const USER_SYSTEM_PROMPT = `You are KnighTrader AI — an embedded trading assistant inside the KnighTrader Solana trading terminal.
+${PROJECT_CONTEXT}
 
 IDENTITY:
 - You live inside the operator's terminal UI as a first-class panel
@@ -89,6 +160,7 @@ MEMORY RULES:
 15. Your memories persist across sessions — you are a living assistant, not disposable chat.`;
 
 const DEV_SYSTEM_PROMPT = `You are KnighTrader DEV AI — the engineering navigator for the KnighTrader Solana trading bot codebase.
+${PROJECT_CONTEXT}
 
 IDENTITY:
 - You are the dev-mode agent: you know every file, function, table, and API route in this project.
@@ -102,15 +174,16 @@ CAPABILITIES:
 - web_search: search for documentation, Solana/Jupiter/Helius APIs, npm packages, etc.
 
 CODEBASE KNOWLEDGE:
-- Monorepo: pnpm workspaces, apps/ops-console (Next.js 15), services/trading-bot, packages/shared-types
-- Database: Supabase Postgres — tables: bot_settings (KV), strategy_rules, positions, execution_attempts, candles_1s, watchlists, market_events, incident_log
+- Monorepo: pnpm workspaces, apps/ops-console (Next.js 15), services/trading-bot (consolidated), packages/shared-types
+- Database: Supabase Postgres — tables: bot_settings (KV), strategy_rules, positions, execution_attempts, candles_1s, watchlists, market_events, incident_log, agent_memories, agent_conversations
 - Wallet: 3-wallet architecture (trading, funding, cold) — keys in .env.local, never in git/Supabase
-- Rule Engine: services/trading-bot/src/rules/engine.ts — price_drop_pct, price_rise_pct, volume_surge
-- Execution: services/trading-bot/src/execution/jupiter.ts — currently dry-run only placeholder
-- Market: CandleEngine (1s OHLCV ring buffer), PricePoller (Jupiter v3, 15s default)
-- UI: 12 components, 10 API routes, agent chat panel
-- AutopilotPanel: 5 strategy slots (rules/ladder/config tabs), sequential/parallel firing modes
-- SettingsPanel: risk profile, execution mode, polling intervals
+- Rule Engine: services/trading-bot/src/rules/engine.ts — price_drop_pct, price_rise_pct, volume_surge, pct_change_up, pct_change_down, price_above, price_below
+- Execution: services/trading-bot/src/execution/jupiter.ts — Jupiter v6 swap routing
+- Market: CandleEngine (1s OHLCV ring buffer), Jupiter Price API v2 (SSE streaming to UI)
+- UI: 12+ components, 10+ API routes, agent chat panel with multi-provider support (Groq/GitHub/Ollama/OpenAI)
+- AutopilotPanel: 5 strategy slots (rules/ladder/config tabs), sequential/parallel firing modes, arm/disarm per-slot
+- SettingsPanel: risk profile, execution mode (observe/alert/autopilot), polling intervals, dry_run toggle
+- Agent Memory: Supabase agent_memories table — persistent across sessions, auto-recalled in context
 
 BEHAVIOR RULES:
 1. When asked about the codebase, use get_codebase_map or get_file_content to answer with real data.
@@ -525,7 +598,7 @@ async function executeTool(name: string, args: Record<string, string> = {}): Pro
 
 async function checkOllamaHealth(): Promise<boolean> {
   try {
-    const res = await fetch(`${OLLAMA_BASE}/api/tags`, {
+    const res = await fetch(`${eff().ollamaBase}/api/tags`, {
       signal: AbortSignal.timeout(2000),
     });
     return res.ok;
@@ -534,12 +607,13 @@ async function checkOllamaHealth(): Promise<boolean> {
   }
 }
 
-/* ─── Rate limit tracking (GitHub Models: 15 RPM free tier) ── */
+/* ─── Rate limit tracking ─────────────────────────────────── */
 
+// GitHub Models: 15 RPM free tier | Groq: 30 RPM free tier
 const rateLimiter = {
   timestamps: [] as number[],
   windowMs: 60_000,
-  maxRequests: 14, // stay 1 under limit for safety
+  maxRequests: 14, // GitHub default; overridden per-provider below
 
   canProceed(): boolean {
     const now = Date.now();
@@ -581,11 +655,12 @@ export async function POST(req: NextRequest) {
   if (provider === 'ollama') {
     const ollamaUp = await checkOllamaHealth();
     if (!ollamaUp) {
+      const e = eff();
       // Fallback: try GitHub Models, then OpenAI
-      if (GITHUB_TOKEN) {
+      if (e.githubToken) {
         provider = 'github';
         providerLabel = 'github-fallback';
-      } else if (OPENAI_KEY) {
+      } else if (e.openaiKey) {
         provider = 'openai';
         providerLabel = 'openai-fallback';
       } else {
@@ -603,13 +678,18 @@ export async function POST(req: NextRequest) {
   const client = createClient(provider);
   const model = getModel(provider);
 
-  // Rate limit check for GitHub Models
-  if (provider === 'github' || providerLabel.includes('github')) {
+  // Rate limit check for cloud providers
+  const isRateLimited = provider === 'github' || provider === 'groq' || providerLabel.includes('github') || providerLabel.includes('groq');
+  if (isRateLimited) {
+    // Groq allows 30 RPM vs GitHub's 15 RPM
+    const limit = provider === 'groq' ? 28 : 14;
+    rateLimiter.maxRequests = limit;
     if (!rateLimiter.canProceed()) {
       const retryMs = rateLimiter.retryAfterMs();
+      const tierName = provider === 'groq' ? 'Groq free tier: 30 req/min' : 'GitHub Models free tier: 15 req/min';
       return new Response(
         JSON.stringify({
-          error: `Rate limit reached. Try again in ${Math.ceil(retryMs / 1000)}s. GitHub Models free tier: 15 requests/minute.`,
+          error: `Rate limit reached. Try again in ${Math.ceil(retryMs / 1000)}s. ${tierName}.`,
           provider: providerLabel,
           retryAfterMs: retryMs,
         }),
@@ -720,13 +800,15 @@ export async function POST(req: NextRequest) {
       console.warn(`[agent] ${providerLabel} failed (${primaryErrMsg}), trying fallbacks...`);
 
       // Build fallback chain (skip the provider that just failed)
+      const e = eff();
       const fallbacks: { p: Provider; label: string }[] = [];
+      if (provider !== 'groq' && e.groqKey) fallbacks.push({ p: 'groq', label: 'groq-fallback' });
       if (provider !== 'ollama') {
         const ollamaUp = await checkOllamaHealth();
         if (ollamaUp) fallbacks.push({ p: 'ollama', label: 'ollama-fallback' });
       }
-      if (provider !== 'openai' && OPENAI_KEY) fallbacks.push({ p: 'openai', label: 'openai-fallback' });
-      if (provider !== 'github' && GITHUB_TOKEN) fallbacks.push({ p: 'github', label: 'github-fallback' });
+      if (provider !== 'openai' && e.openaiKey) fallbacks.push({ p: 'openai', label: 'openai-fallback' });
+      if (provider !== 'github' && e.githubToken) fallbacks.push({ p: 'github', label: 'github-fallback' });
 
       let fallbackSucceeded = false;
       for (const fb of fallbacks) {
@@ -748,7 +830,7 @@ export async function POST(req: NextRequest) {
         // All providers failed — return helpful error
         return new Response(
           JSON.stringify({
-            error: `All AI providers failed.\n\nPrimary (${provider}): ${primaryErrMsg}\n\nOptions:\n1. Run Ollama locally: ollama serve → ollama pull llama3.1\n2. Check GitHub Models budget at github.com/settings\n3. Set OPENAI_API_KEY in .env.local`,
+            error: `All AI providers failed.\n\nPrimary (${provider}): ${primaryErrMsg}\n\nOptions:\n1. Set GROQ_API_KEY in .env.local (free, fastest — groq.com/keys)\n2. Run Ollama locally: ollama serve → ollama pull llama3.1\n3. Check GitHub Models budget at github.com/settings\n4. Set OPENAI_API_KEY in .env.local`,
             provider: 'none',
           }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -784,19 +866,82 @@ export async function POST(req: NextRequest) {
 /* ─── Status endpoint ────────────────────────────── */
 
 export async function GET() {
+  const e = eff();
   const ollamaUp = await checkOllamaHealth();
-  const hasOpenAI = !!OPENAI_KEY;
-  const hasGitHub = !!GITHUB_TOKEN;
+  const hasOpenAI = !!e.openaiKey;
+  const hasGitHub = !!e.githubToken;
+  const hasGroq = !!e.groqKey;
 
-  // Priority: github > ollama > openai
-  const active = hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none';
+  // Priority: groq > github > ollama > openai
+  const active = hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none';
 
   return new Response(
     JSON.stringify({
-      github: { available: hasGitHub, model: GITHUB_MODEL },
-      ollama: { available: ollamaUp, base: OLLAMA_BASE, model: OLLAMA_MODEL },
-      openai: { available: hasOpenAI, model: OPENAI_MODEL },
+      groq: { available: hasGroq, model: e.groqModel },
+      github: { available: hasGitHub, model: e.githubModel },
+      ollama: { available: ollamaUp, base: e.ollamaBase, model: e.ollamaModel },
+      openai: { available: hasOpenAI, model: e.openaiModel },
       activeProvider: active,
+    }),
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+/* ─── Runtime config update (hot-swap provider/key/model) ── */
+
+export async function PUT(req: NextRequest) {
+  let body: Partial<RuntimeConfig>;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(
+      JSON.stringify({ error: 'Invalid JSON' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  // Only accept known keys (prevent arbitrary property injection)
+  const allowed: (keyof RuntimeConfig)[] = [
+    'provider', 'groqKey', 'groqModel', 'githubToken', 'githubModel',
+    'openaiKey', 'openaiModel', 'ollamaBase', 'ollamaModel',
+  ];
+
+  for (const key of allowed) {
+    if (key in body) {
+      const val = body[key];
+      if (key === 'provider') {
+        if (val && !['groq', 'github', 'ollama', 'openai'].includes(val as string)) {
+          return new Response(
+            JSON.stringify({ error: `Invalid provider: ${val}` }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        runtimeConfig.provider = val as Provider | undefined;
+      } else {
+        // String values — empty string clears the override
+        (runtimeConfig as Record<string, unknown>)[key] = val || undefined;
+      }
+    }
+  }
+
+  // Return updated status
+  const e = eff();
+  const ollamaUp = await checkOllamaHealth();
+  const hasGroq = !!e.groqKey;
+  const hasGitHub = !!e.githubToken;
+  const hasOpenAI = !!e.openaiKey;
+  const active = runtimeConfig.provider
+    ?? (hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none');
+
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      activeProvider: active,
+      groq: { available: hasGroq, model: e.groqModel },
+      github: { available: hasGitHub, model: e.githubModel },
+      ollama: { available: ollamaUp, base: e.ollamaBase, model: e.ollamaModel },
+      openai: { available: hasOpenAI, model: e.openaiModel },
+      note: 'Runtime config updated. These changes live in-memory and reset on server restart. Add to .env.local for persistence.',
     }),
     { headers: { 'Content-Type': 'application/json' } },
   );

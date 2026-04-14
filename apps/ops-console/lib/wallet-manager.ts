@@ -198,6 +198,8 @@ export function signTransaction(tx: VersionedTransaction): VersionedTransaction 
 
 /**
  * Sign and send a versioned transaction.
+ * Uses Helius Sender (staked connections) when available for faster landing,
+ * falls back to standard RPC sendTransaction.
  * Returns the transaction signature.
  */
 export async function signAndSendTransaction(
@@ -213,11 +215,44 @@ export async function signAndSendTransaction(
   // Sign with trading wallet
   tx.sign([keypair]);
 
-  // Send with confirmation
-  const signature = await conn.sendTransaction(tx, {
-    skipPreflight: false,
-    maxRetries: 3,
-  });
+  const senderUrl = process.env.HELIUS_SENDER_URL;
+  const apiKey = process.env.HELIUS_API_KEY;
+  let signature: string;
+
+  if (senderUrl && apiKey) {
+    // ── Helius Sender (staked connections, faster landing) ──
+    const rawTx = Buffer.from(tx.serialize()).toString('base64');
+    const res = await fetch(`${senderUrl}?api-key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'sendTransaction',
+        params: [
+          rawTx,
+          {
+            encoding: 'base64',
+            skipPreflight: true,   // Sender does its own preflight
+            maxRetries: 0,         // Sender handles rebroadcast internally
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const json = await res.json() as { result?: string; error?: { message: string } };
+    if (json.error) {
+      throw new Error(`Helius Sender error: ${json.error.message}`);
+    }
+    signature = json.result!;
+  } else {
+    // ── Standard RPC fallback ──
+    signature = await conn.sendTransaction(tx, {
+      skipPreflight: false,
+      maxRetries: 3,
+    });
+  }
 
   // Wait for confirmation
   const latestBlockhash = await conn.getLatestBlockhash();

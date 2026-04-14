@@ -43,7 +43,7 @@ export interface BotSettings {
 /** Default settings (matches migration seed values) */
 export const DEFAULT_SETTINGS: BotSettings = {
   heliusPlan: 'developer',
-  jupiterPlan: 'basic',
+  jupiterPlan: 'free',
   supabasePlan: 'free',
   heliusRpsOverride: null,
   jupiterRpsOverride: null,

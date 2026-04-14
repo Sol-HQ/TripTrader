@@ -206,8 +206,8 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
                         {r.status === 'filled' ? '✓' : r.status === 'active' ? '●' : '○'}
                       </span>
                       <span className="armed-rule-trigger">
-                        {r.trigger === 'price_above' ? '≥' : r.trigger === 'price_below' ? '≤' : r.trigger === 'pct_change_up' ? '↑' : '↓'}
-                        {r.trigger.startsWith('pct') ? `${r.value}%` : `$${r.value}`}
+                        {r.trigger === 'price_above' ? '≥' : r.trigger === 'price_below' ? '≤' : '⇄'}
+                        {r.trigger === 'immediate' ? '' : `$${r.value}`}
                       </span>
                       <span className="sr-arrow">→</span>
                       <span className={`armed-rule-action ${r.action}`}>{r.action.toUpperCase()}</span>

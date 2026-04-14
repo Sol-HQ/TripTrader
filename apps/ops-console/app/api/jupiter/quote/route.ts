@@ -35,6 +35,8 @@ export async function GET(req: NextRequest) {
 
   const slippage = Math.min(Math.max(Number(slippageBps) || 50, 1), 5000);
 
+  const jupiterKey = process.env.JUPITER_API_KEY ?? '';
+
   try {
     const url = new URL('https://api.jup.ag/swap/v1/quote');
     url.searchParams.set('inputMint', inputMint);
@@ -44,8 +46,11 @@ export async function GET(req: NextRequest) {
     url.searchParams.set('onlyDirectRoutes', 'false');
     url.searchParams.set('asLegacyTransaction', 'false');
 
+    const headers: Record<string, string> = { 'Accept': 'application/json' };
+    if (jupiterKey) headers['x-api-key'] = jupiterKey;
+
     const res = await fetch(url.toString(), {
-      headers: { 'Accept': 'application/json' },
+      headers,
       signal: AbortSignal.timeout(10_000),
     });
 

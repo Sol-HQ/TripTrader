@@ -15,6 +15,7 @@ interface ChatMessage {
 }
 
 interface ProviderStatus {
+  groq: { available: boolean; model: string };
   github: { available: boolean; model: string };
   ollama: { available: boolean; base: string; model: string };
   openai: { available: boolean; model: string };
@@ -41,6 +42,15 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [loading, setLoading] = useState(false);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [providerOverride, setProviderOverride] = useState('');
+  const [groqKey, setGroqKey] = useState('');
+  const [groqModel, setGroqModel] = useState('');
+  const [githubToken, setGithubToken] = useState('');
+  const [githubModel, setGithubModel] = useState('');
+  const [openaiKey, setOpenaiKey] = useState('');
+  const [openaiModel, setOpenaiModel] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -181,15 +191,62 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     ]);
   }, [mode]);
 
+  // Save provider settings (hot-swap, no restart needed)
+  const saveProviderSettings = useCallback(async () => {
+    setSettingsSaving(true);
+    try {
+      const payload: Record<string, string | undefined> = {};
+      if (providerOverride) payload.provider = providerOverride;
+      if (groqKey) payload.groqKey = groqKey;
+      if (groqModel) payload.groqModel = groqModel;
+      if (githubToken) payload.githubToken = githubToken;
+      if (githubModel) payload.githubModel = githubModel;
+      if (openaiKey) payload.openaiKey = openaiKey;
+      if (openaiModel) payload.openaiModel = openaiModel;
+
+      const res = await fetch('/api/agent/chat', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setProviderStatus({
+          groq: data.groq,
+          github: data.github,
+          ollama: data.ollama,
+          openai: data.openai,
+          activeProvider: data.activeProvider,
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now(),
+            role: 'system',
+            content: `Provider updated → ${data.activeProvider}. ${data.note ?? ''}`,
+            ts: Date.now(),
+          },
+        ]);
+        setShowSettings(false);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setSettingsSaving(false);
+    }
+  }, [providerOverride, groqKey, groqModel, githubToken, githubModel, openaiKey, openaiModel]);
+
   // Provider status pill
   const providerPill = providerStatus
-    ? providerStatus.activeProvider === 'github'
-      ? `🟣 GitHub (${providerStatus.github.model})`
-      : providerStatus.activeProvider === 'ollama'
-        ? `🟢 Local (${providerStatus.ollama.model})`
-        : providerStatus.activeProvider === 'openai'
-          ? `🔵 Cloud (${providerStatus.openai.model})`
-          : '🔴 No AI'
+    ? providerStatus.activeProvider === 'groq'
+      ? `⚡ Groq (${providerStatus.groq.model})`
+      : providerStatus.activeProvider === 'github'
+        ? `🟣 GitHub (${providerStatus.github.model})`
+        : providerStatus.activeProvider === 'ollama'
+          ? `🟢 Local (${providerStatus.ollama.model})`
+          : providerStatus.activeProvider === 'openai'
+            ? `🔵 Cloud (${providerStatus.openai.model})`
+            : '🔴 No AI'
     : '⏳ Checking...';
 
   return (
@@ -213,7 +270,105 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           </button>
         </div>
         <span className="agent-provider-pill">{providerPill}</span>
+        <button
+          className={`agent-settings-toggle ${showSettings ? 'active' : ''}`}
+          onClick={() => setShowSettings((v) => !v)}
+          title="Provider settings — change API key or model"
+        >
+          ⚡
+        </button>
       </div>
+
+      {/* ── Provider Settings Panel ── */}
+      {showSettings && (
+        <div className="agent-settings-panel">
+          <div className="agent-settings-title">Provider Settings</div>
+          <div className="agent-settings-row">
+            <label className="agent-settings-label">Active Provider</label>
+            <select
+              className="agent-settings-select"
+              value={providerOverride || providerStatus?.activeProvider || ''}
+              onChange={(e) => setProviderOverride(e.target.value)}
+              title="Select AI provider"
+            >
+              <option value="">Auto-detect</option>
+              <option value="groq">Groq (fastest free)</option>
+              <option value="github">GitHub Models</option>
+              <option value="ollama">Ollama (local)</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </div>
+          <div className="agent-settings-divider" />
+          <div className="agent-settings-row">
+            <label className="agent-settings-label">
+              Groq API Key
+              <span className={`agent-settings-status ${providerStatus?.groq.available ? 'on' : ''}`}>
+                {providerStatus?.groq.available ? '● connected' : '○ not set'}
+              </span>
+            </label>
+            <input
+              className="agent-settings-input"
+              type="password"
+              placeholder="gsk_..."
+              value={groqKey}
+              onChange={(e) => setGroqKey(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div className="agent-settings-row">
+            <label className="agent-settings-label">Groq Model</label>
+            <input
+              className="agent-settings-input"
+              placeholder={providerStatus?.groq.model || 'llama-3.3-70b-versatile'}
+              value={groqModel}
+              onChange={(e) => setGroqModel(e.target.value)}
+            />
+          </div>
+          <div className="agent-settings-divider" />
+          <div className="agent-settings-row">
+            <label className="agent-settings-label">
+              GitHub Token
+              <span className={`agent-settings-status ${providerStatus?.github.available ? 'on' : ''}`}>
+                {providerStatus?.github.available ? '● connected' : '○ not set'}
+              </span>
+            </label>
+            <input
+              className="agent-settings-input"
+              type="password"
+              placeholder="ghp_..."
+              value={githubToken}
+              onChange={(e) => setGithubToken(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div className="agent-settings-row">
+            <label className="agent-settings-label">
+              OpenAI API Key
+              <span className={`agent-settings-status ${providerStatus?.openai.available ? 'on' : ''}`}>
+                {providerStatus?.openai.available ? '● connected' : '○ not set'}
+              </span>
+            </label>
+            <input
+              className="agent-settings-input"
+              type="password"
+              placeholder="sk-..."
+              value={openaiKey}
+              onChange={(e) => setOpenaiKey(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div className="agent-settings-actions">
+            <button
+              className="agent-settings-save"
+              onClick={saveProviderSettings}
+              disabled={settingsSaving}
+            >
+              {settingsSaving ? 'Saving...' : 'Apply'}
+            </button>
+            <span className="agent-settings-note">In-memory only — add to .env.local for persistence</span>
+          </div>
+        </div>
+      )}
 
       {/* ── Messages ── */}
       <div className="agent-chat-messages" ref={scrollRef}>

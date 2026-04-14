@@ -135,10 +135,32 @@ export async function POST(req: NextRequest) {
     tx.feePayer = keypair.publicKey;
     tx.sign(keypair);
 
-    const signature = await conn.sendRawTransaction(tx.serialize(), {
-      skipPreflight: false,
-      maxRetries: 3,
-    });
+    // Use Helius Sender for faster landing when available
+    const senderUrl = process.env.HELIUS_SENDER_URL;
+    const apiKey = process.env.HELIUS_API_KEY;
+    let signature: string;
+
+    if (senderUrl && apiKey) {
+      const rawTx = tx.serialize().toString('base64');
+      const res = await fetch(`${senderUrl}?api-key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1,
+          method: 'sendTransaction',
+          params: [rawTx, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }],
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const json = await res.json() as { result?: string; error?: { message: string } };
+      if (json.error) throw new Error(`Helius Sender: ${json.error.message}`);
+      signature = json.result!;
+    } else {
+      signature = await conn.sendRawTransaction(tx.serialize(), {
+        skipPreflight: false,
+        maxRetries: 3,
+      });
+    }
 
     await conn.confirmTransaction({
       signature,

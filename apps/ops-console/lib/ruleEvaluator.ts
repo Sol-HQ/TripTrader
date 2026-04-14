@@ -2,6 +2,8 @@
 
 import { showToast } from '@/lib/toast';
 
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
 /**
  * Client-side rule evaluator — "Alert-wake" pattern.
  *
@@ -33,6 +35,8 @@ export interface EvalRule {
 interface EvalContext {
   currentPrice: number;
   previousPrice: number;
+  tickLow?: number;          // lowest price observed since last evaluation (for wick detection)
+  tickHigh?: number;         // highest price observed since last evaluation (for wick detection)
   dryRun: boolean;
   executionMode: string;   // global: 'observe' | 'alert' | 'autopilot'
   addLog: (source: string, msg: string) => void;
@@ -75,19 +79,27 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
     let detail = '';
 
     switch (rule.trigger_type) {
-      case 'price_above':
-        if (ctx.currentPrice >= threshold) {
+      case 'price_above': {
+        // Use tickHigh to catch wicks that briefly crossed above the threshold
+        const effectiveHigh = Math.max(ctx.currentPrice, ctx.tickHigh ?? ctx.currentPrice, ctx.previousPrice);
+        if (effectiveHigh >= threshold) {
           triggered = true;
-          detail = `${ctx.tokenSymbol} hit $${ctx.currentPrice.toFixed(4)} (above $${threshold})`;
+          const hitPrice = ctx.currentPrice >= threshold ? ctx.currentPrice : effectiveHigh;
+          detail = `${ctx.tokenSymbol} hit $${hitPrice.toFixed(4)} (above $${threshold})`;
         }
         break;
+      }
 
-      case 'price_below':
-        if (ctx.currentPrice <= threshold) {
+      case 'price_below': {
+        // Use tickLow to catch wicks that briefly dipped below the threshold
+        const effectiveLow = Math.min(ctx.currentPrice, ctx.tickLow ?? ctx.currentPrice, ctx.previousPrice);
+        if (effectiveLow <= threshold) {
           triggered = true;
-          detail = `${ctx.tokenSymbol} hit $${ctx.currentPrice.toFixed(4)} (below $${threshold})`;
+          const hitPrice = ctx.currentPrice <= threshold ? ctx.currentPrice : effectiveLow;
+          detail = `${ctx.tokenSymbol} hit $${hitPrice.toFixed(4)} (below $${threshold})`;
         }
         break;
+      }
 
       case 'price_drop_pct': {
         // Track a reference price — the highest seen since rule was last triggered
@@ -131,9 +143,12 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
     lastFired.set(rule.id, now);
 
     // ── Effective mode = min(per-rule intent, global ceiling) ──
+    // EXCEPTION: user alert rules (mode === 'alert') ALWAYS fire notifications
+    // regardless of global ceiling — the ceiling only gates autopilot/trading.
     const ruleRank = MODE_RANK[rule.mode] ?? 0;
     const globalRank = MODE_RANK[ctx.executionMode] ?? 0;
-    const effectiveRank = Math.min(ruleRank, globalRank);
+    const isUserAlert = rule.mode === 'alert';
+    const effectiveRank = isUserAlert ? ruleRank : Math.min(ruleRank, globalRank);
     const effectiveMode = effectiveRank >= 2 ? 'autopilot' : effectiveRank === 1 ? 'alert' : 'observe';
 
     // Always log to EventLog
@@ -178,19 +193,26 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
 async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
   const action = rule.action_type ?? 'buy';
   const amount = (rule.action_payload?.amount as number) ?? 0.01; // SOL
+  const amountLamports = String(Math.floor(amount * 1e9)); // SOL → lamports
 
   ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[DRY RUN] ' : ''}Executing ${action} ${amount} SOL on ${ctx.tokenSymbol}...`);
+
+  // Determine input/output mints based on action
+  const inputMint = action === 'buy' ? SOL_MINT : rule.token_mint;
+  const outputMint = action === 'buy' ? rule.token_mint : SOL_MINT;
 
   try {
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action,
-        mint: rule.token_mint,
-        amountSol: amount,
+        inputMint,
+        outputMint,
+        amountLamports,
+        slippageBps: 50,
+        side: action,
         dryRun: ctx.dryRun,
-        ruleId: rule.id,
+        botSign: !ctx.dryRun,
       }),
     });
 
@@ -286,16 +308,22 @@ export function evaluateLadder(ctx: LadderEvalContext) {
 }
 
 async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: LadderEvalContext, stepIdx: number) {
+  const amountLamports = String(Math.floor(amount * 1e9));
+  const inputMint = step.action === 'buy' ? SOL_MINT : ctx.tokenMint;
+  const outputMint = step.action === 'buy' ? ctx.tokenMint : SOL_MINT;
+
   try {
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action: step.action,
-        mint: ctx.tokenMint,
-        amountSol: amount,
+        inputMint,
+        outputMint,
+        amountLamports,
+        slippageBps: 50,
+        side: step.action,
         dryRun: ctx.dryRun,
-        ruleId: `ladder-${step.id}`,
+        botSign: !ctx.dryRun,
       }),
     });
 
@@ -327,26 +355,46 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
 
 export interface StrategyRuleEval {
   id: string;
-  trigger: 'price_above' | 'price_below' | 'pct_change_up' | 'pct_change_down';
-  action: 'buy' | 'sell';
+  trigger: 'price_above' | 'price_below' | 'immediate';
+  action: 'swap' | 'send';
   value: string;
   amount_sol: string;
   enabled: boolean;
-  status: 'pending' | 'active' | 'filled';
+  status: 'pending' | 'active' | 'filled' | 'confirmed';
+  slippage_bps?: number; // per-rule override (0 or undefined = use strategy default)
+  dependency?: 'none' | 'prev_filled' | 'prev_not_filled' | 'any_above_filled' | 'all_above_filled';
+  wallet_from?: string;  // 'trading' | 'funding'
+  wallet_to?: string;    // destination address for SEND
+  trade_token?: string;  // mint address to swap from
+  swap_to?: string;      // mint address to swap to
+}
+
+export interface RuleFilledResult {
+  ruleId: string;
+  status: 'filled' | 'confirmed' | 'simulated' | 'failed';
+  tx_signature?: string;
+  slot?: number;
+  quote?: { inAmount: string; outAmount: string; priceImpactPct: string };
+  error?: string;
 }
 
 export interface StrategyRuleEvalContext {
   currentPrice: number;
   previousPrice: number;
+  tickLow?: number;
+  tickHigh?: number;
   tokenMint: string;
   tokenSymbol: string;
   dryRun: boolean;
-  seqMode: 'parallel' | 'sequential';
+  seqMode: 'sequential';
   rules: StrategyRuleEval[];
   strategyName: string;
+  slippageBps: number;                  // strategy-level default slippage
+  priorityFeeLamports: number;          // 0 = auto
+  confirmBeforeTrade: boolean;          // re-check price before submitting tx
   addLog: (source: string, msg: string) => void;
   addBotLog: (level: string, source: string, message: string) => void;
-  onRuleFilled: (ruleId: string) => void;
+  onRuleFilled: (result: RuleFilledResult) => void;
   onTradeExecuted?: () => void;
 }
 
@@ -357,50 +405,65 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
   for (let i = 0; i < ctx.rules.length; i++) {
     const rule = ctx.rules[i];
     if (!rule.enabled) continue;
-    if (rule.status === 'filled') continue;
+    if (rule.status === 'filled' || rule.status === 'confirmed') continue;
 
-    // In sequential mode, skip if prior rule hasn't filled yet
-    if (ctx.seqMode === 'sequential' && i > 0) {
+    // ── Dependency logic ──
+    const dep = rule.dependency ?? 'none';
+    if (dep !== 'none' && i > 0) {
+      const prevRules = ctx.rules.slice(0, i).filter(r => r.enabled);
+      if (prevRules.length > 0) {
+        const prev = prevRules[prevRules.length - 1];
+        switch (dep) {
+          case 'prev_filled':
+            // Only fire if previous rule has filled/confirmed
+            if (prev.status !== 'filled' && prev.status !== 'confirmed') continue;
+            break;
+          case 'prev_not_filled':
+            // Fork: fire only if previous rule did NOT fill (alternative path)
+            if (prev.status === 'filled' || prev.status === 'confirmed') continue;
+            break;
+          case 'any_above_filled':
+            // Fire if any above rule has filled/confirmed
+            if (!prevRules.some(r => r.status === 'filled' || r.status === 'confirmed')) continue;
+            break;
+          case 'all_above_filled':
+            // Fire only if ALL above rules have filled/confirmed
+            if (!prevRules.every(r => r.status === 'filled' || r.status === 'confirmed')) continue;
+            break;
+        }
+      }
+    }
+
+    // In sequential mode (default dep=none), skip if prior rule hasn't filled yet
+    if (ctx.seqMode === 'sequential' && dep === 'none' && i > 0) {
       const prior = ctx.rules[i - 1];
-      if (prior.enabled && prior.status !== 'filled') break; // stop here — must wait
+      if (prior.enabled && prior.status !== 'filled' && prior.status !== 'confirmed') break;
     }
 
     const threshold = parseFloat(rule.value);
-    if (isNaN(threshold) || threshold <= 0) continue;
+    if (rule.trigger !== 'immediate' && (isNaN(threshold) || threshold <= 0)) continue;
 
     let triggered = false;
     let detail = '';
 
     switch (rule.trigger) {
-      case 'price_above':
-        if (ctx.currentPrice >= threshold) {
+      case 'immediate':
+        triggered = true;
+        detail = `${ctx.tokenSymbol} SWAP (immediate)`;
+        break;
+      case 'price_above': {
+        const effectiveHigh = Math.max(ctx.currentPrice, ctx.tickHigh ?? ctx.currentPrice, ctx.previousPrice);
+        if (effectiveHigh >= threshold) {
           triggered = true;
           detail = `${ctx.tokenSymbol} ≥ $${threshold}`;
         }
         break;
-      case 'price_below':
-        if (ctx.currentPrice <= threshold) {
+      }
+      case 'price_below': {
+        const effectiveLow = Math.min(ctx.currentPrice, ctx.tickLow ?? ctx.currentPrice, ctx.previousPrice);
+        if (effectiveLow <= threshold) {
           triggered = true;
           detail = `${ctx.tokenSymbol} ≤ $${threshold}`;
-        }
-        break;
-      case 'pct_change_up': {
-        if (ctx.previousPrice > 0) {
-          const pct = ((ctx.currentPrice - ctx.previousPrice) / ctx.previousPrice) * 100;
-          if (pct >= threshold) {
-            triggered = true;
-            detail = `${ctx.tokenSymbol} ↑${pct.toFixed(2)}%`;
-          }
-        }
-        break;
-      }
-      case 'pct_change_down': {
-        if (ctx.previousPrice > 0) {
-          const pct = ((ctx.previousPrice - ctx.currentPrice) / ctx.previousPrice) * 100;
-          if (pct >= threshold) {
-            triggered = true;
-            detail = `${ctx.tokenSymbol} ↓${pct.toFixed(2)}%`;
-          }
         }
         break;
       }
@@ -416,25 +479,122 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     showToast('alert', 'Strategy Rule Fired', fullDetail);
 
     // Fire trade
+    if (rule.action === 'send') {
+      fireSendAction(rule, amount, ctx, i);
+      if (ctx.seqMode === 'sequential') break;
+      continue;
+    }
     fireStrategyRuleTrade(rule, amount, ctx, i);
-    ctx.onRuleFilled(rule.id);
 
     // In sequential mode, only fire one rule per tick
     if (ctx.seqMode === 'sequential') break;
   }
 }
 
-async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
+/**
+ * Execute a SEND action — transfers SOL from one internal wallet to another address.
+ */
+async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
+  const fromWallet = rule.wallet_from || 'trading';
+  const toAddress = rule.wallet_to || '';
+
+  if (!toAddress) {
+    ctx.addBotLog('error', 'strategy', `Rule #${idx + 1}: SEND — no destination address configured`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'No destination address' });
+    return;
+  }
+
+  if (ctx.dryRun) {
+    ctx.addBotLog('trade', 'strategy', `[DRY RUN] Rule #${idx + 1}: SEND ${amount} SOL ${fromWallet} → ${toAddress.slice(0, 8)}...`);
+    showToast('success', 'Strategy Dry Run', `Rule #${idx + 1}: SEND ${amount} SOL — simulated`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'simulated' });
+    return;
+  }
+
   try {
+    const res = await fetch('/api/wallet/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: fromWallet,
+        destination: toAddress,
+        amountSol: amount,
+      }),
+    });
+
+    const data = await res.json();
+
+    if (res.ok) {
+      const sig = data.signature ?? '';
+      showToast('success', 'Strategy SEND', `Rule #${idx + 1}: SEND ${amount} SOL — tx: ${sig.slice(0, 12)}...`);
+      ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: SEND ${amount} SOL — tx ${sig}`);
+      ctx.onRuleFilled({ ruleId: rule.id, status: 'confirmed', tx_signature: sig });
+      ctx.onTradeExecuted?.();
+    } else {
+      showToast('alert', 'Strategy SEND Failed', data.error ?? 'Unknown error');
+      ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} SEND failed: ${data.error ?? 'Unknown'}`);
+      ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: data.error });
+    }
+  } catch {
+    showToast('alert', 'Strategy SEND Error', 'Network error');
+    ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} SEND network error`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'Network error' });
+  }
+}
+
+async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
+  // Resolve slippage: per-rule override > strategy default
+  const slippageBps = (rule.slippage_bps && rule.slippage_bps > 0) ? rule.slippage_bps : ctx.slippageBps;
+
+  // ── Price confirmation: re-fetch spot price before submitting ──
+  if (ctx.confirmBeforeTrade && !ctx.dryRun && rule.trigger !== 'immediate') {
+    try {
+      const confirmRes = await fetch(`/api/chart/spot?mint=${encodeURIComponent(ctx.tokenMint)}`, {
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (confirmRes.ok) {
+        const spot = await confirmRes.json() as { price: number };
+        const threshold = parseFloat(rule.value);
+        const maxSlippagePct = slippageBps / 100; // bps → %
+        if (threshold > 0) {
+          const deviation = Math.abs(spot.price - threshold) / threshold * 100;
+          if (rule.trigger === 'price_below' && spot.price > threshold * (1 + maxSlippagePct / 100)) {
+            ctx.addBotLog('warn', 'strategy', `Rule #${idx + 1}: price rebounded to $${spot.price.toFixed(4)} — outside ${slippageBps}bps slippage, skipping`);
+            showToast('warning', 'Trade Skipped', `Price rebounded to $${spot.price.toFixed(4)} — outside slippage tolerance`);
+            return;
+          }
+          if (rule.trigger === 'price_above' && spot.price < threshold * (1 - maxSlippagePct / 100)) {
+            ctx.addBotLog('warn', 'strategy', `Rule #${idx + 1}: price fell back to $${spot.price.toFixed(4)} — outside ${slippageBps}bps slippage, skipping`);
+            showToast('warning', 'Trade Skipped', `Price fell to $${spot.price.toFixed(4)} — outside slippage tolerance`);
+            return;
+          }
+          ctx.addBotLog('info', 'strategy', `Rule #${idx + 1}: confirmed price $${spot.price.toFixed(4)} (${deviation.toFixed(2)}% from trigger)`);
+        }
+      }
+    } catch {
+      ctx.addBotLog('warn', 'strategy', `Rule #${idx + 1}: price confirmation failed — proceeding with cached price`);
+    }
+  }
+
+  try {
+    const amountLamports = String(Math.floor(amount * 1e9));
+    const side = rule.action === 'swap' ? 'buy' : rule.action;
+    // Resolve input/output mints from rule fields if available, fallback to strategy-level token
+    const inputMint = rule.trade_token || (side === 'buy' ? SOL_MINT : ctx.tokenMint);
+    const outputMint = rule.swap_to || (side === 'buy' ? ctx.tokenMint : SOL_MINT);
+
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action: rule.action,
-        mint: ctx.tokenMint,
-        amountSol: amount,
+        inputMint,
+        outputMint,
+        amountLamports,
+        slippageBps,
+        priorityFeeLamports: ctx.priorityFeeLamports > 0 ? ctx.priorityFeeLamports : undefined,
+        side,
         dryRun: ctx.dryRun,
-        ruleId: `strat-${rule.id}`,
+        botSign: !ctx.dryRun,
       }),
     });
 
@@ -443,18 +603,33 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
     if (res.ok) {
       if (ctx.dryRun) {
         showToast('success', 'Strategy Dry Run', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — simulated`);
-        ctx.addBotLog('trade', 'strategy', `DRY RUN rule #${idx + 1}: simulated`);
+        ctx.addBotLog('trade', 'strategy', `DRY RUN rule #${idx + 1}: simulated — quote: ${data.quote?.inAmount ?? '?'} → ${data.quote?.outAmount ?? '?'}`);
+        ctx.onRuleFilled({
+          ruleId: rule.id,
+          status: 'simulated',
+          quote: data.quote ? { inAmount: data.quote.inAmount, outAmount: data.quote.outAmount, priceImpactPct: data.quote.priceImpactPct } : undefined,
+        });
       } else {
-        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — tx: ${(data.txId ?? 'pending').slice(0, 12)}...`);
-        ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: tx ${data.txId ?? 'pending'}`);
+        const sig = data.signature ?? data.txId ?? '';
+        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — tx: ${sig.slice(0, 12)}...`);
+        ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: tx ${sig}`);
+        ctx.onRuleFilled({
+          ruleId: rule.id,
+          status: data.status === 'confirmed' ? 'confirmed' : 'filled',
+          tx_signature: sig,
+          slot: data.slot,
+          quote: data.quote ? { inAmount: data.quote.inAmount, outAmount: data.quote.outAmount, priceImpactPct: data.quote.priceImpactPct } : undefined,
+        });
         ctx.onTradeExecuted?.();
       }
     } else {
       showToast('alert', 'Strategy Trade Failed', data.error ?? 'Unknown error');
       ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} failed: ${data.error ?? 'Unknown'}`);
+      ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: data.error ?? 'Unknown' });
     }
   } catch {
     showToast('alert', 'Strategy Trade Error', 'Network error');
     ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} network error`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'Network error' });
   }
 }

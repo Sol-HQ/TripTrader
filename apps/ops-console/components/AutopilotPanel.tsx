@@ -37,23 +37,67 @@ export interface StrategySlot {
   armed: boolean;
   enabled: boolean;           // master on/off for this strategy slot
   wallet_address: string; // locked wallet (empty = default trading wallet)
+  denomination: 'SOL' | 'USD'; // SOL = amounts in SOL, USD = amounts in USD (converted at execution)
   rules: StrategyRule[];
+  inter_actions: InterRuleAction[]; // swap actions between rules
   seq_mode: 'parallel' | 'sequential'; // parallel = all rules fire independently, sequential = top→bottom in order
   ladder: LadderStep[];       // sequential price ladder
   ladder_mode: 'off' | 'once' | 'loop'; // off = use rules, once = run ladder once, loop = repeat
   ladder_active_step: number; // index of current step (0-based, -1 = not started)
+  locked: boolean;            // locked = no edits allowed, must unlock to modify
   config: StrategyConfig;
 }
 
 export interface StrategyRule {
   id: string;
-  trigger: 'price_above' | 'price_below' | 'pct_change_up' | 'pct_change_down';
-  action: 'buy' | 'sell';
+  trigger: 'price_above' | 'price_below' | 'immediate'; // immediate = swap/send (no price trigger)
+  action: 'swap' | 'send'; // swap = token-to-token conversion, send = wallet-to-wallet transfer
   value: string;
   amount_sol: string;
   enabled: boolean;
-  status: 'pending' | 'active' | 'filled'; // for sequential mode
+  locked: boolean;        // per-rule lock — must be ON + locked to fire
+  status: 'pending' | 'active' | 'filled' | 'confirmed'; // confirmed = tx landed on-chain
   fired_at?: number;     // timestamp of last fill
+  tx_signature?: string; // on-chain signature once confirmed
+  // Per-rule denomination & token
+  denomination: 'SOL' | 'USD' | 'token'; // what the amount is denominated in
+  trade_token: string;   // mint of token to SWAP FROM (empty = strategy default)
+  swap_to: string;       // mint of token to SWAP TO (empty = hold as-is)
+  target_token: string;  // mint of token being price-monitored (for price_above/price_below triggers)
+  amount_mode: 'spend' | 'receive'; // spend = amount is in FROM token, receive = amount is in TO token
+  // Per-rule wallet selection
+  wallet_from: string;   // wallet to execute FROM (empty = strategy default wallet)
+  wallet_to: string;     // wallet to SEND TO (for send action — address or 'funding'/'cold')
+  // Dependency on previous rule (fork logic)
+  dependency: 'none' | 'prev_filled' | 'prev_not_filled' | 'any_above_filled' | 'all_above_filled'; // fork logic: fire if previous filled, fire if previous did NOT fill, fire if any above filled, fire only if ALL above filled
+  // Execution tuning
+  slippage_bps: number;  // per-rule slippage tolerance in basis points (0 = use strategy default)
+  // Rule classification
+  rule_type: 'user' | 'autopilot'; // who created it
+  // Alert / ping system for User Pilot mode
+  alert_mode: 'linear' | 'continuous'; // linear = fire max times then stop forever; continuous = re-arm on price cross-back
+  alert_max_fires: number;  // max pings per alert event (1-3, default 2)
+  alert_cooldown_ms: number; // ms between pings (default 10000 = 10s)
+  alert_fire_count: number;  // runtime: how many times fired in current event
+  alert_event_count: number; // runtime: total crossing events (continuous mode)
+  // Per-rule user notification
+  notify_user: boolean;      // send toast/push notification when this rule fires, fills, or confirms
+  // Independent trigger lock — lock the watched token + price before locking the whole rule
+  target_locked: boolean;    // lock the price trigger settings (token, direction, price) independently
+}
+
+/** Swap action inserted between rules — converts holdings between trades */
+export interface InterRuleAction {
+  id: string;
+  after_rule_id: string; // fires after this rule completes
+  action_type: 'swap';
+  from_token: string;    // mint to swap FROM
+  to_token: string;      // mint to swap TO
+  amount: string;        // amount or 'all'
+  amount_type: 'fixed' | 'percent' | 'all';
+  enabled: boolean;
+  condition: 'always' | 'if_previous_fired' | 'every_n_trades';
+  every_n?: number;      // for every_n_trades pattern
 }
 
 /** A single step in a price ladder (sequential buy/sell at exact prices) */
@@ -75,6 +119,9 @@ interface StrategyConfig {
   dca_enabled: boolean;
   dca_interval_min: number;
   dca_amount_sol: number;
+  priority_fee_lamports: number;  // 0 = auto (Jupiter decides), else fixed micro-lamports
+  adaptive_poll: boolean;         // speed up SSE polling when price nears a trigger threshold
+  confirm_before_trade: boolean;  // re-check price after trigger fires, before submitting tx
 }
 
 const DEFAULT_CONFIG: StrategyConfig = {
@@ -87,6 +134,9 @@ const DEFAULT_CONFIG: StrategyConfig = {
   dca_enabled: false,
   dca_interval_min: 5,
   dca_amount_sol: 0.01,
+  priority_fee_lamports: 0,
+  adaptive_poll: true,
+  confirm_before_trade: true,
 };
 
 const EMPTY_STRATEGY = (id: number): StrategySlot => ({
@@ -96,11 +146,14 @@ const EMPTY_STRATEGY = (id: number): StrategySlot => ({
   armed: false,
   enabled: true,
   wallet_address: '',
+  denomination: 'SOL',
   rules: [],
-  seq_mode: 'parallel',
+  inter_actions: [],
+  seq_mode: 'sequential',
   ladder: [],
   ladder_mode: 'off',
   ladder_active_step: -1,
+  locked: false,
   config: { ...DEFAULT_CONFIG },
 });
 
@@ -115,6 +168,7 @@ interface Props {
   botLogs: BotLogEntry[];
   settings: SettingsData;
   prices: Record<string, { price: number; change24h: number }>;
+  walletBalances?: Record<string, number>; // wallet label → SOL balance (for readiness checks)
   onModeChange: (mode: string) => void;
   onDryRunToggle: () => void;
   onClearBotLogs: () => void;
@@ -131,17 +185,10 @@ const LEVEL_CLASSES: Record<string, string> = {
   info: 'log-info', warn: 'log-warn', error: 'log-error', trade: 'log-trade', system: 'log-system',
 };
 
-const TRIGGER_LABELS: Record<string, string> = {
-  price_above: 'Price Above',
-  price_below: 'Price Below',
-  pct_change_up: '% Change Up',
-  pct_change_down: '% Change Down',
-};
-
 /* ─── Component ──────────────────────────────────── */
 
 export default function AutopilotPanel({
-  executionMode, dryRun, rules, botLogs, settings, prices,
+  executionMode, dryRun, rules, botLogs, settings, prices, walletBalances,
   onModeChange, onDryRunToggle, onClearBotLogs, onSettingChange, onStrategiesChange,
 }: Props) {
   const [subView, setSubView] = useState<SubView>('slots');
@@ -153,12 +200,57 @@ export default function AutopilotPanel({
     if (typeof window === 'undefined') return [EMPTY_STRATEGY(1)];
     try {
       const saved = localStorage.getItem('knightrader_strategies');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed: StrategySlot[] = JSON.parse(saved);
+        // Merge each loaded strategy with defaults to handle schema evolution
+        return parsed.map((s) => ({
+          ...EMPTY_STRATEGY(s.id ?? 1),
+          ...s,
+          config: { ...DEFAULT_CONFIG, ...(s.config ?? {}) },
+          rules: Array.isArray(s.rules) ? s.rules.map((r: Partial<StrategyRule> & { id: string }) => {
+            // Migrate old buy/sell actions → swap
+            const oldAction = (r as { action?: string }).action;
+            const migratedAction: 'swap' | 'send' = oldAction === 'send' ? 'send' : 'swap';
+            return {
+            id: r.id,
+            trigger: ((r.trigger as string) === 'pct_change_up' ? 'price_above' : (r.trigger as string) === 'pct_change_down' ? 'price_below' : r.trigger) ?? 'price_above',
+            action: migratedAction,
+            value: r.value ?? '',
+            amount_sol: r.amount_sol ?? '',
+            enabled: r.enabled ?? true,
+            locked: r.locked ?? false,
+            status: r.status ?? 'pending',
+            fired_at: r.fired_at,
+            denomination: r.denomination ?? 'SOL',
+            trade_token: r.trade_token ?? '',
+            swap_to: r.swap_to ?? '',
+            target_token: r.target_token ?? r.trade_token ?? '',
+            amount_mode: r.amount_mode ?? 'spend',
+            wallet_from: r.wallet_from ?? '',
+            wallet_to: r.wallet_to ?? '',
+            dependency: r.dependency ?? 'none',
+            slippage_bps: r.slippage_bps ?? 0,
+            rule_type: r.rule_type ?? 'user',
+            alert_mode: r.alert_mode ?? 'linear',
+            alert_max_fires: r.alert_max_fires ?? 2,
+            alert_cooldown_ms: r.alert_cooldown_ms ?? 10_000,
+            alert_fire_count: r.alert_fire_count ?? 0,
+            alert_event_count: r.alert_event_count ?? 0,
+            notify_user: r.notify_user ?? false,
+            target_locked: r.target_locked ?? false,
+          } as StrategyRule;
+          }) : [],
+          inter_actions: Array.isArray(s.inter_actions) ? s.inter_actions : [],
+          ladder: Array.isArray(s.ladder) ? s.ladder : [],
+          locked: s.locked ?? false,
+        }));
+      }
     } catch { /* ignore */ }
     return [EMPTY_STRATEGY(1)];
   });
   const [activeSlot, setActiveSlot] = useState<number>(1);
   const [slotSubTab, setSlotSubTab] = useState<'rules' | 'ladder' | 'config' | 'log'>('rules');
+  const [confirmArm, setConfirmArm] = useState<{ id: number; action: 'arm' | 'disarm' } | null>(null);
 
   // Persist strategies
   useEffect(() => {
@@ -193,17 +285,73 @@ export default function AutopilotPanel({
     if (activeSlot === id) setActiveSlot(strategies[0].id === id ? strategies[1]?.id ?? 1 : strategies[0].id);
   }, [strategies, activeSlot]);
 
-  const addRule = useCallback((stratId: number) => {
+  const addRule = useCallback((stratId: number, actionType: 'swap' | 'send' = 'swap') => {
+    const strat = strategies.find((s) => s.id === stratId);
     const newRule: StrategyRule = {
       id: `sr-${Date.now()}`,
-      trigger: 'price_below',
-      action: 'buy',
+      trigger: actionType === 'send' ? 'immediate' : 'price_below',
+      action: actionType,
       value: '',
       amount_sol: '0.05',
-      enabled: true,
+      enabled: false,
+      locked: false,
       status: 'pending',
+      denomination: 'SOL',
+      trade_token: actionType === 'swap' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : '', // USDC default for swaps
+      swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // SOL default
+      target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // monitor SOL price by default
+      amount_mode: 'spend',
+      wallet_from: '',
+      wallet_to: '',
+      dependency: strat && strat.rules.length > 0 ? 'prev_filled' : 'none',
+      slippage_bps: 0,
+      rule_type: 'user',
+      alert_mode: 'linear',
+      alert_max_fires: 2,
+      alert_cooldown_ms: 10_000,
+      alert_fire_count: 0,
+      alert_event_count: 0,
+      notify_user: false,
+      target_locked: false,
     };
     setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, rules: [...s.rules, newRule] } : s));
+  }, [strategies]);
+
+  /** Insert a rule AFTER a specific index in the sequence */
+  const insertRuleAt = useCallback((stratId: number, afterIdx: number, actionType: 'swap' | 'send' = 'swap') => {
+    const newRule: StrategyRule = {
+      id: `sr-${Date.now()}`,
+      trigger: actionType === 'send' ? 'immediate' : 'price_below',
+      action: actionType,
+      value: '',
+      amount_sol: '0.05',
+      enabled: false,
+      locked: false,
+      status: 'pending',
+      denomination: 'SOL',
+      trade_token: actionType === 'swap' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : '',
+      swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
+      target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
+      amount_mode: 'spend',
+      wallet_from: '',
+      wallet_to: '',
+      dependency: 'prev_filled',
+      slippage_bps: 0,
+      rule_type: 'user',
+      alert_mode: 'linear',
+      alert_max_fires: 2,
+      alert_cooldown_ms: 10_000,
+      alert_fire_count: 0,
+      alert_event_count: 0,
+      notify_user: false,
+      target_locked: false,
+    };
+    setStrategies((prev) => prev.map((s) => {
+      if (s.id !== stratId) return s;
+      const next = [...s.rules];
+      next.splice(afterIdx + 1, 0, newRule);
+      return { ...s, rules: next };
+    }));
   }, []);
 
   const updateRule = useCallback((stratId: number, ruleId: string, patch: Partial<StrategyRule>) => {
@@ -238,6 +386,44 @@ export default function AutopilotPanel({
       ? { ...s, rules: s.rules.map((r) => ({ ...r, status: 'pending' as const, fired_at: undefined })) }
       : s
     ));
+  }, []);
+
+  /* ─── Inter-Rule Action CRUD ───────────────── */
+  const addInterAction = useCallback((stratId: number, afterRuleId: string) => {
+    const ia: InterRuleAction = {
+      id: `ia-${Date.now()}`,
+      after_rule_id: afterRuleId,
+      action_type: 'swap',
+      from_token: 'So11111111111111111111111111111111111111112', // SOL default
+      to_token: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC default
+      amount: '',
+      amount_type: 'all',
+      enabled: true,
+      condition: 'if_previous_fired',
+    };
+    setStrategies((prev) => prev.map((s) => s.id === stratId
+      ? { ...s, inter_actions: [...s.inter_actions, ia] }
+      : s
+    ));
+  }, []);
+
+  const updateInterAction = useCallback((stratId: number, iaId: string, patch: Partial<InterRuleAction>) => {
+    setStrategies((prev) => prev.map((s) => s.id === stratId
+      ? { ...s, inter_actions: s.inter_actions.map((ia) => ia.id === iaId ? { ...ia, ...patch } : ia) }
+      : s
+    ));
+  }, []);
+
+  const deleteInterAction = useCallback((stratId: number, iaId: string) => {
+    setStrategies((prev) => prev.map((s) => s.id === stratId
+      ? { ...s, inter_actions: s.inter_actions.filter((ia) => ia.id !== iaId) }
+      : s
+    ));
+  }, []);
+
+  /* ─── Strategy Lock ────────────────────────── */
+  const toggleLock = useCallback((stratId: number) => {
+    setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, locked: !s.locked } : s));
   }, []);
 
   /* ─── Ladder CRUD ──────────────────────────── */
@@ -302,11 +488,10 @@ export default function AutopilotPanel({
 
   const errorCount = botLogs.filter((e) => e.level === 'error').length;
   const tradeCount = botLogs.filter((e) => e.level === 'trade').length;
-  const armedCount = strategies.filter((s) => s.armed && s.enabled && s.token_mint && s.rules.length > 0).length;
+  const armedCount = strategies.filter((s) => s.armed && s.enabled && s.rules.some((r) => r.enabled && r.locked)).length;
   const filteredLogs = logFilter === 'all' ? botLogs : botLogs.filter((e) => e.level === logFilter);
 
   const activeTokenInfo = activeStrategy.token_mint ? findToken(activeStrategy.token_mint) : null;
-  const activeTokenPrice = activeStrategy.token_mint ? prices[activeStrategy.token_mint]?.price ?? 0 : 0;
 
   return (
     <div className="autopilot-panel">
@@ -327,10 +512,26 @@ export default function AutopilotPanel({
           <button className={`autopilot-mode-btn ${executionMode === 'alert' ? 'active alert' : ''}`} onClick={() => onModeChange('alert')} title="Track + alert on rule triggers">Alert</button>
           <button className={`autopilot-mode-btn ${executionMode === 'autopilot' ? 'active autopilot' : ''}`} onClick={() => onModeChange('autopilot')} title="Full auto-trade">Autopilot</button>
           <div className="autopilot-divider" />
-          <button className={`autopilot-btn ${dryRun ? '' : 'danger'}`} onClick={onDryRunToggle} title={dryRun ? 'Dry Run ON' : 'LIVE TRADES'}>
-            {dryRun ? 'Dry Run' : 'LIVE'}
+          <button className={`autopilot-btn ${dryRun ? '' : 'danger'}`} onClick={onDryRunToggle} title={dryRun ? 'Dry Run ON — no real SOL moves' : 'LIVE TRADES — real SOL at risk!'}>
+            {dryRun ? '🧪 Dry Run' : '🔴 LIVE'}
           </button>
         </div>
+      </div>
+
+      {/* ── Mode Explanation Banner ── */}
+      <div className={`mode-explain-banner mode-explain-${executionMode}${executionMode === 'autopilot' && !dryRun ? ' mode-explain-live' : ''}`}>
+        {executionMode === 'observe' && (
+          <span>👁 <strong>Observe</strong> — Prices tracked silently. No alerts, no trades. Rules evaluate but only log.</span>
+        )}
+        {executionMode === 'alert' && (
+          <span>🔔 <strong>Alert</strong> — Prices tracked + toast/browser notifications when rules trigger. No trades executed.</span>
+        )}
+        {executionMode === 'autopilot' && dryRun && (
+          <span>🤖 <strong>Autopilot · Dry Run</strong> — Rules fire and simulate trades in the log. No real SOL moves.</span>
+        )}
+        {executionMode === 'autopilot' && !dryRun && (
+          <span>⚠️ <strong>AUTOPILOT LIVE</strong> — Armed strategies will auto-execute real Jupiter swaps. SOL is at risk.</span>
+        )}
       </div>
 
       {/* ── Sub-views: Strategies | Bot Log | Launchpad ── */}
@@ -378,7 +579,7 @@ export default function AutopilotPanel({
           {/* ── Active slot detail ── */}
           {activeStrategy && (
             <div className="strategy-detail">
-              {/* Strategy identity bar */}
+              {/* Strategy identity bar — name + lock + wallet only */}
               <div className="strategy-identity">
                 <input
                   className="strategy-name-input"
@@ -386,34 +587,22 @@ export default function AutopilotPanel({
                   onChange={(e) => updateStrategy(activeStrategy.id, { name: e.target.value })}
                   title="Strategy name"
                   maxLength={30}
+                  disabled={activeStrategy.locked}
                 />
-                <select
-                  className="strategy-token-select"
-                  value={activeStrategy.token_mint}
-                  onChange={(e) => updateStrategy(activeStrategy.id, { token_mint: e.target.value })}
-                  title="Target token"
-                >
-                  <option value="">Select token...</option>
-                  {KNOWN_TOKENS.map((t) => (
-                    <option key={t.mint} value={t.mint}>{t.symbol} — {t.name}</option>
-                  ))}
-                </select>
-                {activeTokenInfo && activeTokenPrice > 0 && (
-                  <span className="strategy-live-price">${activeTokenPrice < 0.01 ? activeTokenPrice.toFixed(6) : activeTokenPrice.toFixed(2)}</span>
-                )}
                 <div className="strategy-identity-actions">
+                  {activeStrategy.armed && <span className="strategy-armed-indicator">● ARMED</span>}
                   <button
-                    className={`strategy-arm-btn ${activeStrategy.armed ? 'armed' : ''}`}
-                    onClick={() => updateStrategy(activeStrategy.id, { armed: !activeStrategy.armed })}
-                    title={activeStrategy.armed ? 'Disarm strategy' : 'Arm strategy for bot'}
-                    disabled={!activeStrategy.token_mint || activeStrategy.rules.length === 0}
+                    className={`strategy-lock-btn ${activeStrategy.locked ? 'locked' : ''}`}
+                    onClick={() => toggleLock(activeStrategy.id)}
+                    title={activeStrategy.locked ? 'Strategy locked — click to unlock for editing' : 'Click to lock strategy (required before arming)'}
+                    disabled={activeStrategy.armed}
                   >
-                    {activeStrategy.armed ? 'ARMED' : 'ARM'}
+                    {activeStrategy.locked ? '🔒 Locked' : '🔓 Unlocked'}
                   </button>
                   <span className="strategy-wallet-indicator" title={activeStrategy.wallet_address || 'Default trading wallet'}>
                     🔒 {activeStrategy.wallet_address ? `${activeStrategy.wallet_address.slice(0, 4)}..${activeStrategy.wallet_address.slice(-4)}` : 'Trading Wallet'}
                   </span>
-                  {strategies.length > 1 && (
+                  {strategies.length > 1 && !activeStrategy.locked && (
                     <button className="strategy-delete-btn" onClick={() => removeSlot(activeStrategy.id)} title="Delete strategy">×</button>
                   )}
                 </div>
@@ -439,141 +628,619 @@ export default function AutopilotPanel({
               {/* ── Strategy Rules ── */}
               {slotSubTab === 'rules' && (
                 <div className="strategy-rules-content">
-                  {!activeStrategy.token_mint && (
-                    <div className="empty-state">
-                      <span>Select a token above to start building rules</span>
-                    </div>
-                  )}
+                  <>
+                      {/* Locked banner */}
+                      {activeStrategy.locked && (
+                        <div className="rule-locked-banner">
+                          🔒 Strategy is locked. Unlock to edit rules.
+                        </div>
+                      )}
 
-                  {activeStrategy.token_mint && (
-                    <>
-                      {/* Firing mode toggle */}
+                      {/* Firing order label — always sequential, top to bottom */}
                       <div className="rule-firing-bar">
                         <span className="ladder-mode-label">Firing Order</span>
-                        <div className="ladder-mode-btns">
-                          <button className={`ladder-mode-btn ${activeStrategy.seq_mode === 'parallel' ? 'active' : ''}`}
-                            onClick={() => updateStrategy(activeStrategy.id, { seq_mode: 'parallel' })}
-                            title="All rules fire independently whenever triggered">
-                            Parallel ⚡
-                          </button>
-                          <button className={`ladder-mode-btn ${activeStrategy.seq_mode === 'sequential' ? 'active' : ''}`}
-                            onClick={() => updateStrategy(activeStrategy.id, { seq_mode: 'sequential' })}
-                            title="Rules fire in order — each waits for the one above to fill first">
-                            Sequential →
-                          </button>
-                        </div>
-                        {activeStrategy.seq_mode === 'sequential' && activeStrategy.rules.some((r) => r.status === 'filled') && (
+                        <span className="firing-order-label">Sequential — top to bottom →</span>
+                        {activeStrategy.rules.some((r) => r.status === 'filled') && (
                           <button className="ladder-reset-btn" onClick={() => resetRules(activeStrategy.id)} title="Reset all rules to pending">
                             Reset
                           </button>
                         )}
                       </div>
 
-                      {/* Rules list */}
+                      {/* Rules list — enhanced cards with per-rule settings */}
                       <div className="strategy-rule-list">
                         {activeStrategy.rules.map((r, idx) => {
-                          const isSeq = activeStrategy.seq_mode === 'sequential';
-                          const seqActive = isSeq && (idx === 0 || activeStrategy.rules[idx - 1]?.status === 'filled');
+                          // Sequential gating: previous rule must be CONFIRMED (tx landed) before next fires
+                          const prevRule = idx > 0 ? activeStrategy.rules[idx - 1] : null;
+                          const prevConfirmed = prevRule ? (prevRule.status === 'filled' || prevRule.status === 'confirmed') : true;
+                          const prevNotFilled = prevRule ? (prevRule.status !== 'filled' && prevRule.status !== 'confirmed') : false;
+                          const anyAboveFilled = idx > 0 && activeStrategy.rules.slice(0, idx).some((pr) => pr.status === 'filled' || pr.status === 'confirmed');
+                          const allAboveFilled = idx > 0 && activeStrategy.rules.slice(0, idx).every((pr) => pr.status === 'filled' || pr.status === 'confirmed');
+
+                          // Fork logic: determine if this rule is sequentially active
+                          const dep = r.dependency ?? 'none';
+                          const seqActive = dep === 'none' ? (idx === 0 || prevConfirmed)
+                            : dep === 'prev_filled' ? prevConfirmed
+                            : dep === 'prev_not_filled' ? (idx === 0 || prevNotFilled)
+                            : dep === 'any_above_filled' ? (idx === 0 || anyAboveFilled)
+                            : dep === 'all_above_filled' ? (idx === 0 || allAboveFilled)
+                            : prevConfirmed;
+
+                          const ruleType = r.rule_type ?? 'user';
+                          const ruleDep = r.dependency ?? 'none';
+                          const isSwap = r.action === 'swap';
+                          const isSend = r.action === 'send';
+                          const ruleActive = r.enabled && r.locked;
+                          // Inter-actions that fire AFTER this rule
+                          const interActionsAfter = activeStrategy.inter_actions.filter((ia) => ia.after_rule_id === r.id);
                           return (
-                            <div className={`strategy-rule-row ${r.enabled ? '' : 'disabled'} ${isSeq ? `seq-${r.status}` : ''} ${isSeq && seqActive && r.status === 'pending' ? 'seq-next' : ''}`} key={r.id}>
-                              {/* Reorder + sequence # */}
-                              <div className="sr-order-col">
-                                <button className="ladder-move-btn" onClick={() => moveRule(activeStrategy.id, r.id, 'up')}
-                                  disabled={idx === 0} title="Move up">▲</button>
-                                <span className="sr-order-num">{idx + 1}</span>
-                                <button className="ladder-move-btn" onClick={() => moveRule(activeStrategy.id, r.id, 'down')}
-                                  disabled={idx === activeStrategy.rules.length - 1} title="Move down">▼</button>
+                            <div key={r.id}>
+                              {/* ── Rule Card ── */}
+                              <div className={`strategy-rule-card type-${ruleType} ${ruleActive ? 'armed' : r.enabled ? 'enabled' : 'disabled'} ${r.locked ? 'rule-locked' : ''} seq-${r.status} ${seqActive && r.status === 'pending' ? 'seq-next' : ''}`}
+                                data-action={isSend ? 'send' : 'swap'}>
+                                {/* Card header: reorder + action badge + ON/OFF + LOCK + delete */}
+                                <div className="sr-card-header">
+                                  <div className="sr-card-left">
+                                    <div className="sr-order-col">
+                                      <button className="ladder-move-btn" onClick={() => moveRule(activeStrategy.id, r.id, 'up')}
+                                        disabled={idx === 0 || activeStrategy.locked} title="Move up">▲</button>
+                                      <span className="sr-order-num">{idx + 1}</span>
+                                      <button className="ladder-move-btn" onClick={() => moveRule(activeStrategy.id, r.id, 'down')}
+                                        disabled={idx === activeStrategy.rules.length - 1 || activeStrategy.locked} title="Move down">▼</button>
+                                    </div>
+                                    <span className={`sr-seq-status ${r.status}`} title={
+                                      r.status === 'confirmed' ? `Confirmed on-chain${r.tx_signature ? ` (${r.tx_signature.slice(0, 8)}...)` : ''}` :
+                                      r.status === 'filled' ? `Filled — awaiting confirmation${r.fired_at ? ` at ${new Date(r.fired_at).toLocaleTimeString()}` : ''}` :
+                                      r.status === 'active' ? 'Executing...' : 'Pending'
+                                    }>
+                                      {r.status === 'confirmed' ? '✓✓' : r.status === 'filled' ? '✓' : seqActive && r.status === 'pending' ? '●' : '○'}
+                                    </span>
+                                    <span className={`sr-action-badge ${isSend ? 'send' : 'swap'}`}>{isSend ? 'SEND' : 'SWAP'}</span>
+                                    <span className={`sr-type-badge ${ruleType}`}>{ruleType === 'autopilot' ? 'AUTO' : 'USER'}</span>
+                                    {ruleActive && <span className="sr-armed-pill">● ARMED</span>}
+                                    {r.enabled && !r.locked && <span className="sr-disarmed-pill">○ UNARMED</span>}
+                                  </div>
+                                  <div className="sr-card-right">
+                                    <button className={`sr-toggle ${r.enabled ? 'on' : ''}`}
+                                      onClick={() => updateRule(activeStrategy.id, r.id, { enabled: !r.enabled, locked: !r.enabled ? r.locked : false })}
+                                      disabled={activeStrategy.locked}
+                                      title={r.enabled ? 'Turn OFF (disarms)' : 'Turn ON'}>{r.enabled ? 'ON' : 'OFF'}</button>
+                                    <button className={`sr-lock-btn ${r.locked ? 'locked' : ''}`}
+                                      onClick={() => updateRule(activeStrategy.id, r.id, { locked: !r.locked })}
+                                      disabled={activeStrategy.locked || !r.enabled}
+                                      title={r.locked ? 'Unlock — rule will not fire while unlocked' : 'Lock — rule must be ON + LOCKED to fire'}>
+                                      {r.locked ? '🔒' : '🔓'}</button>
+                                    <button className="sr-delete" onClick={() => deleteRule(activeStrategy.id, r.id)}
+                                      disabled={activeStrategy.locked || r.locked} title="Delete rule">×</button>
+                                  </div>
+                                </div>
+
+                                {/* Card body: SWAP layout */}
+                                {isSwap && (() => {
+                                  const fromTok = r.trade_token ? findToken(r.trade_token) : null;
+                                  const toTok = r.swap_to ? findToken(r.swap_to) : null;
+                                  const targetTok = r.target_token ? findToken(r.target_token) : null;
+                                  const amtMode = r.amount_mode ?? 'spend';
+                                  const amtTokenSym = amtMode === 'spend' ? (fromTok?.symbol ?? '???') : (toTok?.symbol ?? '???');
+                                  const isLocked = activeStrategy.locked || r.locked;
+                                  return (
+                                  <>
+                                    {/* Row 1: Trigger + target token + price */}
+                                    <div className="sr-card-trigger-row">
+                                      <select className="sr-select" value={r.trigger} title="Trigger condition"
+                                        disabled={isLocked || r.target_locked}
+                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { trigger: e.target.value as StrategyRule['trigger'] })}>
+                                        <option value="price_above">Price Above</option>
+                                        <option value="price_below">Price Below</option>
+                                        <option value="immediate">Immediate (no trigger)</option>
+                                      </select>
+                                      {r.trigger !== 'immediate' && (
+                                        <>
+                                          <select className="sr-token-select sr-target-token" value={r.target_token ?? ''}
+                                            disabled={isLocked || r.target_locked}
+                                            title="Which token price to monitor — the bot pings this token"
+                                            onChange={(e) => updateRule(activeStrategy.id, r.id, { target_token: e.target.value })}>
+                                            <option value="">Watch...</option>
+                                            {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                          </select>
+                                          <span className="sr-dollar">$</span>
+                                          <input className="sr-value" type="number" placeholder={targetTok ? `${targetTok.symbol} price` : 'price'}
+                                            value={r.value} title={`Trigger when ${targetTok?.symbol ?? 'token'} hits this USD price`}
+                                            disabled={isLocked || r.target_locked}
+                                            onChange={(e) => updateRule(activeStrategy.id, r.id, { value: e.target.value })} />
+                                          <button className={`sr-target-lock-btn ${r.target_locked ? 'locked' : ''}`}
+                                            onClick={() => updateRule(activeStrategy.id, r.id, { target_locked: !r.target_locked })}
+                                            disabled={activeStrategy.locked || r.locked}
+                                            title={r.target_locked ? 'Unlock trigger — allow changing watched token & price' : 'Lock trigger — lock the watched token and price, then configure swap details'}>
+                                            {r.target_locked ? '🎯🔒' : '🎯🔓'}
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+
+                                    {/* Row 2: FROM → TO token pair (coupled — can't pick same for both) */}
+                                    <div className="sr-card-swap-row">
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">From</span>
+                                        <select className="sr-token-select" value={r.trade_token}
+                                          disabled={isLocked} title="Spending this token"
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            const patch: Partial<StrategyRule> = { trade_token: val };
+                                            // If FROM now matches TO, clear TO
+                                            if (val && val === r.swap_to) patch.swap_to = '';
+                                            updateRule(activeStrategy.id, r.id, patch);
+                                          }}>
+                                          <option value="">Select...</option>
+                                          {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                        </select>
+                                      </div>
+                                      <span className="sr-arrow">→</span>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">To</span>
+                                        <select className="sr-token-select" value={r.swap_to}
+                                          disabled={isLocked} title="Receiving this token"
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            const patch: Partial<StrategyRule> = { swap_to: val };
+                                            // If TO now matches FROM, clear FROM
+                                            if (val && val === r.trade_token) patch.trade_token = '';
+                                            updateRule(activeStrategy.id, r.id, patch);
+                                          }}>
+                                          <option value="">Select...</option>
+                                          {KNOWN_TOKENS.filter((t) => t.mint !== r.trade_token).map((t) => (
+                                            <option key={t.mint} value={t.mint}>{t.symbol}</option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                    </div>
+
+                                    {/* Row 3: Amount — spend FROM or receive TO */}
+                                    <div className="sr-card-amount-row">
+                                      <select className="sr-amount-mode" value={amtMode}
+                                        disabled={isLocked}
+                                        title="Spend = how much FROM token to use. Receive = how much TO token you want."
+                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_mode: e.target.value as 'spend' | 'receive' })}>
+                                        <option value="spend">Spend</option>
+                                        <option value="receive">Receive</option>
+                                      </select>
+                                      <input className="sr-amount" type="number" step="0.01" min="0"
+                                        placeholder="0.00"
+                                        value={r.amount_sol} disabled={isLocked}
+                                        title={amtMode === 'spend'
+                                          ? `Amount of ${fromTok?.symbol ?? 'FROM token'} to spend`
+                                          : `Amount of ${toTok?.symbol ?? 'TO token'} you want to receive`}
+                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_sol: e.target.value })} />
+                                      <span className="sr-amount-denom">{amtTokenSym}</span>
+                                    </div>
+
+                                    {/* Swap summary line */}
+                                    <div className="sr-swap-summary">
+                                      {r.trigger !== 'immediate' && targetTok && (
+                                        <span className="sr-summary-ping">📡 Watching {targetTok.symbol}</span>
+                                      )}
+                                      {fromTok && toTok && (
+                                        <span className="sr-summary-pair">
+                                          {amtMode === 'spend'
+                                            ? `${r.amount_sol || '?'} ${fromTok.symbol} → ${toTok.symbol}`
+                                            : `${fromTok.symbol} → ${r.amount_sol || '?'} ${toTok.symbol}`}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </>
+                                  );
+                                })()}
+
+                                {/* Card body: SEND layout — always sequential/in-order, no price triggers */}
+                                {isSend && (
+                                  <>
+                                    <div className="sr-send-order-badge">
+                                      <span className="sr-send-badge-text">↓ IN ORDER — fires when sequence reaches this rule</span>
+                                    </div>
+                                    <div className="sr-card-send-row">
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">Token</span>
+                                        <select className="sr-token-select" value={r.trade_token}
+                                          disabled={activeStrategy.locked || r.locked} title="Token to send"
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { trade_token: e.target.value })}>
+                                          <option value="">Select token...</option>
+                                          {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                        </select>
+                                      </div>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">Amount</span>
+                                        <input className="sr-amount" type="number" step="0.01"
+                                          placeholder="amount" value={r.amount_sol}
+                                          title="Amount to send" disabled={activeStrategy.locked || r.locked}
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_sol: e.target.value })} />
+                                      </div>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">From Wallet</span>
+                                        <select className="sr-wallet-select" value={r.wallet_from ?? ''}
+                                          disabled={activeStrategy.locked || r.locked} title="Send from wallet"
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { wallet_from: e.target.value })}>
+                                          <option value="">Trading Wallet</option>
+                                          <option value="funding">Funding Wallet</option>
+                                          <option value="cold">Cold Wallet</option>
+                                          <option value="treasury">Treasury</option>
+                                        </select>
+                                      </div>
+                                      <span className="sr-arrow">→</span>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">To Wallet</span>
+                                        <select className="sr-wallet-select" value={r.wallet_to ?? ''}
+                                          disabled={activeStrategy.locked || r.locked} title="Send to wallet"
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { wallet_to: e.target.value })}>
+                                          <option value="">Select destination...</option>
+                                          <option value="funding">Funding Wallet</option>
+                                          <option value="cold">Cold Wallet</option>
+                                          <option value="treasury">Treasury</option>
+                                          <option value="external">External Address</option>
+                                        </select>
+                                      </div>
+                                    </div>
+                                  </>
+                                )}
+
+                                {/* Card body: shared settings row */}
+                                <div className="sr-card-settings-row">
+                                  {/* From Wallet (swaps only — sends have it inline) */}
+                                  {isSwap && (
+                                    <div className="sr-setting-group">
+                                      <span className="sr-setting-label">Wallet</span>
+                                      <select className="sr-wallet-select" value={r.wallet_from ?? ''}
+                                        disabled={activeStrategy.locked || r.locked}
+                                        title="Wallet to execute swap from"
+                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { wallet_from: e.target.value })}>
+                                        <option value="">Trading Wallet</option>
+                                        <option value="funding">Funding Wallet</option>
+                                      </select>
+                                    </div>
+                                  )}
+
+                                  {/* Dependency — fork logic */}
+                                  <div className="sr-setting-group">
+                                    <span className="sr-setting-label">Depends</span>
+                                    <select className="sr-dep-select" value={ruleDep}
+                                      disabled={activeStrategy.locked || r.locked} title="Fork logic: when does this rule fire relative to the ones above?"
+                                      onChange={(e) => updateRule(activeStrategy.id, r.id, { dependency: e.target.value as StrategyRule['dependency'] })}>
+                                      <option value="none">Independent (always fire)</option>
+                                      <option value="prev_filled">↑ Fire IF previous filled</option>
+                                      <option value="prev_not_filled">↑ Fire IF previous did NOT fill</option>
+                                      <option value="any_above_filled">Fire IF any above filled</option>
+                                      <option value="all_above_filled">Fire ONLY if ALL above filled</option>
+                                    </select>
+                                  </div>
+
+                                  {/* Per-rule slippage override (swaps only) */}
+                                  {isSwap && (
+                                    <div className="sr-setting-group">
+                                      <span className="sr-setting-label">Slippage</span>
+                                      <input className="sr-amount" type="number" step="5" min="0" max="5000"
+                                        placeholder={`${activeStrategy.config.slippage_bps}`}
+                                        value={r.slippage_bps || ''}
+                                        title={`Per-rule slippage in basis points (0 = use strategy default: ${activeStrategy.config.slippage_bps} bps)`}
+                                        disabled={activeStrategy.locked || r.locked}
+                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { slippage_bps: Number(e.target.value) || 0 })} />
+                                      <span className="sr-unit">bps</span>
+                                    </div>
+                                  )}
+
+                                  {/* Alert config (alert mode only) */}
+                                  {executionMode === 'alert' && (
+                                    <>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">Mode</span>
+                                        <select className="sr-dep-select" value={r.alert_mode ?? 'linear'}
+                                          disabled={activeStrategy.locked || r.locked} title="Linear: fires N times then stops. Continuous: re-arms when price crosses back through threshold."
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { alert_mode: e.target.value as 'linear' | 'continuous' })}>
+                                          <option value="linear">Linear</option>
+                                          <option value="continuous">Continuous</option>
+                                        </select>
+                                      </div>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">Max Fires</span>
+                                        <input className="sr-amount" type="number" min="1" max="99" step="1"
+                                          value={r.alert_max_fires ?? 2}
+                                          title="Max times this alert fires before stopping (per crossing in continuous mode)"
+                                          disabled={activeStrategy.locked || r.locked}
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { alert_max_fires: Math.min(99, Math.max(1, Number(e.target.value) || 1)) })} />
+                                      </div>
+                                      <div className="sr-setting-group">
+                                        <span className="sr-setting-label">Cooldown</span>
+                                        <input className="sr-amount" type="number" min="1000" max="300000" step="1000"
+                                          value={r.alert_cooldown_ms ?? 10000}
+                                          title="Minimum milliseconds between consecutive alert fires"
+                                          disabled={activeStrategy.locked || r.locked}
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { alert_cooldown_ms: Math.max(1000, Number(e.target.value) || 10000) })} />
+                                        <span className="sr-unit">ms</span>
+                                      </div>
+                                      {(r.alert_fire_count ?? 0) > 0 && (
+                                        <div className="sr-alert-stats">
+                                          <span className="sr-setting-label">Fired {r.alert_fire_count}/{r.alert_max_fires ?? 2}</span>
+                                          {r.alert_mode === 'continuous' && <span className="sr-setting-label">Crossings: {r.alert_event_count ?? 0}</span>}
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+
+                                  {/* Per-rule notification toggle */}
+                                  <div className="sr-setting-group">
+                                    <span className="sr-setting-label">Notify</span>
+                                    <button className={`sr-notify-btn ${r.notify_user ? 'on' : ''}`}
+                                      onClick={() => updateRule(activeStrategy.id, r.id, { notify_user: !r.notify_user })}
+                                      disabled={activeStrategy.locked || r.locked}
+                                      title={r.notify_user ? 'ON — Get toast/push per fire, fill, and confirmation' : 'OFF — No per-rule notifications'}>
+                                      {r.notify_user ? '🔔 ON' : '🔕 OFF'}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Dependency indicator — fork logic (neon color-coded) */}
+                                {ruleDep !== 'none' && (
+                                  <div className={`sr-dep-indicator ${
+                                    ruleDep === 'prev_not_filled' ? 'fork-alt' :
+                                    ruleDep === 'all_above_filled' ? 'dep-all' : ''
+                                  }`}>
+                                    {ruleDep === 'prev_filled' && `⏳ Waits for Rule ${idx} above → fires IF it filled`}
+                                    {ruleDep === 'prev_not_filled' && `⚡ Fork: fires IF Rule ${idx} above did NOT fill`}
+                                    {ruleDep === 'any_above_filled' && '⏳ Fires when any rule above has filled'}
+                                    {ruleDep === 'all_above_filled' && '⏳ Fires ONLY when ALL rules above have filled'}
+                                  </div>
+                                )}
+                                {ruleDep === 'none' && idx > 0 && (
+                                  <div className="sr-dep-indicator dep-independent">
+                                    ✦ Independent — fires on its own trigger
+                                  </div>
+                                )}
+
+                                {/* Armed status bar */}
+                                {ruleActive && (
+                                  <div className="sr-armed-bar">
+                                    ● ON + LOCKED — This rule is armed and will fire when triggered
+                                  </div>
+                                )}
+                                {r.enabled && !r.locked && (
+                                  <div className="sr-unarmed-bar">
+                                    🔓 ON but unlocked — Lock this rule to arm it
+                                  </div>
+                                )}
+
+                                {/* Transaction hash display for confirmed rules */}
+                                {r.status === 'confirmed' && r.tx_signature && (
+                                  <div className="sr-tx-hash">
+                                    ✓✓ TX: <a href={`https://solscan.io/tx/${r.tx_signature}${(typeof window !== 'undefined' && window.location.search.includes('devnet')) ? '?cluster=devnet' : ''}`}
+                                      target="_blank" rel="noopener noreferrer" title={r.tx_signature}>
+                                      {r.tx_signature.slice(0, 16)}...{r.tx_signature.slice(-8)}
+                                    </a>
+                                    {r.fired_at && <span className="sr-tx-time"> at {new Date(r.fired_at).toLocaleTimeString()}</span>}
+                                  </div>
+                                )}
+                                {r.status === 'filled' && (
+                                  <div className="sr-tx-pending">
+                                    ✓ Filled — awaiting on-chain confirmation...
+                                    {r.fired_at && <span className="sr-tx-time"> fired {new Date(r.fired_at).toLocaleTimeString()}</span>}
+                                  </div>
+                                )}
                               </div>
 
-                              {/* Status indicator (sequential mode) */}
-                              {isSeq && (
-                                <span className={`sr-seq-status ${r.status}`} title={r.status === 'filled' ? `Filled ${r.fired_at ? new Date(r.fired_at).toLocaleTimeString() : ''}` : r.status}>
-                                  {r.status === 'filled' ? '✓' : seqActive && r.status === 'pending' ? '●' : '○'}
-                                </span>
-                              )}
+                              {/* ── Inter-Rule Swap Actions ── */}
+                              {interActionsAfter.map((ia) => {
+                                const fromTok = findToken(ia.from_token);
+                                const toTok = findToken(ia.to_token);
+                                return (
+                                  <div className="inter-action-card" key={ia.id}>
+                                    <div className="inter-action-header">
+                                      <span className="inter-action-label">⇄ SWAP</span>
+                                      <span className="inter-action-condition">
+                                        {ia.condition === 'always' ? 'Always' :
+                                         ia.condition === 'if_previous_fired' ? 'If rule fired' :
+                                         `Every ${ia.every_n ?? 1} trades`}
+                                      </span>
+                                      <button className={`sr-toggle ${ia.enabled ? 'on' : ''}`}
+                                        disabled={activeStrategy.locked}
+                                        onClick={() => updateInterAction(activeStrategy.id, ia.id, { enabled: !ia.enabled })}>
+                                        {ia.enabled ? 'ON' : 'OFF'}
+                                      </button>
+                                      <button className="sr-delete" disabled={activeStrategy.locked}
+                                        onClick={() => deleteInterAction(activeStrategy.id, ia.id)}>×</button>
+                                    </div>
+                                    <div className="inter-action-body">
+                                      <select className="sr-token-select" value={ia.from_token}
+                                        disabled={activeStrategy.locked} title="Swap from token"
+                                        onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { from_token: e.target.value })}>
+                                        {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                      </select>
+                                      <span className="inter-action-arrow">→</span>
+                                      <select className="sr-token-select" value={ia.to_token}
+                                        disabled={activeStrategy.locked} title="Swap to token"
+                                        onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { to_token: e.target.value })}>
+                                        {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                      </select>
+                                      <select className="sr-denom-select" value={ia.amount_type}
+                                        disabled={activeStrategy.locked} title="Swap amount type"
+                                        onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { amount_type: e.target.value as InterRuleAction['amount_type'] })}>
+                                        <option value="all">All</option>
+                                        <option value="fixed">Fixed</option>
+                                        <option value="percent">%</option>
+                                      </select>
+                                      {ia.amount_type !== 'all' && (
+                                        <input className="sr-value" type="number" step="any"
+                                          value={ia.amount} disabled={activeStrategy.locked}
+                                          placeholder={ia.amount_type === 'percent' ? '%' : 'amount'}
+                                          onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { amount: e.target.value })} />
+                                      )}
+                                      <select className="sr-dep-select" value={ia.condition}
+                                        disabled={activeStrategy.locked} title="Swap condition"
+                                        onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { condition: e.target.value as InterRuleAction['condition'] })}>
+                                        <option value="always">Always</option>
+                                        <option value="if_previous_fired">If rule fired</option>
+                                        <option value="every_n_trades">Every N trades</option>
+                                      </select>
+                                      {ia.condition === 'every_n_trades' && (
+                                        <input className="sr-value" type="number" min={1} step={1}
+                                          value={ia.every_n ?? 1} disabled={activeStrategy.locked}
+                                          placeholder="N" title="Fire every N trade fills"
+                                          onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { every_n: Number(e.target.value) })} />
+                                      )}
+                                    </div>
+                                    <div className="inter-action-preview">
+                                      {fromTok?.symbol ?? '???'} → {toTok?.symbol ?? '???'}
+                                      {ia.amount_type === 'all' ? ' (all)' : ia.amount_type === 'percent' ? ` (${ia.amount}%)` : ` (${ia.amount})`}
+                                    </div>
+                                  </div>
+                                );
+                              })}
 
-                              <select
-                                className="sr-select"
-                                value={r.trigger}
-                                title="Trigger condition"
-                                onChange={(e) => updateRule(activeStrategy.id, r.id, { trigger: e.target.value as StrategyRule['trigger'] })}
-                              >
-                                {Object.entries(TRIGGER_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                              </select>
-                              <input
-                                className="sr-value"
-                                type="number"
-                                placeholder={r.trigger.startsWith('pct') ? '%' : '$'}
-                                value={r.value}
-                                title="Trigger value"
-                                onChange={(e) => updateRule(activeStrategy.id, r.id, { value: e.target.value })}
-                              />
-                              <span className="sr-arrow">→</span>
-                              <select
-                                className="sr-action"
-                                value={r.action}
-                                title="Trade action"
-                                onChange={(e) => updateRule(activeStrategy.id, r.id, { action: e.target.value as 'buy' | 'sell' })}
-                              >
-                                <option value="buy">BUY</option>
-                                <option value="sell">SELL</option>
-                              </select>
-                              <input
-                                className="sr-amount"
-                                type="number"
-                                step="0.01"
-                                placeholder="SOL"
-                                value={r.amount_sol}
-                                title="Trade amount in SOL"
-                                onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_sol: e.target.value })}
-                              />
-                              <span className="sr-unit">SOL</span>
-                              <button
-                                className={`sr-toggle ${r.enabled ? 'on' : ''}`}
-                                onClick={() => updateRule(activeStrategy.id, r.id, { enabled: !r.enabled })}
-                                title={r.enabled ? 'Disable' : 'Enable'}
-                              >{r.enabled ? 'ON' : 'OFF'}</button>
-                              <button className="sr-delete" onClick={() => deleteRule(activeStrategy.id, r.id)} title="Delete rule">×</button>
+                              {/* ── Insert buttons with connector dot showing next rule's dependency ── */}
+                              {!activeStrategy.locked && (
+                                <div className="sr-insert-bar">
+                                  {(() => {
+                                    const nextRule = activeStrategy.rules[idx + 1];
+                                    const nextDep = nextRule?.dependency ?? 'none';
+                                    const dotClass = nextDep === 'none' ? '' :
+                                      nextDep === 'prev_not_filled' ? 'dep-fork' :
+                                      nextDep === 'all_above_filled' ? 'dep-block' : 'dep-wait';
+                                    return <span className={`sr-insert-connector ${dotClass}`} title={
+                                      nextDep === 'none' ? 'Next rule is independent' :
+                                      nextDep === 'prev_filled' ? 'Next rule waits for this one to fill' :
+                                      nextDep === 'prev_not_filled' ? 'Next rule forks if this did NOT fill' :
+                                      nextDep === 'any_above_filled' ? 'Next rule waits for any above' :
+                                      'Next rule waits for ALL above'
+                                    } />;
+                                  })()}
+                                  <button className="sr-insert-btn swap"
+                                    onClick={() => insertRuleAt(activeStrategy.id, idx, 'swap')}
+                                    title="Insert a SWAP rule after this one in the sequence">
+                                    + Swap
+                                  </button>
+                                  <button className="sr-insert-btn send"
+                                    onClick={() => insertRuleAt(activeStrategy.id, idx, 'send')}
+                                    title="Insert a SEND rule after this one in the sequence">
+                                    + Send
+                                  </button>
+                                  <button className="sr-insert-btn convert"
+                                    onClick={() => addInterAction(activeStrategy.id, r.id)}
+                                    title="Insert a quick convert/swap action between rules">
+                                    ⇄ Convert
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
                       </div>
-                      <button className="strategy-add-rule-btn" onClick={() => addRule(activeStrategy.id)}>
-                        + Add Rule
-                      </button>
+                      {!activeStrategy.locked && (
+                        <div className="strategy-add-rule-bar">
+                          <button className="strategy-add-rule-btn swap" onClick={() => addRule(activeStrategy.id, 'swap')}>
+                            + Insert Swap
+                          </button>
+                          <button className="strategy-add-rule-btn send" onClick={() => addRule(activeStrategy.id, 'send')}>
+                            + Insert Send
+                          </button>
+                        </div>
+                      )}
 
                       {/* Rule firing order preview */}
                       {activeStrategy.rules.length > 0 && (
                         <div className="strategy-rule-summary">
                           <div className="strategy-section-label">
-                            {activeStrategy.seq_mode === 'sequential' ? 'Firing Order (Sequential)' : 'Rule Script Preview'}
-                            {activeStrategy.armed && <span className="armed-badge-inline">ARMED</span>}
+                            Firing Chain (Sequential)
                           </div>
-                          {activeStrategy.rules.filter((r) => r.enabled && r.value).map((r, idx) => {
-                            const symbol = activeTokenInfo?.symbol ?? shortMint(activeStrategy.token_mint);
-                            const triggerText = r.trigger === 'price_above' ? `${symbol} ≥ $${r.value}`
-                              : r.trigger === 'price_below' ? `${symbol} ≤ $${r.value}`
-                              : r.trigger === 'pct_change_up' ? `${symbol} ↑${r.value}%`
-                              : `${symbol} ↓${r.value}%`;
-                            const isSeq = activeStrategy.seq_mode === 'sequential';
+                          {activeStrategy.rules.filter((r) => r.enabled && (r.value || r.trigger === 'immediate' || r.action === 'send')).map((r, idx) => {
+                            const fromTok = r.trade_token ? findToken(r.trade_token)?.symbol : null;
+                            const toTok = r.swap_to ? findToken(r.swap_to)?.symbol : null;
+                            const watchTok = r.target_token ? findToken(r.target_token)?.symbol : null;
+                            const isSend = r.action === 'send';
+                            const dep = r.dependency ?? 'none';
+                            const walletLabel = r.wallet_from === 'funding' ? 'Funding' : r.wallet_from === 'cold' ? 'Cold' : r.wallet_from === 'treasury' ? 'Treasury' : null;
+                            const armed = r.enabled && r.locked;
+                            const slipBps = r.slippage_bps || activeStrategy.config.slippage_bps;
+                            // Format amount: "$5.00" for USD, "0.05 SOL" for SOL, "100 JUP" for token
+                            const amtMode = r.amount_mode ?? 'spend';
+                            const amtSym = amtMode === 'spend' ? (fromTok ?? '???') : (toTok ?? '???');
+                            const amtVal = r.amount_sol || '0';
+                            const amtDisplay = fromTok === 'USDC' || fromTok === 'USDT'
+                              ? `$${parseFloat(amtVal).toFixed(2)}`
+                              : `${amtVal} ${amtSym}`;
+                            const modeLabel = amtMode === 'spend' ? 'spend' : 'receive';
+                            // Trigger text: what we're WATCHING (target_token), not necessarily what we're swapping
+                            const triggerText = r.trigger === 'immediate' ? 'IMMEDIATE'
+                              : r.trigger === 'price_above' ? `${watchTok ?? '???'} ≥ $${parseFloat(r.value || '0').toFixed(2)}`
+                              : `${watchTok ?? '???'} ≤ $${parseFloat(r.value || '0').toFixed(2)}`;
+                            // Dependency label
+                            const depLabel = dep === 'none' ? 'INDEPENDENT' :
+                              dep === 'prev_filled' ? '↑ IF PREV FILLED' :
+                              dep === 'prev_not_filled' ? '⚡ FORK (prev NOT filled)' :
+                              dep === 'any_above_filled' ? '↑ IF ANY FILLED' :
+                              '↑ ONLY IF ALL FILLED';
+                            // Find inter-actions after this rule
+                            const iasAfter = activeStrategy.inter_actions.filter((ia) => ia.after_rule_id === r.id && ia.enabled);
                             return (
-                              <div className={`rule-script-line ${r.status === 'filled' ? 'filled' : ''}`} key={r.id}>
-                                <span className="script-step-num">{idx + 1}.</span>
-                                {isSeq && idx > 0 && <span className="script-wait">WAIT #{idx}</span>}
-                                <span className="script-if">IF</span> {triggerText} <span className="script-then">→ {r.action.toUpperCase()}</span> {r.amount_sol} SOL
-                                {r.status === 'filled' && <span className="script-filled"> ✓</span>}
+                              <div key={r.id}>
+                                <div className={`rule-script-line ${r.status === 'confirmed' ? 'confirmed' : r.status === 'filled' ? 'filled' : ''} ${armed ? 'armed' : 'unarmed'}`}>
+                                  <span className="script-step-num">{idx + 1}.</span>
+                                  {armed ? <span className="script-armed-dot">●</span> : <span className="script-unarmed-dot">○</span>}
+                                  {r.notify_user && <span className="script-notify" title="Notifications ON for this rule">🔔</span>}
+
+                                  {isSend ? (
+                                    <>
+                                      <span className="script-send-label">SEND</span>
+                                      <span className="script-amount">{amtDisplay}</span>
+                                      <span className="script-wallet"> {r.wallet_from || 'Trading'} → {r.wallet_to || '???'}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="script-swap-label">SWAP</span>
+                                      <span className="script-amount">{modeLabel} {amtDisplay}</span>
+                                      <span className="script-pair">{fromTok ?? '???'} → {toTok ?? '???'}</span>
+                                    </>
+                                  )}
+
+                                  {r.trigger !== 'immediate' && (
+                                    <span className="script-trigger">
+                                      <span className="script-if">IF</span> {triggerText}
+                                    </span>
+                                  )}
+                                  {r.trigger === 'immediate' && <span className="script-trigger script-immediate">NOW</span>}
+
+                                  <span className={`script-dep-label ${dep === 'prev_not_filled' ? 'fork-alt' : dep === 'none' ? 'independent' : ''}`}>
+                                    {depLabel}
+                                  </span>
+
+                                  {walletLabel && <span className="script-wallet"> 🔑{walletLabel}</span>}
+                                  <span className="script-slippage" title={`Slippage: ${slipBps} bps (${(slipBps / 100).toFixed(1)}%)`}>
+                                    {(slipBps / 100).toFixed(1)}%
+                                  </span>
+
+                                  {r.status === 'confirmed' && r.tx_signature && (
+                                    <span className="script-confirmed" title={r.tx_signature}>
+                                      ✓✓ {r.tx_signature.slice(0, 8)}…
+                                    </span>
+                                  )}
+                                  {r.status === 'confirmed' && !r.tx_signature && <span className="script-confirmed"> ✓✓</span>}
+                                  {r.status === 'filled' && <span className="script-filled"> ✓ confirming...</span>}
+                                </div>
+                                {iasAfter.map((ia) => {
+                                  const fromSym = findToken(ia.from_token)?.symbol ?? '?';
+                                  const toSym = findToken(ia.to_token)?.symbol ?? '?';
+                                  return (
+                                    <div className="rule-script-line inter-action-line" key={ia.id}>
+                                      <span className="script-step-num">⇄</span>
+                                      <span className="script-swap-label">SWAP</span> {fromSym} → {toSym}
+                                      {ia.amount_type === 'all' ? ' (all)' : ia.amount_type === 'percent' ? ` (${ia.amount}%)` : ` (${ia.amount})`}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             );
                           })}
-                          {activeStrategy.seq_mode === 'sequential' && (
-                            <div className="rule-script-line seq-note">
-                              <span className="script-loop">Each rule waits for the one above to fill before activating</span>
-                            </div>
-                          )}
+                          <div className="rule-script-line seq-note">
+                            <span className="script-loop">Each rule waits for the one above to confirm on-chain before activating (no false fires)</span>
+                          </div>
                         </div>
                       )}
                     </>
-                  )}
                 </div>
               )}
 
@@ -639,10 +1306,10 @@ export default function AutopilotPanel({
                               <input className="ladder-step-price" type="number" step="any" placeholder="price"
                                 value={step.price} title="Trigger price (USD)"
                                 onChange={(e) => updateLadderStep(activeStrategy.id, step.id, { price: e.target.value })} />
-                              <input className="ladder-step-amount" type="number" step="0.01" placeholder="SOL"
-                                value={step.amount_sol} title="Amount in SOL"
+                              <input className="ladder-step-amount" type="number" step="0.01" placeholder={activeStrategy.denomination ?? 'SOL'}
+                                value={step.amount_sol} title={`Amount in ${activeStrategy.denomination ?? 'SOL'}`}
                                 onChange={(e) => updateLadderStep(activeStrategy.id, step.id, { amount_sol: e.target.value })} />
-                              <span className="ladder-step-unit">SOL</span>
+                              <span className="ladder-step-unit">{activeStrategy.denomination ?? 'SOL'}</span>
                               <span className={`ladder-step-status ${step.status}`}>
                                 {step.status === 'filled' ? '✓' : step.status === 'active' ? '●' : step.status === 'skipped' ? '—' : '○'}
                               </span>
@@ -672,7 +1339,7 @@ export default function AutopilotPanel({
                               <div className={`rule-script-line ${step.status === 'filled' ? 'filled' : ''}`} key={step.id}>
                                 <span className="script-step-num">{idx + 1}.</span>
                                 {idx > 0 && <span className="script-wait">WAIT FOR #{idx}</span>}
-                                <span className="script-then">{step.action.toUpperCase()}</span> {step.amount_sol} SOL of {symbol}
+                                <span className="script-then">{step.action.toUpperCase()}</span> {step.amount_sol} {activeStrategy.denomination ?? 'SOL'} of {symbol}
                                 <span className="script-if"> @ ${step.price || '???'}</span>
                                 {step.status === 'filled' && <span className="script-filled"> ✓ FILLED</span>}
                               </div>
@@ -728,6 +1395,26 @@ export default function AutopilotPanel({
                       value={activeStrategy.config.slippage_bps}
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'slippage_bps', Number(e.target.value))} />
                   </div>
+                  <div className="setting-row">
+                    <span className="setting-key">Priority Fee <Tip text="Priority fee in micro-lamports for transaction landing. 0 = auto (Jupiter decides based on network conditions). Higher = faster landing, anti-MEV." /></span>
+                    <input className="setting-input" type="number" min={0} step={1000} title="Priority fee in micro-lamports (0 = auto)"
+                      value={activeStrategy.config.priority_fee_lamports ?? 0}
+                      onChange={(e) => updateStrategyConfig(activeStrategy.id, 'priority_fee_lamports', Number(e.target.value))} />
+                  </div>
+                  <div className="setting-row">
+                    <span className="setting-key">Adaptive Polling <Tip text="Speed up price checks (4x) when price is within 2% of a trigger threshold. Catches exact entry/exit points." /></span>
+                    <div className={`setting-toggle ${activeStrategy.config.adaptive_poll !== false ? 'on' : ''}`}
+                      role="switch" aria-checked={activeStrategy.config.adaptive_poll !== false ? 'true' : 'false'}
+                      title="Toggle adaptive polling"
+                      onClick={() => updateStrategyConfig(activeStrategy.id, 'adaptive_poll', !(activeStrategy.config.adaptive_poll !== false))} />
+                  </div>
+                  <div className="setting-row">
+                    <span className="setting-key">Confirm Price <Tip text="Re-check spot price after trigger fires, before submitting transaction. Skips trade if price moved outside slippage range (prevents stale fills)." /></span>
+                    <div className={`setting-toggle ${activeStrategy.config.confirm_before_trade !== false ? 'on' : ''}`}
+                      role="switch" aria-checked={activeStrategy.config.confirm_before_trade !== false ? 'true' : 'false'}
+                      title="Toggle price confirmation"
+                      onClick={() => updateStrategyConfig(activeStrategy.id, 'confirm_before_trade', !(activeStrategy.config.confirm_before_trade !== false))} />
+                  </div>
 
                   <div className="strategy-section-label">
                     Risk
@@ -756,7 +1443,7 @@ export default function AutopilotPanel({
                   <div className="setting-row">
                     <span className="setting-key">DCA</span>
                     <div className={`setting-toggle ${activeStrategy.config.dca_enabled ? 'on' : ''}`}
-                      role="switch" aria-checked={activeStrategy.config.dca_enabled} aria-label="DCA toggle" tabIndex={0}
+                      role="switch" aria-checked={activeStrategy.config.dca_enabled ? 'true' : 'false'} aria-label="DCA toggle" tabIndex={0}
                       onClick={() => updateStrategyConfig(activeStrategy.id, 'dca_enabled', !activeStrategy.config.dca_enabled)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') updateStrategyConfig(activeStrategy.id, 'dca_enabled', !activeStrategy.config.dca_enabled); }} />
                   </div>
@@ -854,65 +1541,245 @@ export default function AutopilotPanel({
         <div className="strategy-launchpad">
           <div className="launchpad-header">
             <span className="launchpad-title">Bot Launchpad</span>
-            <span className="launchpad-desc">Review all strategies before firing. Each armed strategy runs independently.</span>
+            <span className="launchpad-desc">Review and arm strategies here. This is the only place to arm/disarm. Each armed strategy runs independently.</span>
           </div>
+
+          {/* Arm confirmation dialog */}
+          {confirmArm && (() => {
+            const cs = strategies.find((s) => s.id === confirmArm.id);
+            if (!cs) return null;
+            const cTok = cs.token_mint ? findToken(cs.token_mint) : null;
+            const cRules = cs.rules.filter((r) => r.enabled && r.value);
+            return (
+              <div className="launchpad-confirm-overlay">
+                <div className="launchpad-confirm-dialog">
+                  <div className="launchpad-confirm-title">
+                    {confirmArm.action === 'arm' ? '⚡ Confirm Arm Strategy' : '🛑 Confirm Disarm'}
+                  </div>
+                  {confirmArm.action === 'arm' ? (
+                    <div className="launchpad-confirm-body">
+                      <p>You are about to arm <strong>{cs.name}</strong>.</p>
+                      {cTok && <p>Token: <strong>{cTok.symbol}</strong> ({cTok.name})</p>}
+                      <p>Rules: <strong>{cRules.length}</strong> active · Denomination: <strong>{cs.denomination ?? 'SOL'}</strong></p>
+                      <p>Max trade: <strong>{cs.config.max_trade_sol} {cs.denomination ?? 'SOL'}</strong> · Slippage: <strong>{cs.config.slippage_bps} bps</strong></p>
+                      <p>Priority Fee: <strong>{cs.config.priority_fee_lamports ? `${cs.config.priority_fee_lamports} μlamp` : 'auto'}</strong> · Adaptive Poll: <strong>{cs.config.adaptive_poll !== false ? 'ON' : 'OFF'}</strong> · Confirm Price: <strong>{cs.config.confirm_before_trade !== false ? 'ON' : 'OFF'}</strong></p>
+                      {!dryRun && executionMode === 'autopilot' && (
+                        <div className="launchpad-confirm-warning">
+                          ⚠️ <strong>LIVE TRADING</strong> — This strategy will execute real Jupiter swaps with real SOL.
+                        </div>
+                      )}
+                      {dryRun && (
+                        <div className="launchpad-confirm-info">
+                          🧪 Dry Run mode — trades will be simulated, no real SOL moves.
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="launchpad-confirm-body">
+                      <p>Disarming <strong>{cs.name}</strong>. Strategy will stop firing.</p>
+                    </div>
+                  )}
+                  <div className="launchpad-confirm-actions">
+                    <button className="launchpad-confirm-cancel" onClick={() => setConfirmArm(null)}>Cancel</button>
+                    <button className={`launchpad-confirm-ok ${confirmArm.action === 'arm' && !dryRun ? 'danger' : ''}`}
+                      onClick={() => {
+                        updateStrategy(confirmArm.id, { armed: confirmArm.action === 'arm' });
+                        setConfirmArm(null);
+                      }}>
+                      {confirmArm.action === 'arm' ? (dryRun ? 'ARM (Dry Run)' : 'ARM — CONFIRM') : 'DISARM'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="launchpad-grid">
             {strategies.map((s) => {
-              const tok = s.token_mint ? findToken(s.token_mint) : null;
-              const tokPrice = s.token_mint ? prices[s.token_mint]?.price ?? 0 : 0;
-              const enabledRules = s.rules.filter((r) => r.enabled && r.value);
-              const ready = s.armed && !!s.token_mint && enabledRules.length > 0;
+              const enabledRules = s.rules.filter((r) => r.enabled);
+              const armedRules = s.rules.filter((r) => r.enabled && r.locked);
+              const ready = armedRules.length > 0 && s.locked;
+              const ladderActive = s.ladder_mode !== 'off' && s.ladder.length > 0;
+
+              // Wallet balance warnings: check if armed rules' amounts exceed known balances
+              const balanceWarnings: string[] = [];
+              if (walletBalances && armedRules.length > 0) {
+                // Sum SOL needed per wallet
+                const walletNeeds: Record<string, number> = {};
+                for (const r of armedRules) {
+                  const wKey = r.wallet_from || 'trading';
+                  const amt = parseFloat(r.amount_sol) || 0;
+                  if (amt > 0 && (r.denomination === 'SOL' || !r.denomination)) {
+                    walletNeeds[wKey] = (walletNeeds[wKey] || 0) + amt;
+                  }
+                }
+                for (const [wKey, needed] of Object.entries(walletNeeds)) {
+                  const bal = walletBalances[wKey] ?? walletBalances['trading'];
+                  if (bal !== undefined && needed > bal) {
+                    balanceWarnings.push(`${wKey === 'trading' ? 'Trading' : wKey.charAt(0).toUpperCase() + wKey.slice(1)} wallet needs ${needed.toFixed(4)} SOL but has ${bal.toFixed(4)}`);
+                  }
+                }
+              }
+
+              // Check for rules with incomplete config
+              const incompleteRules = armedRules.filter((r) => {
+                if (r.action === 'swap' && (!r.trade_token || !r.swap_to)) return true;
+                if (r.action === 'send' && (!r.trade_token || !r.wallet_to)) return true;
+                if (r.action === 'swap' && r.trigger !== 'immediate' && !r.value) return true;
+                return false;
+              });
               return (
                 <div className={`launchpad-card ${ready ? 'ready' : ''} ${s.armed ? 'armed' : ''}`} key={s.id}>
                   <div className="launchpad-card-header">
                     <span className="launchpad-slot-num">{s.id}</span>
                     <span className="launchpad-card-name">{s.name}</span>
                     {s.armed && <span className="launchpad-armed-badge">ARMED</span>}
+                    {!s.armed && ready && <span className="launchpad-ready-badge">READY</span>}
                   </div>
                   <div className="launchpad-card-body">
+
+                    {/* Wallet */}
                     <div className="launchpad-row">
-                      <span className="launchpad-label">Token</span>
-                      <span className="launchpad-value">{tok ? `${tok.symbol} ($${tokPrice < 0.01 ? tokPrice.toFixed(6) : tokPrice.toFixed(2)})` : '—'}</span>
+                      <span className="launchpad-label">Wallet</span>
+                      <span className="launchpad-value launchpad-wallet" title={s.wallet_address || 'Default trading wallet'}>
+                        🔒 {s.wallet_address ? `${s.wallet_address.slice(0, 6)}..${s.wallet_address.slice(-4)}` : 'Trading Wallet'}
+                      </span>
+                    </div>
+
+                    {/* Separator */}
+                    <div className="launchpad-divider" />
+
+                    {/* Rules breakdown */}
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Mode</span>
+                      <span className="launchpad-value">Sequential →</span>
                     </div>
                     <div className="launchpad-row">
                       <span className="launchpad-label">Rules</span>
-                      <span className="launchpad-value">{enabledRules.length} active</span>
+                      <span className="launchpad-value">{armedRules.length} armed / {enabledRules.length} on / {s.rules.length} total</span>
                     </div>
+                    {ladderActive && (
+                      <div className="launchpad-row">
+                        <span className="launchpad-label">Ladder</span>
+                        <span className="launchpad-value">{s.ladder.length} steps · {s.ladder_mode === 'loop' ? '⟳ Loop' : '→ Once'}</span>
+                      </div>
+                    )}
+
+                    {/* Rules detail list */}
+                    {armedRules.length > 0 && (
+                      <div className="launchpad-rules-preview">
+                        {armedRules.slice(0, 4).map((r, idx) => {
+                          const isSwap = r.action === 'swap';
+                          const rPayTok = r.trade_token ? findToken(r.trade_token)?.symbol : null;
+                          const rSwapTok = r.swap_to ? findToken(r.swap_to)?.symbol : null;
+                          const triggerLabel = rPayTok ?? 'Token';
+                          const triggerText = isSwap
+                            ? `${rPayTok ?? '???'} → ${rSwapTok ?? '???'}`
+                            : r.trigger === 'price_above' ? `${triggerLabel} ≥ $${r.value}`
+                            : `${triggerLabel} ≤ $${r.value}`;
+                          return (
+                            <div className="launchpad-rule-line" key={r.id}>
+                              <span className="launchpad-rule-num">{idx + 1}.</span>
+                              <span className={`launchpad-rule-action ${r.action}`}>{r.action.toUpperCase()}</span>
+                              {triggerText} → {r.amount_sol} {r.denomination ?? s.denomination ?? 'SOL'}
+                            </div>
+                          );
+                        })}
+                        {armedRules.length > 4 && (
+                          <div className="launchpad-rule-line more">+{armedRules.length - 4} more rules</div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Separator */}
+                    <div className="launchpad-divider" />
+
+                    {/* Config summary */}
                     <div className="launchpad-row">
                       <span className="launchpad-label">Max Trade</span>
-                      <span className="launchpad-value">{s.config.max_trade_sol} SOL</span>
+                      <span className="launchpad-value">{s.config.max_trade_sol} {s.denomination ?? 'SOL'}</span>
                     </div>
                     <div className="launchpad-row">
                       <span className="launchpad-label">Slippage</span>
                       <span className="launchpad-value">{s.config.slippage_bps} bps</span>
                     </div>
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Priority Fee</span>
+                      <span className="launchpad-value">{s.config.priority_fee_lamports ? `${s.config.priority_fee_lamports} μlamp` : 'auto'}</span>
+                    </div>
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Adaptive Poll</span>
+                      <span className="launchpad-value">{s.config.adaptive_poll !== false ? '⚡ ON' : 'OFF'}</span>
+                    </div>
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Confirm Price</span>
+                      <span className="launchpad-value">{s.config.confirm_before_trade !== false ? '✓ ON' : 'OFF'}</span>
+                    </div>
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Max Positions</span>
+                      <span className="launchpad-value">{s.config.max_positions}</span>
+                    </div>
                     {s.config.stop_loss_pct > 0 && (
                       <div className="launchpad-row">
                         <span className="launchpad-label">Stop Loss</span>
-                        <span className="launchpad-value">{s.config.stop_loss_pct}%</span>
+                        <span className="launchpad-value risk-red">{s.config.stop_loss_pct}%</span>
                       </div>
                     )}
                     {s.config.take_profit_pct > 0 && (
                       <div className="launchpad-row">
                         <span className="launchpad-label">Take Profit</span>
-                        <span className="launchpad-value">{s.config.take_profit_pct}%</span>
+                        <span className="launchpad-value risk-green">{s.config.take_profit_pct}%</span>
+                      </div>
+                    )}
+                    {s.config.trailing_stop_pct > 0 && (
+                      <div className="launchpad-row">
+                        <span className="launchpad-label">Trailing Stop</span>
+                        <span className="launchpad-value">{s.config.trailing_stop_pct}%</span>
+                      </div>
+                    )}
+                    {s.config.dca_enabled && (
+                      <div className="launchpad-row">
+                        <span className="launchpad-label">DCA</span>
+                        <span className="launchpad-value">{s.config.dca_amount_sol} SOL / {s.config.dca_interval_min}m</span>
                       </div>
                     )}
                   </div>
                   <div className="launchpad-card-footer">
-                    {!ready && <span className="launchpad-status not-ready">Not Ready</span>}
-                    {ready && (
+                    {/* Balance warnings */}
+                    {balanceWarnings.length > 0 && (
+                      <div className="launchpad-warnings">
+                        {balanceWarnings.map((w, wi) => (
+                          <div className="launchpad-warning-line" key={wi}>⚠️ {w}</div>
+                        ))}
+                      </div>
+                    )}
+                    {/* Incomplete rule warnings */}
+                    {incompleteRules.length > 0 && (
+                      <div className="launchpad-warnings">
+                        <div className="launchpad-warning-line">⚠️ {incompleteRules.length} armed rule(s) have incomplete config (missing token/destination/trigger)</div>
+                      </div>
+                    )}
+                    {!ready && (
+                      <span className="launchpad-status not-ready">
+                        {!s.rules.filter((r) => r.enabled).length ? 'No enabled rules' : !armedRules.length ? 'No armed rules (ON + LOCK)' : !s.locked ? '🔓 Strategy not locked' : ''}
+                      </span>
+                    )}
+                    {ready && !s.armed && (
                       <span className="launchpad-status ready">
-                        <span className="status-dot green" /> Ready to Fire
+                        <span className="status-dot green" /> 🔒 Locked &amp; Ready
+                      </span>
+                    )}
+                    {ready && s.armed && (
+                      <span className="launchpad-status armed-live">
+                        <span className="status-dot green pulse" /> {dryRun ? 'Armed · Dry Run' : 'Armed · LIVE'}
                       </span>
                     )}
                     <button
-                      className={`strategy-arm-btn ${s.armed ? 'armed' : ''}`}
-                      onClick={() => updateStrategy(s.id, { armed: !s.armed })}
-                      disabled={!s.token_mint || s.rules.length === 0}
+                      className={`launchpad-arm-btn ${s.armed ? 'armed' : ''}`}
+                      onClick={() => setConfirmArm({ id: s.id, action: s.armed ? 'disarm' : 'arm' })}
+                      disabled={!ready}
                     >
-                      {s.armed ? 'DISARM' : 'ARM'}
+                      {s.armed ? '🛑 DISARM' : '⚡ ARM'}
                     </button>
                   </div>
                 </div>
@@ -924,7 +1791,7 @@ export default function AutopilotPanel({
             <div className="launchpad-summary">
               {armedCount} of {strategies.length} strategies armed ·
               Mode: <strong>{executionMode}</strong> ·
-              {dryRun ? ' Dry Run' : ' LIVE TRADES'}
+              {dryRun ? ' 🧪 Dry Run' : ' 🔴 LIVE TRADES'}
             </div>
           </div>
         </div>

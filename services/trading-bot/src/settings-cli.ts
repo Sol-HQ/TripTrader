@@ -42,7 +42,7 @@ function printPlanTable(title: string, plans: Record<string, { planName: string;
 
 function printApiLimitsDashboard(settings: BotSettings) {
   const hp = HELIUS_PLANS[settings.heliusPlan] ?? HELIUS_PLANS.developer;
-  const jp = JUPITER_PLANS[settings.jupiterPlan] ?? JUPITER_PLANS.basic;
+  const jp = JUPITER_PLANS[settings.jupiterPlan] ?? JUPITER_PLANS.free;
   const sp = SUPABASE_PLANS[settings.supabasePlan] ?? SUPABASE_PLANS.free;
 
   console.log('\n╔══════════════════════════════════════════════════════════════╗');

@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 
 interface Props {
   inputMint?: string;
   outputMint?: string;
+  activeWalletType?: 'trading' | 'funding' | 'browser' | null;
 }
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -21,14 +22,20 @@ declare global {
   }
 }
 
-export default function JupiterTerminal({ inputMint, outputMint }: Props) {
+export default function JupiterTerminal({ inputMint, outputMint, activeWalletType }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scriptLoaded = useRef(false);
   const initialized = useRef(false);
+  const [jupLoaded, setJupLoaded] = useState(false);
+
+  const isServerWallet = activeWalletType === 'trading' || activeWalletType === 'funding';
+  const isBrowserWallet = activeWalletType === 'browser';
+  const isDisconnected = !activeWalletType;
 
   const initJupiter = useCallback(() => {
     if (!window.Jupiter || !containerRef.current || initialized.current) return;
     initialized.current = true;
+    setJupLoaded(true);
 
     window.Jupiter.init({
       displayMode: 'integrated',
@@ -40,7 +47,9 @@ export default function JupiterTerminal({ inputMint, outputMint }: Props) {
         fixedInputMint: false,
         fixedOutputMint: false,
       },
-      enableWalletPassthrough: true,
+      // In browser mode, Jupiter's built-in wallet adapter handles connect/sign.
+      // In server mode, we disable passthrough — swaps route through /api/trade/execute.
+      enableWalletPassthrough: isBrowserWallet,
       strictTokenList: false,
       defaultExplorer: 'Solscan',
       onSuccess: ({ txid }: { txid: string }) => {
@@ -50,11 +59,10 @@ export default function JupiterTerminal({ inputMint, outputMint }: Props) {
         console.warn('[KnighTrader] Jupiter swap error:', error);
       },
     });
-  }, [inputMint, outputMint]);
+  }, [inputMint, outputMint, isBrowserWallet]);
 
   useEffect(() => {
     if (scriptLoaded.current) {
-      // Script already loaded from previous mount — just re-init
       if (window.Jupiter) {
         initialized.current = false;
         initJupiter();
@@ -62,7 +70,6 @@ export default function JupiterTerminal({ inputMint, outputMint }: Props) {
       return;
     }
 
-    // Load Jupiter CDN script
     const existingScript = document.querySelector(`script[src="${JUPITER_CDN}"]`);
     if (existingScript) {
       scriptLoaded.current = true;
@@ -83,7 +90,6 @@ export default function JupiterTerminal({ inputMint, outputMint }: Props) {
     document.head.appendChild(script);
 
     return () => {
-      // Don't remove script on unmount — it's cached
       if (window.Jupiter?.close) {
         try { window.Jupiter.close(); } catch { /* ignore */ }
       }
@@ -99,8 +105,31 @@ export default function JupiterTerminal({ inputMint, outputMint }: Props) {
           <path d="M8 12h8M12 8l4 4-4 4" />
         </svg>
         Jupiter Swap
+        {activeWalletType && (
+          <span className={`jup-wallet-badge ${isServerWallet ? 'server' : 'browser'}`}>
+            {isServerWallet ? `⚙ ${activeWalletType}` : '🌐 browser'}
+          </span>
+        )}
       </div>
-      <div className="jupiter-terminal-frame" ref={containerRef}>
+
+      {/* Wallet mode indicators */}
+      {isServerWallet && (
+        <div className="jupiter-wallet-notice server">
+          ⚙ Server-signed mode — swaps execute via internal {activeWalletType} wallet (bot-signed)
+        </div>
+      )}
+      {isBrowserWallet && !jupLoaded && (
+        <div className="jupiter-wallet-notice browser">
+          🌐 Connect your browser wallet (Phantom/Backpack) below to swap
+        </div>
+      )}
+      {isDisconnected && (
+        <div className="jupiter-wallet-notice disconnected">
+          Select a wallet above (Trading/Funding/Browser) to enable swaps
+        </div>
+      )}
+
+      <div className={`jupiter-terminal-frame ${isDisconnected ? 'jup-disabled' : ''}`} ref={containerRef}>
         <div id="jupiter-swap-container" className="jupiter-swap-container" />
       </div>
     </div>

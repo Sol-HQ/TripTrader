@@ -79,47 +79,57 @@ export const HELIUS_PLANS: Record<string, HeliusPlanLimits> = {
 };
 
 // ── Jupiter Developer Platform ──────────────────────────────────
+// Source: https://developers.jup.ag/docs/portal/rate-limits (April 2026)
+// All endpoints share one bucket per account (not per key).
 
 export interface JupiterPlanLimits {
   planName: string;
   priceUsd: number;
   rps: number;                       // all endpoints share this bucket
+  rpm: number;                       // requests per minute (60s sliding window)
   windowSeconds: number;             // sliding window
-  ultraSwapBaseQuota: number;        // /execute base quota per 10s window
   priceCacheTtlMs: number;          // Price V3 caches for 15s, no point spamming
 }
 
 export const JUPITER_PLANS: Record<string, JupiterPlanLimits> = {
-  basic: {
-    planName: 'Basic (Free)',
+  keyless: {
+    planName: 'Keyless',
+    priceUsd: 0,
+    rps: 0.5,
+    rpm: 30,
+    windowSeconds: 60,
+    priceCacheTtlMs: 15_000,
+  },
+  free: {
+    planName: 'Free',
     priceUsd: 0,
     rps: 1,
+    rpm: 60,
     windowSeconds: 60,
-    ultraSwapBaseQuota: 50,
     priceCacheTtlMs: 15_000,
   },
-  pro1: {
-    planName: 'Pro I',
-    priceUsd: 200,
+  developer: {
+    planName: 'Developer',
+    priceUsd: 49,
     rps: 10,
+    rpm: 600,
     windowSeconds: 60,
-    ultraSwapBaseQuota: 50,
     priceCacheTtlMs: 15_000,
   },
-  pro2: {
-    planName: 'Pro II',
-    priceUsd: 1_000,
+  launch: {
+    planName: 'Launch',
+    priceUsd: 249,
     rps: 50,
+    rpm: 3_000,
     windowSeconds: 60,
-    ultraSwapBaseQuota: 50,
     priceCacheTtlMs: 15_000,
   },
-  pro3: {
-    planName: 'Pro III',
-    priceUsd: 2_000,
-    rps: 100,
+  pro: {
+    planName: 'Pro',
+    priceUsd: 499,
+    rps: 150,
+    rpm: 9_000,
     windowSeconds: 60,
-    ultraSwapBaseQuota: 50,
     priceCacheTtlMs: 15_000,
   },
 };

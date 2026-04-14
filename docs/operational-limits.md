@@ -53,19 +53,31 @@
 
 ---
 
-## Jupiter (Basic Free — $0/mo)
+## Jupiter Developer Platform (Free — $0/mo)
 
-| Resource | Limit |
-|----------|-------|
-| RPS | 1 |
-| Price V3 cache TTL | 15s (server-side) |
-| Ultra Swap /execute | 50 per 10s window |
+| Plan | Price | RPS | RPM |
+|------|-------|-----|-----|
+| Keyless (no API key) | $0 | 0.5 | 30 |
+| **Free (with API key)** | **$0** | **1** | **60** |
+| Developer | $49/mo | 10 | 600 |
+| Launch | $249/mo | 50 | 3,000 |
+| Pro | $499/mo | 150 | 9,000 |
 
 **Safe operating rules:**
 - Price V3 caches for 15s — polling faster than 15s wastes RPS
-- Free tier = 1 RPS, shared across all endpoints
-- For swaps: use Jupiter Ultra (separate from Price API)
+- Free tier = 1 RPS, shared across ALL endpoints (quote, price, swap, token)
+- Always send `x-api-key` header — keyless is 0.5 RPS, free-with-key is 1 RPS
 - No monthly credit system — purely RPS-based
+- All traffic tracked on https://developers.jup.ag/portal for analytics
+
+**Jupiter APIs available:**
+- Swap API — instant token swaps, quote + swap transaction building
+- Price API V3 — real-time token prices (15s cache)
+- Token API — token list, metadata, new/all tokens
+- Trigger API V2 — limit orders, TP/SL (OCO), conditional chains (OTOCO), off-chain private orders
+- Recurring API — DCA and value-averaging strategies
+- Portfolio API — wallet portfolio tracking
+- Perpetuals API — leveraged trading
 
 ---
 

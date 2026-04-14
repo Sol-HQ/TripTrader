@@ -13,7 +13,7 @@ import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
-import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule } from '@/lib/ruleEvaluator';
+import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import { KNOWN_TOKENS, findToken, shortMint, type TokenInfo } from '@/lib/tokens';
 
@@ -78,28 +78,35 @@ export default function TerminalPage() {
 
   // Previous price for rule evaluation
   const prevPriceRef = useRef<number>(0);
+  // Running min/max between ticks — catches wicks that cross thresholds between poll intervals
+  const tickLowRef = useRef<number>(Infinity);
+  const tickHighRef = useRef<number>(-Infinity);
 
   // Strategies from AutopilotPanel (lifted for WalletPanel cross-reference)
   const [liftedStrategies, setLiftedStrategies] = useState<StrategySlot[]>([]);
 
+  // Active wallet for manual trades (trading / funding / browser / null = disconnected)
+  const [activeWalletType, setActiveWalletType] = useState<'trading' | 'funding' | 'browser' | null>('trading');
+
   // Resizable bottom panel
   const [bottomHeight, setBottomHeight] = useState(320);
-  const isDraggingRef = useRef(false);
+  const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef(0);
   const startHeightRef = useRef(320);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
-      if (!isDraggingRef.current) return;
+      if (!startYRef.current) return;
       const delta = startYRef.current - e.clientY;
       const next = Math.max(180, Math.min(window.innerHeight - 200, startHeightRef.current + delta));
       setBottomHeight(next);
     };
     const handleMouseUp = () => {
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
+      if (startYRef.current) {
+        startYRef.current = 0;
+        setIsDragging(false);
         document.body.style.cursor = '';
-        document.body.style.userSelect = '';
+        document.body.classList.remove('is-resizing');
       }
     };
     window.addEventListener('mousemove', handleMouseMove);
@@ -111,11 +118,11 @@ export default function TerminalPage() {
   }, []);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
-    isDraggingRef.current = true;
+    setIsDragging(true);
     startYRef.current = e.clientY;
     startHeightRef.current = bottomHeight;
     document.body.style.cursor = 'row-resize';
-    document.body.style.userSelect = 'none';
+    document.body.classList.add('is-resizing');
   }, [bottomHeight]);
 
   // Refs for rules/settings so the SSE callback always reads the latest values
@@ -186,18 +193,75 @@ export default function TerminalPage() {
     requestNotificationPermission();
   }, []);
 
+  // Adaptive polling: track whether we're in fast mode
+  const fastModeRef = useRef(false);
+  const fastModeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * Check if current price is within 2% of any armed strategy trigger threshold.
+   * If so, activate fast polling (250ms) for 10 seconds, then recheck.
+   */
+  const checkAdaptivePoll = useCallback((price: number) => {
+    const strats = strategiesRef.current.filter(
+      (s) => s.armed && s.enabled && s.token_mint === activeMint && s.config?.adaptive_poll !== false
+    );
+    let nearTrigger = false;
+    for (const strat of strats) {
+      for (const rule of strat.rules) {
+        if (!rule.enabled || rule.status === 'filled') continue;
+        const threshold = parseFloat(rule.value);
+        if (!threshold || threshold <= 0) continue;
+        const pctAway = Math.abs(price - threshold) / threshold;
+        if (pctAway <= 0.02) { // within 2%
+          nearTrigger = true;
+          break;
+        }
+      }
+      if (nearTrigger) break;
+    }
+    return nearTrigger;
+  }, [activeMint]);
+
   useEffect(() => {
     if (!activeMint) return;
     setIsLive(false);
 
-    const es = new EventSource(`/api/chart/stream?mint=${encodeURIComponent(activeMint)}`);
+    let currentFast = false;
+    let es = new EventSource(`/api/chart/stream?mint=${encodeURIComponent(activeMint)}`);
 
-    es.onmessage = (ev) => {
+    const reconnectFast = (shouldBeFast: boolean) => {
+      if (shouldBeFast === currentFast) return;
+      currentFast = shouldBeFast;
+      fastModeRef.current = shouldBeFast;
+      es.close();
+      const url = `/api/chart/stream?mint=${encodeURIComponent(activeMint)}${shouldBeFast ? '&fast=true' : ''}`;
+      es = new EventSource(url);
+      es.onmessage = handleMessage;
+      es.onerror = handleError;
+      if (shouldBeFast) {
+        addLog('stream', `⚡ Adaptive: fast polling activated (price near trigger)`);
+        // Auto-downgrade after 15 seconds to avoid excessive API calls
+        if (fastModeTimerRef.current) clearTimeout(fastModeTimerRef.current);
+        fastModeTimerRef.current = setTimeout(() => reconnectFast(false), 15_000);
+      } else {
+        addLog('stream', `Normal polling resumed`);
+      }
+    };
+
+    const handleMessage = (ev: MessageEvent) => {
       try {
         const tick = JSON.parse(ev.data) as { price: number; change24h: number | null; ts: number };
         setIsLive(true);
         const prevPrice = prevPriceRef.current;
+        // Track running min/max for wick detection, then reset after evaluation
+        tickLowRef.current = Math.min(tickLowRef.current, tick.price);
+        tickHighRef.current = Math.max(tickHighRef.current, tick.price);
+        const tickLow = tickLowRef.current;
+        const tickHigh = tickHighRef.current;
         prevPriceRef.current = tick.price;
+        // Reset running min/max for next interval
+        tickLowRef.current = tick.price;
+        tickHighRef.current = tick.price;
 
         setPrices((prev) => ({
           ...prev,
@@ -214,6 +278,8 @@ export default function TerminalPage() {
           {
             currentPrice: tick.price,
             previousPrice: prevPrice,
+            tickLow,
+            tickHigh,
             dryRun: settingsRef.current?.dry_run ?? true,
             executionMode: settingsRef.current?.execution_mode ?? 'observe',
             addLog,
@@ -296,11 +362,16 @@ export default function TerminalPage() {
             evaluateStrategyRules({
               currentPrice: tick.price,
               previousPrice: prevPriceRef.current,
+              tickLow,
+              tickHigh,
               tokenMint: activeMint,
               tokenSymbol: activeToken.symbol,
               dryRun: settingsRef.current?.dry_run ?? true,
-              seqMode: strat.seq_mode ?? 'parallel',
+              seqMode: 'sequential',
               strategyName: strat.name,
+              slippageBps: strat.config?.slippage_bps ?? 50,
+              priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
+              confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
               rules: strat.rules.map((r) => ({
                 id: r.id,
                 trigger: r.trigger,
@@ -309,6 +380,12 @@ export default function TerminalPage() {
                 amount_sol: r.amount_sol,
                 enabled: r.enabled,
                 status: r.status ?? 'pending',
+                slippage_bps: r.slippage_bps ?? 0,
+                dependency: r.dependency ?? 'none',
+                wallet_from: r.wallet_from,
+                wallet_to: r.wallet_to,
+                trade_token: r.trade_token,
+                swap_to: r.swap_to,
               })),
               addLog,
               addBotLog: (level, source, message) => {
@@ -317,13 +394,18 @@ export default function TerminalPage() {
                   { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
                 ]);
               },
-              onRuleFilled: (ruleId) => {
+              onRuleFilled: (result: RuleFilledResult) => {
                 setLiftedStrategies((prev) => prev.map((s) => {
                   if (s.id !== strat.id) return s;
                   return {
                     ...s,
                     rules: s.rules.map((r) =>
-                      r.id === ruleId ? { ...r, status: 'filled' as const, fired_at: Date.now() } : r
+                      r.id === result.ruleId ? {
+                        ...r,
+                        status: (result.status === 'simulated' ? 'filled' : result.status === 'failed' ? r.status : result.status) as typeof r.status,
+                        fired_at: Date.now(),
+                        tx_signature: result.tx_signature ?? r.tx_signature,
+                      } : r
                     ),
                   };
                 }));
@@ -332,20 +414,30 @@ export default function TerminalPage() {
             });
           }
         }
+
+        // ── Adaptive polling: check proximity to trigger thresholds ──
+        const nearTrigger = checkAdaptivePoll(tick.price);
+        if (nearTrigger && !currentFast) {
+          reconnectFast(true);
+        }
       } catch { /* malformed event, skip */ }
     };
 
-    es.onerror = () => {
+    const handleError = () => {
       setIsLive(false);
     };
+
+    es.onmessage = handleMessage;
+    es.onerror = handleError;
 
     addLog('stream', `Jupiter price stream → ${activeToken.symbol}`);
 
     return () => {
       es.close();
       setIsLive(false);
+      if (fastModeTimerRef.current) clearTimeout(fastModeTimerRef.current);
     };
-  }, [activeMint, addLog, activeToken.symbol]);
+  }, [activeMint, addLog, activeToken.symbol, checkAdaptivePoll]);
 
   /* ─── Realtime subscription for incidents/alerts ──── */
 
@@ -498,6 +590,32 @@ export default function TerminalPage() {
             <span className={`status-dot ${settings?.execution_mode === 'autopilot' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
             {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Dry Run' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'ALERTING' : 'OBSERVING'}
           </span>
+          {liftedStrategies.filter(s => s.armed && s.enabled).length > 0 && (
+            <span className="status-label armed-count">
+              <span className="status-dot yellow" />
+              {liftedStrategies.filter(s => s.armed && s.enabled).length} armed
+            </span>
+          )}
+        </div>
+
+        {/* ── Wallet Selector (manual trading target) ── */}
+        <div className="header-wallet-selector">
+          <span className={`header-wallet-dot ${activeWalletType ? 'connected' : 'disconnected'}`} />
+          <button className={`header-wallet-btn ${activeWalletType === 'trading' ? 'active' : ''}`}
+            onClick={() => setActiveWalletType(activeWalletType === 'trading' ? null : 'trading')}
+            title="Use server-side trading wallet for manual trades">
+            Trading
+          </button>
+          <button className={`header-wallet-btn ${activeWalletType === 'funding' ? 'active' : ''}`}
+            onClick={() => setActiveWalletType(activeWalletType === 'funding' ? null : 'funding')}
+            title="Use server-side funding wallet for transfers">
+            Funding
+          </button>
+          <button className={`header-wallet-btn ${activeWalletType === 'browser' ? 'active' : ''}`}
+            onClick={() => setActiveWalletType(activeWalletType === 'browser' ? null : 'browser')}
+            title="Connect browser wallet (Phantom/Backpack) for manual trades">
+            Browser
+          </button>
         </div>
       </header>
 
@@ -661,7 +779,10 @@ export default function TerminalPage() {
           {/* ── Trade Tab ── */}
           {sidebarTab === 'trade' && (
             <>
-              <JupiterTerminal inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} />
+              <div className="jupiter-mainnet-banner">
+                ⚠ Jupiter swaps are mainnet-only — devnet tokens cannot be swapped here
+              </div>
+              <JupiterTerminal inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} activeWalletType={activeWalletType} />
               <div className="sidebar-trade-divider" />
               <OrderPanel
                 dryRun={settings?.dry_run ?? true}
@@ -681,7 +802,7 @@ export default function TerminalPage() {
 
       {/* ── Resize Handle ───────────────────── */}
       <div
-        className={`resize-handle ${isDraggingRef.current ? 'dragging' : ''}`}
+        className={`resize-handle ${isDragging ? 'dragging' : ''}`}
         onMouseDown={handleResizeStart}
         title="Drag to resize"
       />

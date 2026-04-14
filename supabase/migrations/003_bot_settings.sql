@@ -14,7 +14,7 @@ insert into bot_settings (key, value) values
   -- Plan selections (keys into the plans.ts lookup tables)
   ('helius_plan',       '"developer"'),
   ('birdeye_plan',      '"standard"'),
-  ('jupiter_plan',      '"basic"'),
+  ('jupiter_plan',      '"free"'),
   ('supabase_plan',     '"free"'),
 
   -- User-set RPS caps (null = use plan default)
