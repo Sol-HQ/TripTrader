@@ -423,6 +423,9 @@ export async function projectChat(
 
   const toolsUsed: string[] = [];
 
+  console.log(`[project-agent] Query: "${message.slice(0, 80)}..."`);
+  const t0 = Date.now();
+
   let response = await client.chat.completions.create({
     model: projectModel,
     messages,
@@ -432,6 +435,7 @@ export async function projectChat(
     max_tokens: 2048,
   });
 
+  console.log(`[project-agent] Initial Groq call: ${Date.now() - t0}ms`);
   let assistantMessage = response.choices[0]?.message;
 
   // Tool call loop (max 5 rounds)
@@ -444,7 +448,9 @@ export async function projectChat(
       const fn = tc.function;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(fn.arguments || '{}'); } catch { /* empty */ }
+      const tTool = Date.now();
       const result = executeTool(fn.name, args);
+      console.log(`[project-agent] Tool ${fn.name}(${fn.arguments?.slice(0, 60)}) → ${Date.now() - tTool}ms, ${result.length} chars`);
       toolsUsed.push(`${fn.name}(${fn.arguments})`);
       messages.push({
         role: 'tool',
@@ -453,6 +459,7 @@ export async function projectChat(
       });
     }
 
+    const tRound = Date.now();
     response = await client.chat.completions.create({
       model: projectModel,
       messages,
@@ -462,18 +469,21 @@ export async function projectChat(
       max_tokens: 2048,
     });
 
+    console.log(`[project-agent] Round ${rounds} Groq call: ${Date.now() - tRound}ms`);
     assistantMessage = response.choices[0]?.message;
   }
 
   // If the model still wants tool calls but we hit the round limit,
   // or if content is empty, force a final text-only completion.
   if (!assistantMessage?.content && messages.length > 2) {
+    console.log(`[project-agent] No content after ${rounds} rounds, forcing summary...`);
     // Push whatever the last assistant message was (may have tool_calls with null content)
     if (assistantMessage) messages.push(assistantMessage);
     messages.push({
       role: 'user',
       content: 'Now summarize your findings in a clear answer based on the tool results above.',
     });
+    const tFinal = Date.now();
     response = await client.chat.completions.create({
       model: projectModel,
       messages,
@@ -481,8 +491,11 @@ export async function projectChat(
       max_tokens: 2048,
       // No tools — forces a text response
     });
+    console.log(`[project-agent] Forced summary: ${Date.now() - tFinal}ms`);
     assistantMessage = response.choices[0]?.message;
   }
+
+  console.log(`[project-agent] Total: ${Date.now() - t0}ms, ${rounds} tool rounds, answer: ${(assistantMessage?.content?.length ?? 0)} chars`);
 
   return {
     content: assistantMessage?.content ?? 'No response.',

@@ -37,7 +37,7 @@ export function getInference(): InferenceConfig {
       provider: 'groq',
       systemModel: process.env.SYSTEM_MODEL ?? 'llama-3.3-70b-versatile',
       projectModel: process.env.PROJECT_MODEL ?? 'llama-3.3-70b-versatile',
-      timeoutMs: 30_000,
+      timeoutMs: 90_000,
     };
   } else {
     const ollamaBase = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
@@ -50,7 +50,7 @@ export function getInference(): InferenceConfig {
       provider: 'ollama',
       systemModel: process.env.SYSTEM_MODEL ?? 'qwen2.5:7b',
       projectModel: process.env.PROJECT_MODEL ?? 'qwen2.5:7b',
-      timeoutMs: 120_000,
+      timeoutMs: 180_000,
     };
   }
 
