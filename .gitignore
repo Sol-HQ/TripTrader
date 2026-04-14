@@ -11,3 +11,4 @@ coverage
 *.tsbuildinfo
 .DS_Store
 *-secrets-*.zip
+docs/TEO-SECRETS-TRANSFER.md

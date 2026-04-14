@@ -19,6 +19,15 @@ import crypto from 'node:crypto';
 import { systemChat } from './agents/system-agent.js';
 import { projectChat } from './agents/project-agent.js';
 
+/* ─── Crash protection ──────────────────────────── */
+process.on('uncaughtException', (err) => {
+  console.error('[FATAL] Uncaught exception:', err.message);
+  console.error(err.stack);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[FATAL] Unhandled rejection:', reason);
+});
+
 const app = express();
 const PORT = parseInt(process.env.AGENT_GATEWAY_PORT ?? '4400', 10);
 const API_KEY = process.env.AGENT_GATEWAY_KEY ?? '';
@@ -115,12 +124,12 @@ app.post('/api/system', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    // 120s timeout for Ollama inference
+    // 300s timeout for Ollama inference (14b model on 4-core CPU is slow)
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
-        res.status(504).json({ error: 'Agent response timed out (120s). Model may be cold — call POST /api/warm first.', agent: 'system' });
+        res.status(504).json({ error: 'Agent response timed out (300s). Model may be cold — call POST /api/warm first.', agent: 'system' });
       }
-    }, 120_000);
+    }, 300_000);
     const result = await systemChat(message, history ?? []);
     clearTimeout(timeout);
     if (!res.headersSent) res.json(result);
@@ -141,12 +150,12 @@ app.post('/api/project', async (req, res) => {
       res.status(400).json({ error: 'message required' });
       return;
     }
-    // 120s timeout for Ollama inference
+    // 300s timeout for Ollama inference (14b model on 4-core CPU is slow)
     const timeout = setTimeout(() => {
       if (!res.headersSent) {
-        res.status(504).json({ error: 'Agent response timed out (120s). Model may be cold — call POST /api/warm first.', agent: 'project' });
+        res.status(504).json({ error: 'Agent response timed out (300s). Model may be cold — call POST /api/warm first.', agent: 'project' });
       }
-    }, 120_000);
+    }, 300_000);
     const result = await projectChat(message, history ?? []);
     clearTimeout(timeout);
     if (!res.headersSent) res.json(result);
@@ -187,7 +196,7 @@ async function warmUpOllama(): Promise<void> {
         options: { num_predict: 1 },
         keep_alive: '60m',
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(300_000),
     });
     if (r.ok) {
       console.log(`[warm-up] ${model} loaded and warm.`);
