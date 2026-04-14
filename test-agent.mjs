@@ -1,6 +1,7 @@
 import http from 'node:http';
 
-const API_KEY = process.env.AGENT_GATEWAY_KEY || 'ktr_7xih417ag1gd199j4t8tultxnx8xvxcd';
+const API_KEY = process.env.AGENT_GATEWAY_KEY || '';
+if (!API_KEY) { console.error('Set AGENT_GATEWAY_KEY env var'); process.exit(1); }
 const HOST = process.env.AGENT_HOST || '127.0.0.1';
 const PORT = parseInt(process.env.AGENT_PORT || '4400', 10);
 

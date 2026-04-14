@@ -1,7 +1,8 @@
 // Quick agent test — run on TEO: node test-agent.mjs
 import http from 'node:http';
 
-const KEY = 'ktr_7xih417ag1gd199j4t8tultxnx8xvxcd';
+const KEY = process.env.AGENT_GATEWAY_KEY || '';
+if (!KEY) { console.error('Set AGENT_GATEWAY_KEY env var'); process.exit(1); }
 const HOST = '127.0.0.1';
 const PORT = 4400;
 
