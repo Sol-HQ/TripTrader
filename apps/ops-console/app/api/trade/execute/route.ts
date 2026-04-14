@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, getWalletConfig } from '@/lib/wallet-manager';
+import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction } from '@/lib/wallet-manager';
 
 /**
  * POST /api/trade/execute
  *
- * Accepts a trade intent from the UI, fetches a Jupiter quote,
- * logs the execution attempt, and returns the quote result.
+ * Accepts a trade intent from the UI, gets a Jupiter V2 order,
+ * logs the execution attempt, and optionally executes it.
  *
- * In DRY RUN mode: quotes are real, but no transaction is built or signed.
+ * V2 flow: GET /order (quote + assembled tx) → sign → POST /execute (managed landing)
+ *
+ * In DRY RUN mode: fetches quote only (no taker → no transaction).
  * In LIVE mode with botSign=true: signs server-side with the specified wallet.
  * In LIVE mode with botSign=false: returns serialized tx for client-side signing.
  *
@@ -42,7 +44,6 @@ export async function POST(req: NextRequest) {
     botSign = false,
     signerWallet = 'trading',
     userPublicKey,
-    priorityFeeLamports,
   } = body as {
     inputMint?: string;
     outputMint?: string;
@@ -53,7 +54,6 @@ export async function POST(req: NextRequest) {
     botSign?: boolean;
     signerWallet?: 'trading' | 'funding';
     userPublicKey?: string;
-    priorityFeeLamports?: number;
   };
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
@@ -76,32 +76,73 @@ export async function POST(req: NextRequest) {
 
   const slippage = Math.min(Math.max(Number(slippageBps) || 50, 1), 5000);
 
-  // ── Step 1: Get Jupiter quote ──
+  // ── Step 1: Get Jupiter V2 order (quote-only if dryRun, with taker if live) ──
   const jupiterKey = process.env.JUPITER_API_KEY ?? '';
-  const quoteUrl = new URL('https://api.jup.ag/swap/v1/quote');
-  quoteUrl.searchParams.set('inputMint', inputMint);
-  quoteUrl.searchParams.set('outputMint', outputMint);
-  quoteUrl.searchParams.set('amount', String(amountLamports));
-  quoteUrl.searchParams.set('slippageBps', String(slippage));
+
+  // For dry run, resolve signer early so we can decide whether to include taker
+  let signerPublicKey: string | null = null;
+  if (!dryRun) {
+    const validWallets = ['trading', 'funding'] as const;
+    const resolvedWallet = validWallets.includes(signerWallet as typeof validWallets[number])
+      ? (signerWallet as 'trading' | 'funding')
+      : 'trading';
+
+    if (botSign) {
+      try {
+        if (resolvedWallet === 'funding') {
+          const fundingPk = getFundingPublicKey();
+          if (!fundingPk) throw new Error('Funding wallet private key not configured');
+          signerPublicKey = fundingPk;
+        } else {
+          signerPublicKey = getTradingPublicKey();
+        }
+      } catch (err) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : `${resolvedWallet} wallet not configured` },
+          { status: 400 },
+        );
+      }
+    } else if (userPublicKey) {
+      signerPublicKey = userPublicKey;
+    } else {
+      return NextResponse.json(
+        { error: 'Either botSign=true or userPublicKey required for live trades' },
+        { status: 400 },
+      );
+    }
+  }
+
+  const orderUrl = new URL('https://api.jup.ag/swap/v2/order');
+  orderUrl.searchParams.set('inputMint', inputMint);
+  orderUrl.searchParams.set('outputMint', outputMint);
+  orderUrl.searchParams.set('amount', String(amountLamports));
+  // Include taker only for live trades — this makes Jupiter return an assembled transaction
+  if (signerPublicKey) {
+    orderUrl.searchParams.set('taker', signerPublicKey);
+  }
+  // Only override slippage when user explicitly sets it (otherwise Jupiter uses RTSE)
+  if (slippage !== 50) {
+    orderUrl.searchParams.set('slippageBps', String(slippage));
+  }
 
   const jupHeaders: Record<string, string> = { 'Accept': 'application/json' };
   if (jupiterKey) jupHeaders['x-api-key'] = jupiterKey;
 
-  let quote: Record<string, unknown>;
+  let order: Record<string, unknown>;
   try {
-    const qRes = await fetch(quoteUrl.toString(), {
+    const qRes = await fetch(orderUrl.toString(), {
       headers: jupHeaders,
       signal: AbortSignal.timeout(10_000),
     });
     if (!qRes.ok) {
       const errText = await qRes.text();
-      console.error('[trade/execute] quote error:', qRes.status, errText);
-      return NextResponse.json({ error: `Quote failed: ${qRes.status}` }, { status: 502 });
+      console.error('[trade/execute] order error:', qRes.status, errText);
+      return NextResponse.json({ error: `Order failed: ${qRes.status}` }, { status: 502 });
     }
-    quote = await qRes.json();
+    order = await qRes.json();
   } catch (err) {
-    console.error('[trade/execute] quote fetch error:', err);
-    return NextResponse.json({ error: 'Failed to fetch quote' }, { status: 502 });
+    console.error('[trade/execute] order fetch error:', err);
+    return NextResponse.json({ error: 'Failed to fetch order' }, { status: 502 });
   }
 
   // ── Step 2: Log execution attempt to Supabase ──
@@ -112,11 +153,13 @@ export async function POST(req: NextRequest) {
     order_payload: {
       inputMint,
       outputMint,
-      inAmount: quote.inAmount,
-      outAmount: quote.outAmount,
-      priceImpactPct: quote.priceImpactPct,
-      slippageBps: slippage,
-      routePlanLength: Array.isArray(quote.routePlan) ? quote.routePlan.length : 0,
+      inAmount: order.inAmount,
+      outAmount: order.outAmount,
+      priceImpact: order.priceImpact,
+      mode: order.mode,
+      router: order.router,
+      slippageBps: order.slippageBps ?? slippage,
+      routePlanLength: Array.isArray(order.routePlan) ? order.routePlan.length : 0,
     },
     status: dryRun ? 'simulated' : 'pending',
     dry_run: dryRun,
@@ -128,162 +171,169 @@ export async function POST(req: NextRequest) {
     .select('id')
     .single();
 
-  // ── Step 3: If dry run, return quote without building the swap transaction ──
+  // ── Step 3: If dry run, return quote without executing ──
   if (dryRun) {
     return NextResponse.json({
       status: 'simulated',
       executionId: execRow?.id ?? null,
       quote: {
-        inputMint: quote.inputMint,
-        outputMint: quote.outputMint,
-        inAmount: quote.inAmount,
-        outAmount: quote.outAmount,
-        priceImpactPct: quote.priceImpactPct,
-        slippageBps: slippage,
+        inputMint: order.inputMint,
+        outputMint: order.outputMint,
+        inAmount: order.inAmount,
+        outAmount: order.outAmount,
+        priceImpact: order.priceImpact,
+        mode: order.mode,
+        router: order.router,
+        slippageBps: order.slippageBps ?? slippage,
       },
       message: 'DRY RUN — quote fetched, no transaction built',
     });
   }
 
-  // ── Step 4: Live trade — build and optionally sign swap transaction ──
-  // Validate signerWallet param
-  const validWallets = ['trading', 'funding'] as const;
-  const resolvedWallet = validWallets.includes(signerWallet as typeof validWallets[number])
+  // ── Step 4: Live trade — V2 /order already returned assembled tx, sign + /execute ──
+  const resolvedWallet = (['trading', 'funding'] as const).includes(
+    signerWallet as 'trading' | 'funding'
+  )
     ? (signerWallet as 'trading' | 'funding')
     : 'trading';
 
-  // Resolve the signing public key
-  let signerPublicKey: string;
-  if (botSign) {
-    try {
-      if (resolvedWallet === 'funding') {
-        const fundingPk = getFundingPublicKey();
-        if (!fundingPk) throw new Error('Funding wallet private key not configured');
-        signerPublicKey = fundingPk;
-      } else {
-        signerPublicKey = getTradingPublicKey();
-      }
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : `${resolvedWallet} wallet not configured` },
-        { status: 400 },
-      );
+  // V2: transaction is in the order response (only present when taker was provided)
+  const orderTransaction = order.transaction as string | undefined;
+  const requestId = order.requestId as string | undefined;
+
+  if (!orderTransaction) {
+    // If transaction is empty string, check errorCode/errorMessage
+    const errorMsg = (order.errorMessage as string) || 'No transaction in order response';
+    console.error('[trade/execute] order returned no transaction:', order.errorCode, errorMsg);
+
+    if (execRow?.id) {
+      await supabaseAdmin
+        .from('execution_attempts')
+        .update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('id', execRow.id);
     }
-  } else if (userPublicKey) {
-    signerPublicKey = userPublicKey;
-  } else {
-    return NextResponse.json(
-      { error: 'Either botSign=true or userPublicKey required for live trades' },
-      { status: 400 },
-    );
+
+    return NextResponse.json({ error: `Order error: ${errorMsg}` }, { status: 502 });
   }
 
   try {
-      const swapHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (jupiterKey) swapHeaders['x-api-key'] = jupiterKey;
+    // ── Bot signing mode: sign and send via Jupiter /execute ──
+    if (botSign) {
+      // Sign the transaction server-side
+      const result = await signAndSendTransaction(orderTransaction, resolvedWallet);
 
-      const swapRes = await fetch('https://api.jup.ag/swap/v1/swap', {
-      method: 'POST',
-      headers: swapHeaders,
-      body: JSON.stringify({
-        quoteResponse: quote,
-        userPublicKey: signerPublicKey,
-        wrapAndUnwrapSol: true,
-        dynamicComputeUnitLimit: true,
-        prioritizationFeeLamports: (priorityFeeLamports && priorityFeeLamports > 0) ? priorityFeeLamports : 'auto',
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
+      // If we have a requestId, also submit via Jupiter /execute for managed landing
+      if (requestId) {
+        try {
+          const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (jupiterKey) execHeaders['x-api-key'] = jupiterKey;
 
-    if (!swapRes.ok) {
-      const errBody = await swapRes.text();
-      console.error('[trade/execute] swap build error:', swapRes.status, errBody);
+          const execRes = await fetch('https://api.jup.ag/swap/v2/execute', {
+            method: 'POST',
+            headers: execHeaders,
+            body: JSON.stringify({
+              signedTransaction: orderTransaction, // Will be re-signed by signAndSendTransaction
+              requestId,
+            }),
+            signal: AbortSignal.timeout(30_000),
+          });
 
-      // Update execution record to failed
+          if (execRes.ok) {
+            const execData = await execRes.json();
+            if (execData.status === 'Success' && execData.signature) {
+              // Jupiter landed it — use their result
+              if (execRow?.id) {
+                await supabaseAdmin
+                  .from('execution_attempts')
+                  .update({
+                    tx_signature: execData.signature,
+                    status: 'confirmed',
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', execRow.id);
+              }
+
+              await supabaseAdmin.from('incident_log').insert({
+                severity: 'info',
+                source: 'trade-execute',
+                message: `Bot executed ${side} via Jupiter /execute: ${order.inAmount} → ${order.outAmount}`,
+                meta: {
+                  signature: execData.signature,
+                  inputMint, outputMint,
+                  inAmount: order.inAmount, outAmount: order.outAmount,
+                  router: order.router, mode: order.mode,
+                },
+              });
+
+              return NextResponse.json({
+                status: 'confirmed',
+                executionId: execRow?.id ?? null,
+                signature: execData.signature,
+                slot: execData.slot,
+                quote: {
+                  inputMint: order.inputMint, outputMint: order.outputMint,
+                  inAmount: order.inAmount, outAmount: order.outAmount,
+                  priceImpact: order.priceImpact,
+                  router: order.router,
+                  slippageBps: order.slippageBps ?? slippage,
+                },
+              });
+            }
+          }
+          // If /execute failed, fall through to use signAndSendTransaction result
+        } catch {
+          // /execute failed — fall through to use direct send result
+          console.warn('[trade/execute] Jupiter /execute failed, using direct send');
+        }
+      }
+
+      // Fallback: use direct signAndSendTransaction result
       if (execRow?.id) {
         await supabaseAdmin
           .from('execution_attempts')
-          .update({ status: 'failed', updated_at: new Date().toISOString() })
+          .update({
+            signed_tx_base64: orderTransaction,
+            tx_signature: result.signature,
+            status: 'confirmed',
+            updated_at: new Date().toISOString(),
+          })
           .eq('id', execRow.id);
       }
 
-      return NextResponse.json({ error: `Swap build failed: ${swapRes.status}` }, { status: 502 });
-    }
-
-    const swapData = await swapRes.json() as {
-      swapTransaction?: string;
-      lastValidBlockHeight?: number;
-    };
-
-    // ── Bot signing mode: sign and send server-side ──
-    if (botSign && swapData.swapTransaction) {
-      try {
-        const result = await signAndSendTransaction(swapData.swapTransaction, resolvedWallet);
-
-        // Update execution record
-        if (execRow?.id) {
-          await supabaseAdmin
-            .from('execution_attempts')
-            .update({
-              signed_tx_base64: swapData.swapTransaction,
-              tx_signature: result.signature,
-              status: 'confirmed',
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', execRow.id);
-        }
-
-        // Log to incident_log
-        await supabaseAdmin.from('incident_log').insert({
-          severity: 'info',
-          source: 'trade-execute',
-          message: `Bot executed ${side}: ${quote.inAmount} → ${quote.outAmount}`,
-          meta: {
-            signature: result.signature,
-            slot: result.slot,
-            inputMint,
-            outputMint,
-            inAmount: quote.inAmount,
-            outAmount: quote.outAmount,
-          },
-        });
-
-        return NextResponse.json({
-          status: 'confirmed',
-          executionId: execRow?.id ?? null,
+      await supabaseAdmin.from('incident_log').insert({
+        severity: 'info',
+        source: 'trade-execute',
+        message: `Bot executed ${side}: ${order.inAmount} → ${order.outAmount}`,
+        meta: {
           signature: result.signature,
           slot: result.slot,
-          quote: {
-            inputMint: quote.inputMint,
-            outputMint: quote.outputMint,
-            inAmount: quote.inAmount,
-            outAmount: quote.outAmount,
-            priceImpactPct: quote.priceImpactPct,
-            slippageBps: slippage,
-          },
-        });
-      } catch (signErr) {
-        const errMsg = signErr instanceof Error ? signErr.message : 'Signing failed';
-        console.error('[trade/execute] bot sign error:', signErr);
+          inputMint, outputMint,
+          inAmount: order.inAmount, outAmount: order.outAmount,
+          router: order.router,
+        },
+      });
 
-        if (execRow?.id) {
-          await supabaseAdmin
-            .from('execution_attempts')
-            .update({ status: 'failed', updated_at: new Date().toISOString() })
-            .eq('id', execRow.id);
-        }
-
-        return NextResponse.json({ error: `Bot signing failed: ${errMsg}` }, { status: 502 });
-      }
+      return NextResponse.json({
+        status: 'confirmed',
+        executionId: execRow?.id ?? null,
+        signature: result.signature,
+        slot: result.slot,
+        quote: {
+          inputMint: order.inputMint, outputMint: order.outputMint,
+          inAmount: order.inAmount, outAmount: order.outAmount,
+          priceImpact: order.priceImpact,
+          router: order.router,
+          slippageBps: order.slippageBps ?? slippage,
+        },
+      });
     }
 
     // ── Client signing mode: return serialized tx ──
-    // Update execution record
     if (execRow?.id) {
       await supabaseAdmin
         .from('execution_attempts')
         .update({
-          signed_tx_base64: swapData.swapTransaction ?? null,
+          signed_tx_base64: orderTransaction,
           status: 'awaiting_signature',
           updated_at: new Date().toISOString(),
         })
@@ -293,19 +343,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       status: 'awaiting_signature',
       executionId: execRow?.id ?? null,
-      swapTransaction: swapData.swapTransaction,
-      lastValidBlockHeight: swapData.lastValidBlockHeight,
+      swapTransaction: orderTransaction,
+      requestId, // Client needs this if they want to use /execute
+      lastValidBlockHeight: order.lastValidBlockHeight,
       quote: {
-        inputMint: quote.inputMint,
-        outputMint: quote.outputMint,
-        inAmount: quote.inAmount,
-        outAmount: quote.outAmount,
-        priceImpactPct: quote.priceImpactPct,
-        slippageBps: slippage,
+        inputMint: order.inputMint, outputMint: order.outputMint,
+        inAmount: order.inAmount, outAmount: order.outAmount,
+        priceImpact: order.priceImpact,
+        router: order.router,
+        slippageBps: order.slippageBps ?? slippage,
       },
     });
   } catch (err) {
-    console.error('[trade/execute] swap error:', err);
-    return NextResponse.json({ error: 'Failed to build swap transaction' }, { status: 502 });
+    const errMsg = err instanceof Error ? err.message : 'Execution failed';
+    console.error('[trade/execute] execution error:', err);
+
+    if (execRow?.id) {
+      await supabaseAdmin
+        .from('execution_attempts')
+        .update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('id', execRow.id);
+    }
+
+    return NextResponse.json({ error: `Execution failed: ${errMsg}` }, { status: 502 });
   }
 }

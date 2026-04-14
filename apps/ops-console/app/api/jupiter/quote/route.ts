@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 /**
  * GET /api/jupiter/quote?inputMint=X&outputMint=Y&amount=Z&slippageBps=50
  *
- * Fetches a real-time swap quote from Jupiter V6 Quote API.
+ * Fetches a real-time swap quote from Jupiter V2 /order API (quote-only mode).
+ * Omitting `taker` returns a quote without an assembled transaction.
  * Amount is in the input token's smallest unit (lamports for SOL).
  */
 export async function GET(req: NextRequest) {
@@ -38,13 +39,16 @@ export async function GET(req: NextRequest) {
   const jupiterKey = process.env.JUPITER_API_KEY ?? '';
 
   try {
-    const url = new URL('https://api.jup.ag/swap/v1/quote');
+    const url = new URL('https://api.jup.ag/swap/v2/order');
     url.searchParams.set('inputMint', inputMint);
     url.searchParams.set('outputMint', outputMint);
     url.searchParams.set('amount', String(Math.floor(amountNum)));
-    url.searchParams.set('slippageBps', String(slippage));
-    url.searchParams.set('onlyDirectRoutes', 'false');
-    url.searchParams.set('asLegacyTransaction', 'false');
+    // Omit taker → quote-only (no assembled transaction returned)
+    // Omit slippageBps → Jupiter uses RTSE (auto-optimal slippage estimation)
+    if (slippage !== 50) {
+      // Only override when user explicitly sets non-default slippage
+      url.searchParams.set('slippageBps', String(slippage));
+    }
 
     const headers: Record<string, string> = { 'Accept': 'application/json' };
     if (jupiterKey) headers['x-api-key'] = jupiterKey;
@@ -71,7 +75,13 @@ export async function GET(req: NextRequest) {
       inAmount: quote.inAmount,
       outAmount: quote.outAmount,
       otherAmountThreshold: quote.otherAmountThreshold,
-      priceImpactPct: quote.priceImpactPct,
+      // V2 returns priceImpact (number) — priceImpactPct is deprecated
+      priceImpact: quote.priceImpact,
+      priceImpactPct: quote.priceImpactPct, // keep for backward compat
+      mode: quote.mode, // "ultra" or "manual"
+      router: quote.router, // which router won: iris | jupiterz | dflow | okx
+      feeBps: quote.feeBps,
+      platformFee: quote.platformFee,
       routePlan: quote.routePlan?.map((r: Record<string, unknown>) => ({
         swapInfo: {
           label: (r.swapInfo as Record<string, unknown>)?.label,
@@ -84,8 +94,6 @@ export async function GET(req: NextRequest) {
         percent: r.percent,
       })),
       slippageBps: quote.slippageBps,
-      // Pass raw quote through for swap execution
-      _raw: quote,
     });
   } catch (err) {
     console.error('[jupiter/quote] fetch error:', err);

@@ -20,7 +20,7 @@ interface WalletConfigData {
 }
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const JUPITER_CDN = 'https://terminal.jup.ag/main-v4.js';
+const JUPITER_CDN = 'https://plugin.jup.ag/plugin-v1.js';
 
 declare global {
   interface Window {
@@ -78,18 +78,16 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
     window.Jupiter.init({
       displayMode: 'integrated',
       integratedTargetId: 'jupiter-swap-container',
-      endpoint: process.env.NEXT_PUBLIC_HELIUS_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL || 'https://api.mainnet-beta.solana.com',
+      // Plugin v1 is RPC-less (Ultra Mode) — do NOT pass endpoint
       formProps: {
         initialInputMint: inputMint || SOL_MINT,
         initialOutputMint: outputMint || SOL_MINT,
-        fixedInputMint: false,
-        fixedOutputMint: false,
       },
-      // Let Jupiter handle wallet connection internally (Phantom, Backpack, etc.)
-      // We have no wallet adapter provider, so passthrough must be false
+      // No wallet adapter provider — Plugin manages its own wallet via Unified Wallet Kit
       enableWalletPassthrough: false,
-      strictTokenList: false,
-      defaultExplorer: 'Solscan',
+      branding: {
+        name: 'KnighTrader',
+      },
       onSuccess: ({ txid }: { txid: string }) => {
         console.log('[KnighTrader] Jupiter swap success:', txid);
       },
@@ -624,7 +622,7 @@ function ServerSwapPanel({
       )}
 
       <div className="jup-server-info">
-        Jupiter v6 API · {walletRole} wallet signs · Helius staked connections send
+        Jupiter Swap V1 API · {walletRole} wallet signs · Helius staked RPC sends
       </div>
     </div>
   );
