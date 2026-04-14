@@ -9,7 +9,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | pending (this session) |
+| **Last commit** | this session |
 | **Date** | 2026-04-14 |
 | **Branch** | `main` |
 | **Build** | TS clean |
@@ -17,13 +17,12 @@
 
 ## What Just Shipped (this session)
 
-1. **Ollama Model Upgrade** — TEO now has `qwen2.5:14b` (9GB, much better at tool calling). Gateway .env updated. `llama3.1:8b` kept as backup.
-2. **`gh` CLI installed on TEO** — v2.89.0, ready for `gh auth login`.
-3. **Hardwired Gateway Connection** — `NEXT_PUBLIC_HEADLESS_URL` + `NEXT_PUBLIC_HEADLESS_KEY` env vars. UI auto-connects to TEO without manual settings entry.
-4. **Agent Identity Enhancement** — Both agents now know their machine name (TEO), IP, exact hardware specs, installed software versions, and relationship to the other agent.
-5. **Agent Expandability** — Both prompts explain how to add tools, update knowledge, and reference skill docs. Project agent gained `read_skill` tool (9 tools now, was 8).
-6. **Build History Doc** — `docs/BUILD-HISTORY.md` — complete project history, architecture, lessons learned, Task Scheduler notes.
-7. **HEADLESS-IDENTITY.md** — TEO self-awareness document (from prior session, now tracked).
+1. **Deployment Architecture Doc** — `docs/architecture/deployment-architecture.md` — full topology: 3 machines, golden rule (no LLM in hot path), process isolation proof, provider strategy, Vercel compatibility matrix.
+2. **Gateway Watchdog** — `start-gateway.bat` on TEO now has auto-restart loop. Scheduled task `AgentGateway` triggers on logon.
+3. **Agent Test Script** — `scripts/test-agent.mjs` — Node.js script to test both TEO agents end-to-end.
+4. **AgentChat Timeout Fix** — Headless fetch now has 5-minute AbortSignal timeout (was infinite).
+5. **Model Downgrade to 7B** — TEO runs `qwen2.5:7b` (was 14b). 14b was too slow on Ryzen 3 2200G (CPU-only). 7b responds in ~60-120s.
+6. **Gateway Verified** — System agent responds correctly. Health endpoint confirmed ok.
 
 ## Key Files Quick Reference
 
@@ -40,6 +39,7 @@
 | Rule engine (send locked) | `apps/ops-console/lib/ruleEvaluator.ts` |
 | Stack overview | `docs/STACK-DEPENDENCIES.md` |
 | Cross-machine arch | `docs/architecture/cross-machine.md` |
+| Deployment topology | `docs/architecture/deployment-architecture.md` |
 
 ## Required Env Vars (.env.local)
 
@@ -69,8 +69,8 @@ NEXT_PUBLIC_DEV_PIN=
 
 # Ollama (headless machine)
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-SYSTEM_MODEL=qwen2.5:14b
-PROJECT_MODEL=qwen2.5:14b
+SYSTEM_MODEL=qwen2.5:7b
+PROJECT_MODEL=qwen2.5:7b
 
 # Headless Gateway (hardwired in UI)
 NEXT_PUBLIC_HEADLESS_URL=http://192.168.100.150:4400

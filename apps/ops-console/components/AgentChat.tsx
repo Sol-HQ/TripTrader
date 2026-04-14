@@ -221,6 +221,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             Authorization: `Bearer ${headlessKey}`,
           },
           body: JSON.stringify({ message: text, history }),
+          signal: AbortSignal.timeout(300_000), // 5 min — Ollama on CPU is slow
         });
 
         const data = await res.json();
