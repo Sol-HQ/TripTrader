@@ -227,6 +227,11 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log('╚══════════════════════════════════════════════════════════╝');
   console.log('');
 
-  // Warm up Ollama in background (don't block server start)
-  warmUpOllama().catch(() => {});
+  const inf = getInference();
+  console.log(`[provider] Using ${inf.provider.toUpperCase()} — model: ${inf.systemModel} — timeout: ${inf.timeoutMs / 1000}s`);
+
+  // Only warm up Ollama if it's the active provider
+  if (inf.provider === 'ollama') {
+    warmUpOllama().catch(() => {});
+  }
 });
