@@ -16,7 +16,7 @@ const GITHUB_TOKEN = process.env.GITHUB_TOKEN ?? '';
 const GITHUB_MODEL = process.env.GITHUB_MODEL ?? 'openai/gpt-4o-mini';
 const GITHUB_MODELS_BASE = 'https://models.github.ai/inference/v1';
 const GROQ_API_KEY = process.env.GROQ_API_KEY ?? '';
-const GROQ_MODEL = process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile';
+const GROQ_MODEL = process.env.GROQ_MODEL ?? 'llama-3.1-8b-instant';
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 const XAI_API_KEY = process.env.XAI_API_KEY ?? '';
 const XAI_MODEL = process.env.XAI_MODEL ?? 'grok-3-mini';
@@ -85,9 +85,8 @@ function getProvider(): Provider {
   if (explicit === 'perplexity' && e.perplexityKey) return 'perplexity';
   if (explicit === 'anthropic' && e.anthropicKey) return 'anthropic';
   if (explicit === 'ollama') return 'ollama';
-  // Auto-detect: first available provider with a key
-  if (e.groqKey) return 'groq';
-  if (e.githubToken) return 'github';
+  // Auto-detect: Ollama (local hardware) is ALWAYS primary. Cloud = emergency fallback only.
+  // Your machine, your inference, no rate limits, no subscriptions.
   return 'ollama';
 }
 
@@ -683,6 +682,40 @@ const rateLimiter = {
   },
 };
 
+/* ─── Per-provider cooldown tracking ──────────────────────── */
+// When a provider returns 429 (TPD/RPM), we record cooldown so we skip it on next request
+const providerCooldowns: Record<string, number> = {}; // provider → unix ms when cooldown expires
+
+function isProviderCoolingDown(provider: string): boolean {
+  const until = providerCooldowns[provider];
+  if (!until) return false;
+  if (Date.now() >= until) {
+    delete providerCooldowns[provider];
+    return false;
+  }
+  return true;
+}
+
+function setProviderCooldown(provider: string, retryAfterMs: number): void {
+  providerCooldowns[provider] = Date.now() + retryAfterMs;
+  console.log(`[agent] ${provider} on cooldown for ${Math.ceil(retryAfterMs / 1000)}s`);
+}
+
+/** Parse retry-after from Groq/OpenAI 429 error messages (e.g. "try again in 33m8.928s") */
+function parseRetryAfterMs(errMsg: string): number {
+  // Try "Xm Y.Zs" format (Groq style)
+  const msFull = errMsg.match(/(\d+)m(\d+(?:\.\d+)?)s/);
+  if (msFull) return (parseInt(msFull[1]) * 60 + parseFloat(msFull[2])) * 1000;
+  // Try "X.Ys" format
+  const sOnly = errMsg.match(/in\s+(\d+(?:\.\d+)?)s/);
+  if (sOnly) return parseFloat(sOnly[1]) * 1000;
+  // Default: 5 min cooldown
+  return 5 * 60 * 1000;
+}
+
+// Groq 70B model — use as upgrade when explicitly needed (has low 14K TPD limit)
+const GROQ_PREMIUM_MODEL = 'llama-3.3-70b-versatile';
+
 /* ─── Chat handler ───────────────────────────────── */
 
 export async function POST(req: NextRequest) {
@@ -699,25 +732,55 @@ export async function POST(req: NextRequest) {
   const mode: AgentMode = body.mode === 'dev' ? 'dev' : 'user';
   const userMessages = (body.messages ?? []).slice(-20);
 
-  // Determine provider — fallback chain: github > ollama > openai
+  // Determine provider — fallback chain with cooldown awareness
   let provider = getProvider();
   let providerLabel: string = provider;
+
+  // If the primary provider is in cooldown, pre-select a fallback immediately
+  if (isProviderCoolingDown(provider)) {
+    const e = eff();
+    const preSwitch: { p: Provider; label: string }[] = [];
+    // Groq model downgrade first (same key, different model with higher limits)
+    if (provider === 'groq' && e.groqKey) {
+      // The cooldown is per-provider, but Groq 8B default has much higher limits
+      // (cooldown check in the try block will handle this more granularly)
+    }
+    // Pre-switch: prefer Ollama (local) first, then cloud fallbacks
+    if (provider !== 'ollama' && !isProviderCoolingDown('ollama')) preSwitch.push({ p: 'ollama', label: 'ollama-preswitch' });
+    if (provider !== 'github' && e.githubToken && !isProviderCoolingDown('github')) preSwitch.push({ p: 'github', label: 'github-preswitch' });
+    if (provider !== 'groq' && e.groqKey && !isProviderCoolingDown('groq')) preSwitch.push({ p: 'groq', label: 'groq-preswitch' });
+    if (provider !== 'xai' && e.xaiKey && !isProviderCoolingDown('xai')) preSwitch.push({ p: 'xai', label: 'xai-preswitch' });
+    if (provider !== 'perplexity' && e.perplexityKey && !isProviderCoolingDown('perplexity')) preSwitch.push({ p: 'perplexity', label: 'perplexity-preswitch' });
+    if (provider !== 'anthropic' && e.anthropicKey && !isProviderCoolingDown('anthropic')) preSwitch.push({ p: 'anthropic', label: 'anthropic-preswitch' });
+    if (provider !== 'openai' && e.openaiKey && !isProviderCoolingDown('openai')) preSwitch.push({ p: 'openai', label: 'openai-preswitch' });
+    if (preSwitch.length > 0) {
+      provider = preSwitch[0].p;
+      providerLabel = preSwitch[0].label;
+      console.log(`[agent] Primary in cooldown, pre-switched to ${providerLabel}`);
+    }
+  }
 
   if (provider === 'ollama') {
     const ollamaUp = await checkOllamaHealth();
     if (!ollamaUp) {
       const e = eff();
-      // Fallback: try GitHub Models, then OpenAI
-      if (e.githubToken) {
+      // Ollama is down — try cloud fallbacks (emergency only)
+      if (e.githubToken && !isProviderCoolingDown('github')) {
         provider = 'github';
         providerLabel = 'github-fallback';
-      } else if (e.openaiKey) {
+        console.log('[agent] Ollama down, emergency fallback to GitHub Models');
+      } else if (e.groqKey && !isProviderCoolingDown('groq')) {
+        provider = 'groq';
+        providerLabel = 'groq-fallback';
+        console.log('[agent] Ollama down, emergency fallback to Groq');
+      } else if (e.openaiKey && !isProviderCoolingDown('openai')) {
         provider = 'openai';
         providerLabel = 'openai-fallback';
+        console.log('[agent] Ollama down, emergency fallback to OpenAI');
       } else {
         return new Response(
           JSON.stringify({
-            error: 'No AI provider available.\n\nOptions:\n1. Set GITHUB_TOKEN in .env.local (free, recommended)\n2. Run Ollama locally: ollama serve → ollama pull llama3.1\n3. Set OPENAI_API_KEY in .env.local',
+            error: 'Ollama is offline and no cloud fallback available.\n\nFix:\n1. Start Ollama: ollama serve\n2. Pull a model: ollama pull llama3.1\n\nOr set a cloud backup (emergency only):\n  GITHUB_TOKEN in .env.local (free)',
             provider: 'none',
           }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -842,6 +905,10 @@ export async function POST(req: NextRequest) {
     let assistantMessage: OpenAI.Chat.Completions.ChatCompletionMessage;
 
     try {
+      // If primary is in cooldown from a previous 429, skip straight to fallbacks
+      if (isProviderCoolingDown(provider)) {
+        throw new Error(`${provider} is in cooldown (rate limited)`);
+      }
       assistantMessage = await runChat(client, model);
     } catch (primaryErr) {
       // If the primary provider fails with a retriable error, try fallbacks
@@ -850,41 +917,73 @@ export async function POST(req: NextRequest) {
       const primaryErrMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       console.warn(`[agent] ${providerLabel} failed (${primaryErrMsg}), trying fallbacks...`);
 
-      // Build fallback chain (skip the provider that just failed)
+      // Record cooldown for the failed primary provider
+      if (primaryErrMsg.includes('429') || primaryErrMsg.includes('rate limit') || primaryErrMsg.includes('quota')) {
+        const cooldownMs = parseRetryAfterMs(primaryErrMsg);
+        setProviderCooldown(provider, cooldownMs);
+      }
+
+      // Build smart fallback chain with cooldown awareness and Groq model downgrade
       const e = eff();
-      const fallbacks: { p: Provider; label: string }[] = [];
-      if (provider !== 'groq' && e.groqKey) fallbacks.push({ p: 'groq', label: 'groq-fallback' });
-      if (provider !== 'xai' && e.xaiKey) fallbacks.push({ p: 'xai', label: 'xai-fallback' });
-      if (provider !== 'perplexity' && e.perplexityKey) fallbacks.push({ p: 'perplexity', label: 'perplexity-fallback' });
-      if (provider !== 'anthropic' && e.anthropicKey) fallbacks.push({ p: 'anthropic', label: 'anthropic-fallback' });
-      if (provider !== 'ollama') {
+      const fallbacks: { p: Provider; label: string; modelOverride?: string }[] = [];
+
+      // Fallback chain: Ollama (local) first, then free cloud, then paid
+      // Your hardware is always preferred — cloud is emergency only
+      if (provider !== 'ollama' && !isProviderCoolingDown('ollama')) {
         const ollamaUp = await checkOllamaHealth();
         if (ollamaUp) fallbacks.push({ p: 'ollama', label: 'ollama-fallback' });
       }
-      if (provider !== 'openai' && e.openaiKey) fallbacks.push({ p: 'openai', label: 'openai-fallback' });
-      if (provider !== 'github' && e.githubToken) fallbacks.push({ p: 'github', label: 'github-fallback' });
+      // Groq already defaults to 8B (high TPD). No downgrade needed.
+      if (provider !== 'github' && e.githubToken && !isProviderCoolingDown('github')) {
+        fallbacks.push({ p: 'github', label: 'github-fallback' });
+      }
+      if (provider !== 'groq' && e.groqKey && !isProviderCoolingDown('groq')) {
+        fallbacks.push({ p: 'groq', label: 'groq-fallback' });
+      }
+      if (provider !== 'xai' && e.xaiKey && !isProviderCoolingDown('xai')) {
+        fallbacks.push({ p: 'xai', label: 'xai-fallback' });
+      }
+      if (provider !== 'perplexity' && e.perplexityKey && !isProviderCoolingDown('perplexity')) {
+        fallbacks.push({ p: 'perplexity', label: 'perplexity-fallback' });
+      }
+      if (provider !== 'anthropic' && e.anthropicKey && !isProviderCoolingDown('anthropic')) {
+        fallbacks.push({ p: 'anthropic', label: 'anthropic-fallback' });
+      }
+      if (provider !== 'openai' && e.openaiKey && !isProviderCoolingDown('openai')) {
+        fallbacks.push({ p: 'openai', label: 'openai-fallback' });
+      }
 
       let fallbackSucceeded = false;
+      const fallbackErrors: string[] = [];
       for (const fb of fallbacks) {
         try {
           const fbClient = createClient(fb.p);
-          const fbModel = getModel(fb.p);
+          const fbModel = fb.modelOverride ?? getModel(fb.p);
           assistantMessage = await runChat(fbClient, fbModel);
           provider = fb.p;
           providerLabel = fb.label;
           fallbackSucceeded = true;
-          console.log(`[agent] Fallback to ${fb.label} succeeded`);
+          console.log(`[agent] Fallback to ${fb.label} (${fbModel}) succeeded`);
           break;
         } catch (fbErr) {
-          console.warn(`[agent] Fallback ${fb.label} also failed: ${fbErr instanceof Error ? fbErr.message : fbErr}`);
+          const fbErrMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+          console.warn(`[agent] Fallback ${fb.label} failed: ${fbErrMsg}`);
+          fallbackErrors.push(`${fb.label}: ${fbErrMsg.slice(0, 120)}`);
+          // Record cooldown if this fallback also 429'd
+          if (fbErrMsg.includes('429') || fbErrMsg.includes('rate limit')) {
+            setProviderCooldown(fb.p, parseRetryAfterMs(fbErrMsg));
+          }
         }
       }
 
       if (!fallbackSucceeded) {
-        // All providers failed — return helpful error
+        // All providers failed — show diagnostics
+        const triedList = fallbackErrors.length > 0
+          ? '\n\nFallbacks tried:\n' + fallbackErrors.map((e) => `· ${e}`).join('\n')
+          : '\n\nNo fallback providers configured.';
         return new Response(
           JSON.stringify({
-            error: `All AI providers failed.\n\nPrimary (${provider}): ${primaryErrMsg}\n\nOptions:\n1. Set GROQ_API_KEY in .env.local (free, fastest — groq.com/keys)\n2. Run Ollama locally: ollama serve → ollama pull llama3.1\n3. Check GitHub Models budget at github.com/settings\n4. Set OPENAI_API_KEY in .env.local`,
+            error: `All AI providers failed.\n\nPrimary (${provider}): ${primaryErrMsg}${triedList}\n\nFix:\n1. Start Ollama: ollama serve (your hardware = unlimited, no rate limits)\n2. Pull a model: ollama pull llama3.1\n\nCloud backups (emergency only):\n3. Set GITHUB_TOKEN in .env.local (free tier)\n4. Set GROQ_API_KEY (free tier has strict daily limits)`,
             provider: 'none',
           }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -929,9 +1028,9 @@ export async function GET() {
   const hasPerplexity = !!e.perplexityKey;
   const hasAnthropic = !!e.anthropicKey;
 
-  // Active = whichever the user locked in, or first available
+  // Active = whichever the user locked in, or Ollama first (local hardware = primary)
   const active = runtimeConfig.provider
-    ?? (hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none');
+    ?? (ollamaUp ? 'ollama' : hasGitHub ? 'github' : hasGroq ? 'groq' : hasOpenAI ? 'openai' : 'none');
 
   return new Response(
     JSON.stringify({
@@ -997,7 +1096,7 @@ export async function PUT(req: NextRequest) {
   const hasPerplexity = !!e.perplexityKey;
   const hasAnthropic = !!e.anthropicKey;
   const active = runtimeConfig.provider
-    ?? (hasGroq ? 'groq' : hasGitHub ? 'github' : ollamaUp ? 'ollama' : hasOpenAI ? 'openai' : 'none');
+    ?? (ollamaUp ? 'ollama' : hasGitHub ? 'github' : hasGroq ? 'groq' : hasOpenAI ? 'openai' : 'none');
 
   return new Response(
     JSON.stringify({

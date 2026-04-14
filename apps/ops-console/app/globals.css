@@ -428,19 +428,112 @@ body.is-resizing * {
   height: 100%;
 }
 
-/* ── Jupiter wallet badges & notices ── */
-.jup-wallet-badge {
-  margin-left: auto;
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
+/* ── Jupiter wallet selector (self-contained in swap section) ── */
+.jup-wallet-selector {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.jup-wallet-badge.server { background: var(--neon-yellow-bg, #332d00); color: var(--neon-yellow, #FFD600); }
-.jup-wallet-badge.browser { background: var(--neon-green-bg, #002200); color: var(--neon-green, #39FF14); }
+.jup-wallet-active-display {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-primary);
+  min-height: 20px;
+  flex-wrap: wrap;
+}
+.jup-wallet-active-label {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  font-size: 10px;
+}
+.jup-wallet-mode-hint {
+  font-size: 9px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+.jup-wallet-buttons {
+  display: flex;
+  gap: 4px;
+}
+.jup-wallet-btn {
+  flex: 1;
+  padding: 5px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: all 0.15s;
+}
+.jup-wallet-btn:hover { border-color: var(--text-secondary); color: var(--text-primary); }
+.jup-wallet-btn.active.trading { border-color: var(--neon-yellow, #FFD600); color: var(--neon-yellow, #FFD600); background: rgba(255,214,0,0.08); }
+.jup-wallet-btn.active.funding { border-color: var(--accent-cyan, #00E5FF); color: var(--accent-cyan, #00E5FF); background: rgba(0,229,255,0.08); }
+.jup-wallet-btn.active.browser { border-color: var(--neon-green, #39FF14); color: var(--neon-green, #39FF14); background: rgba(57,255,20,0.08); }
 
+.jup-wallet-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.jup-wallet-status-dot.loaded { background: var(--neon-green, #39FF14); }
+.jup-wallet-status-dot.missing { background: var(--neon-red, #FF3333); }
+.jup-wallet-status-dot.browser { background: var(--accent-cyan, #00E5FF); }
+
+.jup-wallet-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  min-height: 16px;
+}
+.jup-wallet-addr { font-family: var(--font-mono); }
+.jup-wallet-key-badge {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.jup-wallet-key-badge.ok { background: rgba(57,255,20,0.1); color: var(--neon-green, #39FF14); }
+.jup-wallet-key-badge.missing { background: rgba(255,0,0,0.1); color: var(--neon-red, #FF3333); }
+
+/* ── Swap mode toggle ── */
+.jup-mode-toggle {
+  display: flex;
+  gap: 4px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.jup-mode-btn {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.jup-mode-btn:hover { border-color: var(--text-secondary); }
+.jup-mode-btn.active { border-color: var(--accent-cyan, #00E5FF); color: var(--accent-cyan, #00E5FF); background: rgba(0,229,255,0.06); }
+
+/* ── Jupiter wallet notices ── */
 .jupiter-wallet-notice {
   font-size: 10px;
   padding: 6px 12px;
@@ -450,6 +543,117 @@ body.is-resizing * {
 .jupiter-wallet-notice.server { background: rgba(255,214,0,0.06); color: var(--neon-yellow, #FFD600); }
 .jupiter-wallet-notice.browser { background: rgba(57,255,20,0.06); color: var(--neon-green, #39FF14); }
 .jupiter-wallet-notice.disconnected { background: rgba(255,0,0,0.06); color: var(--neon-red, #FF3333); }
+
+/* ── Server swap panel ── */
+.jup-server-panel {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.jup-server-panel-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.jup-server-side-toggle {
+  display: flex;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.jup-server-side-btn {
+  flex: 1;
+  padding: 6px;
+  border: none;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-muted);
+  transition: all 0.15s;
+}
+.jup-server-side-btn.buy.active { background: rgba(57,255,20,0.15); color: var(--neon-green, #39FF14); }
+.jup-server-side-btn.sell.active { background: rgba(255,51,51,0.15); color: var(--neon-red, #FF3333); }
+
+.jup-server-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.jup-server-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.jup-server-input {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-primary);
+  outline: none;
+}
+.jup-server-input:focus { border-color: var(--accent-cyan); }
+
+.jup-server-actions {
+  display: flex;
+  gap: 6px;
+}
+.jup-server-btn {
+  flex: 1;
+  padding: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.jup-server-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.jup-server-btn.dry { background: rgba(0,229,255,0.12); color: var(--accent-cyan); }
+.jup-server-btn.dry:hover:not(:disabled) { background: rgba(0,229,255,0.2); }
+.jup-server-btn.live { background: rgba(57,255,20,0.15); color: var(--neon-green, #39FF14); }
+.jup-server-btn.live:hover:not(:disabled) { background: rgba(57,255,20,0.25); }
+
+.jup-server-result {
+  padding: 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.jup-server-result.success { background: rgba(57,255,20,0.08); border: 1px solid rgba(57,255,20,0.2); }
+.jup-server-result.sim { background: rgba(0,229,255,0.08); border: 1px solid rgba(0,229,255,0.2); }
+.jup-server-result.error { background: rgba(255,0,0,0.08); border: 1px solid rgba(255,0,0,0.2); }
+.jup-server-result-status { font-weight: 700; margin-bottom: 4px; }
+.jup-server-result-sig {
+  color: var(--accent-cyan);
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.jup-server-result-sig:hover { text-decoration: underline; }
+.jup-server-result-error { color: var(--neon-red, #FF3333); }
+.jup-server-result-quote { color: var(--text-secondary); font-family: var(--font-mono); }
+
+.jup-server-info {
+  font-size: 9px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.jup-server-blocked {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.jup-server-blocked-icon { font-size: 24px; margin-bottom: 8px; }
+.jup-server-blocked-hint { font-size: 10px; color: var(--text-muted); margin-top: 4px; }
 
 .sidebar-trade-divider {
   height: 1px;

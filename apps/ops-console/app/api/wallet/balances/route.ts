@@ -31,13 +31,22 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Multi-wallet mode — fetch all configured wallets
+    // Multi-wallet mode — fetch config first (no RPC needed), then balances separately
     const config = getWalletConfig();
-    const wallets = await fetchAllWalletBalances();
+    let wallets: Awaited<ReturnType<typeof fetchAllWalletBalances>> = [];
+    let balanceError: string | null = null;
+
+    try {
+      wallets = await fetchAllWalletBalances();
+    } catch (balErr) {
+      console.error('[wallet/balances] RPC error (config still returned):', balErr);
+      balanceError = 'RPC error fetching balances — wallet config still loaded';
+    }
 
     return NextResponse.json({
       config,
       wallets,
+      ...(balanceError ? { balanceError } : {}),
     });
   } catch (err) {
     console.error('[wallet/balances] error:', err);

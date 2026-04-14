@@ -5,7 +5,18 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 interface Props {
   inputMint?: string;
   outputMint?: string;
-  activeWalletType?: 'trading' | 'funding' | 'browser' | null;
+  /** Wallet selection from the header — drives which wallet is used for swaps */
+  activeWallet?: 'trading' | 'funding' | 'browser' | null;
+}
+
+type SwapWallet = 'trading' | 'funding' | 'browser';
+
+interface WalletConfigData {
+  tradingAddress: string | null;
+  fundingAddress: string | null;
+  coldAddress: string | null;
+  tradingKeyConfigured: boolean;
+  fundingKeyConfigured: boolean;
 }
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -22,18 +33,45 @@ declare global {
   }
 }
 
-export default function JupiterTerminal({ inputMint, outputMint, activeWalletType }: Props) {
+export default function JupiterTerminal({ inputMint, outputMint, activeWallet }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scriptLoaded = useRef(false);
   const initialized = useRef(false);
   const [jupLoaded, setJupLoaded] = useState(false);
 
-  const isServerWallet = activeWalletType === 'trading' || activeWalletType === 'funding';
-  const isBrowserWallet = activeWalletType === 'browser';
-  const isDisconnected = !activeWalletType;
+  // ── Wallet state — synced from parent header selector ──
+  const swapWallet: SwapWallet = activeWallet ?? 'browser';
+  const isServerWallet = swapWallet === 'trading' || swapWallet === 'funding';
+  const isBrowserWallet = swapWallet === 'browser';
 
+  // ── Wallet config (addresses + key status) ──
+  const [walletConfig, setWalletConfig] = useState<WalletConfigData | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/wallet/balances');
+        if (!res.ok) throw new Error('Failed');
+        const data = await res.json();
+        if (!cancelled && data.config) setWalletConfig(data.config);
+      } catch {
+        // silent — config will be null
+      } finally {
+        if (!cancelled) setConfigLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const shortAddr = (addr: string | null | undefined) =>
+    addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
+
+  // ── Initialize Jupiter widget (ONLY for browser wallet mode) ──
   const initJupiter = useCallback(() => {
     if (!window.Jupiter || !containerRef.current || initialized.current) return;
+    if (!isBrowserWallet) return; // Jupiter widget only for browser wallets
     initialized.current = true;
     setJupLoaded(true);
 
@@ -47,9 +85,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWalletTyp
         fixedInputMint: false,
         fixedOutputMint: false,
       },
-      // In browser mode, Jupiter's built-in wallet adapter handles connect/sign.
-      // In server mode, we disable passthrough — swaps route through /api/trade/execute.
-      enableWalletPassthrough: isBrowserWallet,
+      enableWalletPassthrough: true,
       strictTokenList: false,
       defaultExplorer: 'Solscan',
       onSuccess: ({ txid }: { txid: string }) => {
@@ -61,12 +97,17 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWalletTyp
     });
   }, [inputMint, outputMint, isBrowserWallet]);
 
+  // Re-init Jupiter when wallet mode changes
   useEffect(() => {
+    if (window.Jupiter?.close) {
+      try { window.Jupiter.close(); } catch { /* ignore */ }
+    }
+    initialized.current = false;
+
+    if (!isBrowserWallet) return; // Don't load Jupiter widget for server wallets
+
     if (scriptLoaded.current) {
-      if (window.Jupiter) {
-        initialized.current = false;
-        initJupiter();
-      }
+      if (window.Jupiter) initJupiter();
       return;
     }
 
@@ -95,42 +136,272 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWalletTyp
       }
       initialized.current = false;
     };
-  }, [initJupiter]);
+  }, [initJupiter, isBrowserWallet]);
+
+  // ── Resolve display info for active wallet ──
+  const activeAddr: string | null = swapWallet === 'trading'
+    ? walletConfig?.tradingAddress ?? null
+    : swapWallet === 'funding'
+    ? walletConfig?.fundingAddress ?? null
+    : null;
+
+  const activeKeyLoaded = swapWallet === 'trading'
+    ? walletConfig?.tradingKeyConfigured ?? false
+    : swapWallet === 'funding'
+    ? walletConfig?.fundingKeyConfigured ?? false
+    : true; // Browser wallet doesn't need a server key
 
   return (
     <div className="jupiter-terminal">
+      {/* ── Header ── */}
       <div className="jupiter-terminal-header">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="12" cy="12" r="10" />
           <path d="M8 12h8M12 8l4 4-4 4" />
         </svg>
         Jupiter Swap
-        {activeWalletType && (
-          <span className={`jup-wallet-badge ${isServerWallet ? 'server' : 'browser'}`}>
-            {isServerWallet ? `⚙ ${activeWalletType}` : '🌐 browser'}
-          </span>
-        )}
       </div>
 
-      {/* Wallet mode indicators */}
+      {/* ── Active Wallet Display (driven by header selector) ── */}
+      <div className="jup-wallet-selector">
+        <div className="jup-wallet-active-display">
+          <span className={`jup-wallet-status-dot ${isBrowserWallet ? 'browser' : activeKeyLoaded ? 'loaded' : 'missing'}`} />
+          <span className="jup-wallet-active-label">
+            {swapWallet.toUpperCase()} WALLET
+          </span>
+          {isServerWallet && activeAddr && (
+            <>
+              <span className="jup-wallet-addr" title={activeAddr}>{shortAddr(activeAddr)}</span>
+              <span className={`jup-wallet-key-badge ${activeKeyLoaded ? 'ok' : 'missing'}`}>
+                {activeKeyLoaded ? '🔑 Key loaded' : '⚠ No key'}
+              </span>
+            </>
+          )}
+          {isServerWallet && !activeAddr && !configLoading && (
+            <span className="jup-wallet-key-badge missing">⚠ Not configured</span>
+          )}
+          {isBrowserWallet && (
+            <span className="jup-wallet-addr">Connect wallet below to swap</span>
+          )}
+          {configLoading && (
+            <span className="jup-wallet-addr">Loading...</span>
+          )}
+        </div>
+        <div className="jup-wallet-mode-hint">
+          {isServerWallet
+            ? '🔧 Server-signed mode — Jupiter quote → your wallet key signs → Helius sends'
+            : '🌐 Browser mode — Jupiter Terminal handles wallet connection + signing'}
+        </div>
+      </div>
+
+      {/* ── BROWSER WALLET: Jupiter Terminal widget ── */}
+      {isBrowserWallet && (
+        <>
+          {!jupLoaded && (
+            <div className="jupiter-wallet-notice browser">
+              🌐 Click &quot;Connect Wallet&quot; below to link your Phantom / Backpack
+            </div>
+          )}
+          <div className="jupiter-terminal-frame" ref={containerRef}>
+            <div id="jupiter-swap-container" className="jupiter-swap-container" />
+          </div>
+        </>
+      )}
+
+      {/* ── SERVER WALLET: Server-signed swap panel ── */}
       {isServerWallet && (
-        <div className="jupiter-wallet-notice server">
-          ⚙ Server-signed mode — swaps execute via internal {activeWalletType} wallet (bot-signed)
-        </div>
+        <ServerSwapPanel
+          walletRole={swapWallet as 'trading' | 'funding'}
+          activeAddr={activeAddr ?? null}
+          keyLoaded={activeKeyLoaded}
+          inputMint={inputMint}
+          outputMint={outputMint}
+        />
       )}
-      {isBrowserWallet && !jupLoaded && (
-        <div className="jupiter-wallet-notice browser">
-          🌐 Connect your browser wallet (Phantom/Backpack) below to swap
-        </div>
-      )}
-      {isDisconnected && (
-        <div className="jupiter-wallet-notice disconnected">
-          Select a wallet above (Trading/Funding/Browser) to enable swaps
+    </div>
+  );
+}
+
+/* ─── Server-Signed Swap Panel ──────────────────────────────────── */
+
+function ServerSwapPanel({
+  walletRole,
+  activeAddr,
+  keyLoaded,
+  inputMint: propInputMint,
+  outputMint: propOutputMint,
+}: {
+  walletRole: 'trading' | 'funding';
+  activeAddr: string | null;
+  keyLoaded: boolean;
+  inputMint?: string;
+  outputMint?: string;
+}) {
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+  const [side, setSide] = useState<'buy' | 'sell'>('buy');
+  const [amount, setAmount] = useState('');
+  const [slippage, setSlippage] = useState('50');
+  const [executing, setExecuting] = useState(false);
+  const [result, setResult] = useState<{ status: string; signature?: string; error?: string; quote?: Record<string, string> } | null>(null);
+
+  const inputMint = side === 'buy' ? SOL : (propOutputMint || USDC);
+  const outputMint = side === 'buy' ? (propOutputMint || USDC) : SOL;
+
+  const handleExecute = useCallback(async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0 || !keyLoaded) return;
+    setExecuting(true);
+    setResult(null);
+
+    try {
+      const decimals = 9;
+      const lamports = Math.floor(amt * Math.pow(10, decimals));
+
+      const res = await fetch('/api/trade/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inputMint,
+          outputMint,
+          amountLamports: String(lamports),
+          slippageBps: parseInt(slippage) || 50,
+          side,
+          dryRun: false,
+          botSign: true,
+          signerWallet: walletRole,
+        }),
+      });
+
+      const data = await res.json();
+      setResult(data);
+    } catch {
+      setResult({ status: 'error', error: 'Network error' });
+    } finally {
+      setExecuting(false);
+    }
+  }, [amount, keyLoaded, inputMint, outputMint, slippage, side, walletRole]);
+
+  const handleDryRun = useCallback(async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) return;
+    setExecuting(true);
+    setResult(null);
+
+    try {
+      const decimals = 9;
+      const lamports = Math.floor(amt * Math.pow(10, decimals));
+
+      const res = await fetch('/api/trade/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inputMint,
+          outputMint,
+          amountLamports: String(lamports),
+          slippageBps: parseInt(slippage) || 50,
+          side,
+          dryRun: true,
+        }),
+      });
+
+      const data = await res.json();
+      setResult(data);
+    } catch {
+      setResult({ status: 'error', error: 'Network error' });
+    } finally {
+      setExecuting(false);
+    }
+  }, [amount, inputMint, outputMint, slippage, side]);
+
+  const shortAddr = (addr: string | null | undefined) =>
+    addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
+
+  return (
+    <div className="jup-server-panel">
+      <div className="jup-server-panel-title">
+        Server-Signed Swap — {walletRole.toUpperCase()} ({shortAddr(activeAddr)})
+      </div>
+
+      <div className="jup-server-side-toggle">
+        <button className={`jup-server-side-btn buy ${side === 'buy' ? 'active' : ''}`} onClick={() => setSide('buy')}>Buy</button>
+        <button className={`jup-server-side-btn sell ${side === 'sell' ? 'active' : ''}`} onClick={() => setSide('sell')}>Sell</button>
+      </div>
+
+      <div className="jup-server-input-group">
+        <label className="jup-server-label">Amount (SOL)</label>
+        <input
+          className="jup-server-input"
+          type="number"
+          min="0"
+          step="0.001"
+          placeholder="0.00"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
+
+      <div className="jup-server-input-group">
+        <label className="jup-server-label">Slippage (bps)</label>
+        <input
+          className="jup-server-input"
+          type="number"
+          min="1"
+          max="5000"
+          step="1"
+          value={slippage}
+          onChange={(e) => setSlippage(e.target.value)}
+        />
+      </div>
+
+      <div className="jup-server-actions">
+        <button
+          className="jup-server-btn dry"
+          onClick={handleDryRun}
+          disabled={executing || !amount || parseFloat(amount) <= 0}
+        >
+          {executing ? '...' : 'Dry Run'}
+        </button>
+        <button
+          className="jup-server-btn live"
+          onClick={handleExecute}
+          disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0}
+          title={!keyLoaded ? 'Wallet key not loaded — cannot sign' : 'Execute live swap via Helius'}
+        >
+          {executing ? '...' : '⚡ Execute'}
+        </button>
+      </div>
+
+      {result && (
+        <div className={`jup-server-result ${result.status === 'confirmed' ? 'success' : result.status === 'simulated' ? 'sim' : 'error'}`}>
+          <div className="jup-server-result-status">
+            {result.status === 'confirmed' && '✅ Confirmed'}
+            {result.status === 'simulated' && '🧪 Dry Run Quote'}
+            {(result.status === 'error' || result.status === 'failed') && '❌ Failed'}
+          </div>
+          {result.signature && (
+            <a
+              className="jup-server-result-sig"
+              href={`https://solscan.io/tx/${result.signature}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {result.signature.slice(0, 12)}...{result.signature.slice(-8)}
+            </a>
+          )}
+          {result.error && <div className="jup-server-result-error">{result.error}</div>}
+          {result.quote && (
+            <div className="jup-server-result-quote">
+              {result.quote.inAmount} → {result.quote.outAmount}
+              {result.quote.priceImpactPct && ` (${result.quote.priceImpactPct}% impact)`}
+            </div>
+          )}
         </div>
       )}
 
-      <div className={`jupiter-terminal-frame ${isDisconnected ? 'jup-disabled' : ''}`} ref={containerRef}>
-        <div id="jupiter-swap-container" className="jupiter-swap-container" />
+      <div className="jup-server-info">
+        Signing with {walletRole} wallet · Sent via Helius staked connections
       </div>
     </div>
   );

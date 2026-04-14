@@ -901,7 +901,13 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
                   : 'You'}
                 {m.meta?.provider && (
                   <span className="agent-msg-provider">
-                    {m.meta.provider?.startsWith('headless') ? ' · headless' : m.meta.provider === 'ollama' ? ' · local' : ' · cloud'}
+                    {m.meta.provider?.startsWith('headless')
+                      ? ' · headless'
+                      : m.meta.provider === 'ollama'
+                        ? ' · local'
+                        : m.meta.provider?.includes('fallback') || m.meta.provider?.includes('lite') || m.meta.provider?.includes('preswitch')
+                          ? ` · ${m.meta.provider}`
+                          : ' · cloud'}
                   </span>
                 )}
               </div>

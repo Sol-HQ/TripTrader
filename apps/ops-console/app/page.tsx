@@ -782,7 +782,7 @@ export default function TerminalPage() {
               <div className="jupiter-mainnet-banner">
                 ⚠ Jupiter swaps are mainnet-only — devnet tokens cannot be swapped here
               </div>
-              <JupiterTerminal inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} activeWalletType={activeWalletType} />
+              <JupiterTerminal activeWallet={activeWalletType} inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} />
               <div className="sidebar-trade-divider" />
               <OrderPanel
                 dryRun={settings?.dry_run ?? true}

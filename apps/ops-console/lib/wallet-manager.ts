@@ -77,6 +77,11 @@ export function getFundingAddress(): string | null {
   return process.env.FUNDING_WALLET_ADDRESS || null;
 }
 
+export function getFundingPublicKey(): string | null {
+  const kp = getFundingKeypair();
+  return kp ? kp.publicKey.toBase58() : null;
+}
+
 // ── Cold Wallet / Treasury (destination only) ───────────────────
 
 export function getColdWalletAddress(): string | null {
@@ -200,13 +205,25 @@ export function signTransaction(tx: VersionedTransaction): VersionedTransaction 
  * Sign and send a versioned transaction.
  * Uses Helius Sender (staked connections) when available for faster landing,
  * falls back to standard RPC sendTransaction.
+ *
+ * @param serializedTx  Base64-encoded VersionedTransaction
+ * @param walletRole    Which server wallet to sign with ('trading' or 'funding')
  * Returns the transaction signature.
  */
 export async function signAndSendTransaction(
   serializedTx: string,
+  walletRole: 'trading' | 'funding' = 'trading',
 ): Promise<{ signature: string; slot: number }> {
   const conn = getConnection();
-  const keypair = getTradingKeypair();
+
+  let keypair: Keypair;
+  if (walletRole === 'funding') {
+    const fkp = getFundingKeypair();
+    if (!fkp) throw new Error('Funding wallet private key not configured');
+    keypair = fkp;
+  } else {
+    keypair = getTradingKeypair();
+  }
 
   // Deserialize the transaction from base64
   const txBuffer = Buffer.from(serializedTx, 'base64');
@@ -286,11 +303,21 @@ export function getWalletConfig(): WalletConfig {
   try {
     tradingAddress = getTradingPublicKey();
     tradingKeyConfigured = true;
-  } catch {
-    // Not configured
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.warn('[wallet-manager] Trading key failed:', msg);
+    // Check if the env var exists at all vs bad format
+    if (process.env.TRADING_WALLET_PRIVATE_KEY) {
+      console.warn('[wallet-manager] TRADING_WALLET_PRIVATE_KEY is set but failed to decode — check format (must be base58 64-byte secret key)');
+    } else {
+      console.warn('[wallet-manager] TRADING_WALLET_PRIVATE_KEY is not set in environment');
+    }
   }
 
   const fundingKp = getFundingKeypair();
+  if (!fundingKp && process.env.FUNDING_WALLET_PRIVATE_KEY) {
+    console.warn('[wallet-manager] FUNDING_WALLET_PRIVATE_KEY is set but failed to decode');
+  }
 
   return {
     tradingAddress,

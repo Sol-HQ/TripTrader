@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { getTradingPublicKey, signAndSendTransaction, getWalletConfig } from '@/lib/wallet-manager';
+import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, getWalletConfig } from '@/lib/wallet-manager';
 
 /**
  * POST /api/trade/execute
@@ -9,7 +9,7 @@ import { getTradingPublicKey, signAndSendTransaction, getWalletConfig } from '@/
  * logs the execution attempt, and returns the quote result.
  *
  * In DRY RUN mode: quotes are real, but no transaction is built or signed.
- * In LIVE mode with botSign=true: signs server-side with trading wallet.
+ * In LIVE mode with botSign=true: signs server-side with the specified wallet.
  * In LIVE mode with botSign=false: returns serialized tx for client-side signing.
  *
  * Body: {
@@ -19,7 +19,8 @@ import { getTradingPublicKey, signAndSendTransaction, getWalletConfig } from '@/
  *   slippageBps: number,
  *   side: 'buy' | 'sell',
  *   dryRun: boolean,
- *   botSign?: boolean,       // true = server signs with trading wallet
+ *   botSign?: boolean,       // true = server signs with specified wallet
+ *   signerWallet?: 'trading' | 'funding',  // which server wallet to sign with
  *   userPublicKey?: string   // required if botSign=false
  * }
  */
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest) {
     side,
     dryRun = true,
     botSign = false,
+    signerWallet = 'trading',
     userPublicKey,
     priorityFeeLamports,
   } = body as {
@@ -49,6 +51,7 @@ export async function POST(req: NextRequest) {
     side?: string;
     dryRun?: boolean;
     botSign?: boolean;
+    signerWallet?: 'trading' | 'funding';
     userPublicKey?: string;
     priorityFeeLamports?: number;
   };
@@ -143,14 +146,26 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Step 4: Live trade — build and optionally sign swap transaction ──
+  // Validate signerWallet param
+  const validWallets = ['trading', 'funding'] as const;
+  const resolvedWallet = validWallets.includes(signerWallet as typeof validWallets[number])
+    ? (signerWallet as 'trading' | 'funding')
+    : 'trading';
+
   // Resolve the signing public key
   let signerPublicKey: string;
   if (botSign) {
     try {
-      signerPublicKey = getTradingPublicKey();
+      if (resolvedWallet === 'funding') {
+        const fundingPk = getFundingPublicKey();
+        if (!fundingPk) throw new Error('Funding wallet private key not configured');
+        signerPublicKey = fundingPk;
+      } else {
+        signerPublicKey = getTradingPublicKey();
+      }
     } catch (err) {
       return NextResponse.json(
-        { error: err instanceof Error ? err.message : 'Trading wallet not configured' },
+        { error: err instanceof Error ? err.message : `${resolvedWallet} wallet not configured` },
         { status: 400 },
       );
     }
@@ -203,7 +218,7 @@ export async function POST(req: NextRequest) {
     // ── Bot signing mode: sign and send server-side ──
     if (botSign && swapData.swapTransaction) {
       try {
-        const result = await signAndSendTransaction(swapData.swapTransaction);
+        const result = await signAndSendTransaction(swapData.swapTransaction, resolvedWallet);
 
         // Update execution record
         if (execRow?.id) {
