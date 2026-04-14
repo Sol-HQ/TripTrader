@@ -1,0 +1,24 @@
+# ─────────────────────────────────────────────────────────────
+# Ops Console — .env.local  (local dev only)
+# ─────────────────────────────────────────────────────────────
+# Copy this file to:  apps/ops-console/.env.local
+# Only needed when running `pnpm dev` locally.
+# For Vercel deployment, use the Vercel Dashboard instead.
+# ─────────────────────────────────────────────────────────────
+
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...your-anon-key...
+SUPABASE_SERVICE_KEY=eyJ...your-service-role-key...
+
+HELIUS_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
+SOLANA_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
+
+FUNDING_WALLET_ADDRESS=
+COLD_WALLET_ADDRESS=
+
+# Headless gateway (use LAN IP when developing locally)
+NEXT_PUBLIC_HEADLESS_URL=http://192.168.x.x:4400
+
+# AI provider for built-in chat
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=llama-3.3-70b-versatile

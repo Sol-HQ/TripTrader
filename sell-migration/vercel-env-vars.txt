@@ -1,0 +1,51 @@
+# ─────────────────────────────────────────────────────────────
+# Vercel Environment Variables
+# ─────────────────────────────────────────────────────────────
+# Paste each KEY=VALUE pair into the Vercel Dashboard:
+#   Project → Settings → Environment Variables
+#
+# Set scope to: Production + Preview + Development
+# ─────────────────────────────────────────────────────────────
+
+# ── Supabase ──────────────────────────────────────────────────
+# Get from: supabase.com → Project → Settings → API
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...your-anon-key...
+SUPABASE_SERVICE_KEY=eyJ...your-service-role-key...
+
+# ── Solana RPC ────────────────────────────────────────────────
+# Get from: helius.dev → Dashboard → API Keys
+HELIUS_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
+SOLANA_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
+
+# ── Wallets (read-only addresses — NOT private keys) ──────────
+# These are for display/monitoring only. Never put private keys in Vercel.
+FUNDING_WALLET_ADDRESS=YourFundingWalletPublicKey
+COLD_WALLET_ADDRESS=YourTreasuryPublicKey
+
+# ── Headless Agent Gateway ────────────────────────────────────
+# The URL of your headless machine running agent-gateway.
+# Options:
+#   LAN only:    http://192.168.x.x:4400        (only works from same network)
+#   Cloudflare:  https://gateway.yourdomain.com  (works from anywhere)
+#   ngrok:       https://your-tunnel.ngrok.io    (temporary, for testing)
+#
+# ⚠️  This URL must be reachable FROM THE BROWSER (client-side fetch).
+#     If your headless machine is behind NAT, you need a tunnel.
+#     Cloudflare Tunnel (free) is the recommended production solution.
+NEXT_PUBLIC_HEADLESS_URL=https://gateway.yourdomain.com
+
+# ── AI Providers (used by server-side /api/agent/chat route) ──
+# At least one is required for the built-in chat to work.
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=llama-3.3-70b-versatile
+
+# Optional fallbacks
+GITHUB_TOKEN=
+GITHUB_MODEL=openai/gpt-4o-mini
+OLLAMA_BASE_URL=
+OLLAMA_MODEL=
+OPENAI_API_KEY=
+
+# ── Jupiter (optional — for swap execution) ───────────────────
+JUPITER_API_KEY=

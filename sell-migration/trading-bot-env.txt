@@ -1,0 +1,25 @@
+# ─────────────────────────────────────────────────────────────
+# Trading Bot — .env  (headless machine)
+# ─────────────────────────────────────────────────────────────
+# Copy this file to:  services/trading-bot/.env
+# ─────────────────────────────────────────────────────────────
+
+# ── Helius RPC ────────────────────────────────────────────────
+HELIUS_API_KEY=your-helius-api-key
+HELIUS_WS_URL=wss://atlas-mainnet.helius-rpc.com
+
+# Enable real-time WebSocket stream (burns credits — leave false for Phase 1)
+HELIUS_STREAM_ENABLED=false
+
+# ── Supabase ──────────────────────────────────────────────────
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_SERVICE_KEY=eyJ...your-service-role-key...
+
+# ── Data ──────────────────────────────────────────────────────
+RETENTION_HOURS=36
+CANDLE_FLUSH_INTERVAL_MS=60000
+
+# ── Wallet (PRIVATE — server-side only) ──────────────────────
+# Base58 secret key for the trading wallet
+# Generate with:  npx ts-node --esm scripts/generate-wallet.ts
+TRADING_WALLET_PRIVATE_KEY=

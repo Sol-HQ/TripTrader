@@ -1,0 +1,29 @@
+# ─────────────────────────────────────────────────────────────
+# Agent Gateway — .env  (headless machine)
+# ─────────────────────────────────────────────────────────────
+# Copy this file to:  services/agent-gateway/.env
+# ─────────────────────────────────────────────────────────────
+
+# REQUIRED — Bearer token for API auth
+# Must match what the ops-console sends (stored in localStorage as ktr_headless_key)
+AGENT_GATEWAY_KEY=ktr_GENERATE_A_STRONG_RANDOM_KEY_HERE
+
+# Port
+AGENT_GATEWAY_PORT=4400
+
+# CORS — restrict to your Vercel deployment URL in production
+# Example: https://triptrader.vercel.app
+# Use * only for local dev/testing
+CORS_ORIGIN=https://YOUR-VERCEL-URL.vercel.app
+
+# ── Inference Provider ────────────────────────────────────────
+# Groq (recommended — free, fast)
+GROQ_API_KEY=gsk_...
+
+# Ollama fallback (only used if no GROQ_API_KEY)
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+
+# ── Project Root ──────────────────────────────────────────────
+# Absolute path to the repo root on this machine
+# The project agent uses this to read source files
+PROJECT_ROOT=C:\path\to\solana-trading-agent-stack
