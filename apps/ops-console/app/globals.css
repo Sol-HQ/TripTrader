@@ -256,6 +256,25 @@ body.is-resizing * {
   gap: 6px;
 }
 
+/* Network mode badge */
+.network-badge {
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.5px;
+}
+.network-badge.devnet {
+  background: #1a1a3e;
+  color: #9999ff;
+  border: 1px solid #4a4aff40;
+}
+.network-badge.mainnet {
+  background: #1a2e1a;
+  color: #66ff66;
+  border: 1px solid #33aa3340;
+}
+
 /* ── Timeframe Bar ────────────────────────────────── */
 .tf-bar {
   display: flex;
@@ -4392,6 +4411,7 @@ body.is-resizing * {
 .wallet-transfer-row {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .wallet-transfer-dest {
@@ -4405,6 +4425,32 @@ body.is-resizing * {
   outline: none;
 }
 .wallet-transfer-dest:focus { border-color: var(--accent-cyan); }
+
+.wallet-transfer-from {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+.wallet-transfer-from:focus { border-color: var(--accent-cyan); }
+
+.wallet-transfer-addr {
+  flex: 1;
+  min-width: 200px;
+  padding: 6px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  outline: none;
+}
+.wallet-transfer-addr:focus { border-color: var(--accent-cyan); }
 
 .wallet-transfer-amount {
   width: 100px;

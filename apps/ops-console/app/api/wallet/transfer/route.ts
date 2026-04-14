@@ -74,12 +74,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Trading wallet not configured' }, { status: 400 });
     }
   } else {
-    // SECURITY: Only internal wallets are allowed as destinations.
-    // No arbitrary/external addresses permitted.
-    return NextResponse.json(
-      { error: 'Destination must be cold, funding, or trading — external addresses are blocked' },
-      { status: 403 },
-    );
+    // External address — only allowed on devnet for testing
+    const networkMode = process.env.NEXT_PUBLIC_NETWORK_MODE ?? 'devnet';
+    if (networkMode === 'mainnet') {
+      return NextResponse.json(
+        { error: 'External address transfers are disabled on mainnet — use cold, funding, or trading' },
+        { status: 403 },
+      );
+    }
+    // Validate base58 public key format
+    try {
+      new PublicKey(destination);
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid destination address — must be a valid Solana base58 public key' },
+        { status: 400 },
+      );
+    }
+    destAddress = destination;
   }
 
   // Resolve source keypair

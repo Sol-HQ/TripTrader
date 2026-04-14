@@ -598,7 +598,7 @@ function ServerSwapPanel({
           {result.signature && (
             <a
               className="jup-server-result-sig"
-              href={`https://solscan.io/tx/${result.signature}`}
+              href={`https://${process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? '' : 'devnet.'}solscan.io/tx/${result.signature}`}
               target="_blank"
               rel="noopener noreferrer"
             >

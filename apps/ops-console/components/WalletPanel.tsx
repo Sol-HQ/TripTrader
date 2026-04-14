@@ -72,7 +72,9 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
   const [balanceError, setBalanceError] = useState('');
   const [transferring, setTransferring] = useState(false);
   const [transferAmount, setTransferAmount] = useState('');
-  const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold'>('fund-to-trade');
+  const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold' | 'external'>('fund-to-trade');
+  const [externalAddr, setExternalAddr] = useState('');
+  const [externalFrom, setExternalFrom] = useState<'trading' | 'funding'>('trading');
 
 
   const fetchWallets = useCallback(async () => {
@@ -123,11 +125,21 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
     setTransferring(true);
     setError('');
     try {
-      const body = transferDir === 'fund-to-trade'
-        ? { from: 'funding', destination: 'trading', amountSol: amt }
-        : transferDir === 'trade-to-fund'
-        ? { from: 'trading', destination: 'funding', amountSol: amt }
-        : { from: 'trading', destination: 'cold', amountSol: amt };
+      let body: Record<string, unknown>;
+      if (transferDir === 'external') {
+        if (!externalAddr || externalAddr.length < 32) {
+          setError('Enter a valid Solana address');
+          setTransferring(false);
+          return;
+        }
+        body = { from: externalFrom, destination: externalAddr, amountSol: amt };
+      } else if (transferDir === 'fund-to-trade') {
+        body = { from: 'funding', destination: 'trading', amountSol: amt };
+      } else if (transferDir === 'trade-to-fund') {
+        body = { from: 'trading', destination: 'funding', amountSol: amt };
+      } else {
+        body = { from: 'trading', destination: 'cold', amountSol: amt };
+      }
 
       const res = await fetch('/api/wallet/transfer', {
         method: 'POST',
@@ -410,7 +422,30 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               {config?.tradingKeyConfigured && config?.coldAddress && (
                 <option value="trade-to-cold">Trading → Treasury</option>
               )}
+              {process.env.NEXT_PUBLIC_NETWORK_MODE !== 'mainnet' && (
+                <option value="external">Send to External Address</option>
+              )}
             </select>
+            {transferDir === 'external' && (
+              <>
+                <select
+                  className="wallet-transfer-from"
+                  value={externalFrom}
+                  onChange={(e) => setExternalFrom(e.target.value as 'trading' | 'funding')}
+                  title="Send from"
+                >
+                  {config?.tradingKeyConfigured && <option value="trading">From Trading</option>}
+                  {config?.fundingKeyConfigured && <option value="funding">From Funding</option>}
+                </select>
+                <input
+                  className="wallet-transfer-addr"
+                  type="text"
+                  placeholder="Destination address (base58)"
+                  value={externalAddr}
+                  onChange={(e) => setExternalAddr(e.target.value.trim())}
+                />
+              </>
+            )}
             <input
               className="wallet-transfer-amount"
               type="number"
@@ -441,7 +476,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
         </div>
       )}
 
-      {/* SECURITY: External address sends removed. Transfers only between internal wallets. */}
+      {/* External address sends available on devnet only. Mainnet: internal wallets only. */}
     </div>
   );
 }

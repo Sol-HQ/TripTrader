@@ -578,6 +578,9 @@ export default function TerminalPage() {
         </div>
 
         <div className="header-status">
+          <span className={`status-label network-badge ${process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'mainnet' : 'devnet'}`}>
+            {process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'MAINNET' : 'DEVNET'}
+          </span>
           {isLive && (
             <span className="status-label live-indicator">
               <span className="status-dot live-pulse" /> LIVE
