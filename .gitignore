@@ -6,6 +6,7 @@ build
 .env.local
 .env.*.local
 .supabase
+supabase/.temp
 coverage
 *.log
 *.tsbuildinfo
