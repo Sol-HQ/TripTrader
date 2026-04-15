@@ -7,6 +7,7 @@ interface Props {
   outputMint?: string;
   /** Wallet selection from the header — drives which wallet is used for swaps */
   activeWallet?: 'trading' | 'funding' | 'browser' | null;
+  networkMode?: 'devnet' | 'mainnet';
 }
 
 type SwapWallet = 'trading' | 'funding' | 'browser';
@@ -33,7 +34,7 @@ declare global {
   }
 }
 
-export default function JupiterTerminal({ inputMint, outputMint, activeWallet }: Props) {
+export default function JupiterTerminal({ inputMint, outputMint, activeWallet, networkMode = 'devnet' }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scriptLoaded = useRef(false);
   const initialized = useRef(false);
@@ -220,6 +221,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet }:
           keyLoaded={activeKeyLoaded}
           inputMint={inputMint}
           outputMint={outputMint}
+          networkMode={networkMode}
         />
       )}
     </div>
@@ -260,12 +262,14 @@ function ServerSwapPanel({
   keyLoaded,
   inputMint: propInputMint,
   outputMint: propOutputMint,
+  networkMode = 'devnet',
 }: {
   walletRole: 'trading' | 'funding';
   activeAddr: string | null;
   keyLoaded: boolean;
   inputMint?: string;
   outputMint?: string;
+  networkMode?: 'devnet' | 'mainnet';
 }) {
   const SOL = 'So11111111111111111111111111111111111111112';
   const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -598,7 +602,7 @@ function ServerSwapPanel({
           {result.signature && (
             <a
               className="jup-server-result-sig"
-              href={`https://${process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? '' : 'devnet.'}solscan.io/tx/${result.signature}`}
+              href={`https://${networkMode === 'mainnet' ? '' : 'devnet.'}solscan.io/tx/${result.signature}`}
               target="_blank"
               rel="noopener noreferrer"
             >

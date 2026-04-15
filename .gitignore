@@ -9,6 +9,8 @@ build
 coverage
 *.log
 *.tsbuildinfo
+build-log*.txt
+build-output*.txt
 .DS_Store
 *-secrets-*.zip
 docs/TEO-SECRETS-TRANSFER.md

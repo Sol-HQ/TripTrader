@@ -74,7 +74,7 @@ html, body {
 /* ── Layout ───────────────────────────────────────── */
 .terminal-root {
   display: grid;
-  grid-template-rows: 48px 1fr 6px var(--bottom-h, 320px);
+  grid-template-rows: 48px 1fr 8px var(--bottom-h, 320px);
   grid-template-columns: 1fr 320px;
   grid-template-areas:
     "header  header"
@@ -89,7 +89,7 @@ html, body {
 /* ── Resize Handle ─── */
 .resize-handle {
   grid-area: resize;
-  height: 6px;
+  height: 8px;
   background: var(--bg-secondary);
   cursor: row-resize;
   display: flex;
@@ -98,7 +98,8 @@ html, body {
   z-index: 10;
   -webkit-user-select: none;
   user-select: none;
-  transition: background 0.15s;
+  transition: background 0.12s ease;
+  touch-action: none;
 }
 .resize-handle:hover,
 .resize-handle.dragging {
@@ -106,22 +107,28 @@ html, body {
 }
 .resize-handle::after {
   content: '';
-  width: 40px;
+  width: 48px;
   height: 3px;
   border-radius: 2px;
   background: var(--text-dim);
+  transition: background 0.12s ease, width 0.12s ease;
 }
 .resize-handle:hover::after,
 .resize-handle.dragging::after {
   background: var(--bg-primary);
+  width: 64px;
 }
 
-/* Block all text selection while resize-dragging */
+/* Block all text selection AND iframe mouse-steal while resize-dragging */
 body.is-resizing,
 body.is-resizing * {
   -webkit-user-select: none !important;
   user-select: none !important;
   cursor: row-resize !important;
+}
+body.is-resizing iframe,
+body.is-resizing .chart-wrapper {
+  pointer-events: none !important;
 }
 
 .terminal-header {
@@ -256,23 +263,99 @@ body.is-resizing * {
   gap: 6px;
 }
 
-/* Network mode badge */
-.network-badge {
+/* Network toggle button */
+.network-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 700;
   font-size: 11px;
-  padding: 2px 8px;
+  padding: 4px 12px;
   border-radius: var(--radius-sm);
   letter-spacing: 0.5px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.network-badge.devnet {
+.network-toggle.devnet {
   background: #1a1a3e;
   color: #9999ff;
-  border: 1px solid #4a4aff40;
+  border-color: #4a4aff40;
 }
-.network-badge.mainnet {
+.network-toggle.devnet:hover {
+  background: #2a2a5e;
+  border-color: #6a6aff60;
+}
+.network-toggle.mainnet {
   background: #1a2e1a;
   color: #66ff66;
-  border: 1px solid #33aa3340;
+  border-color: #33aa3340;
+}
+.network-toggle.mainnet:hover {
+  background: #2a3e2a;
+  border-color: #44bb4460;
+}
+.network-toggle-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.network-toggle-dot.devnet {
+  background: #6a6aff;
+  box-shadow: 0 0 6px #6a6aff80;
+  animation: net-pulse 2s ease-in-out infinite;
+}
+.network-toggle-dot.mainnet {
+  background: #44cc44;
+  box-shadow: 0 0 6px #44cc4480;
+  animation: net-pulse 2s ease-in-out infinite;
+}
+@keyframes net-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Wallet panel network + RPC pills */
+.wallet-network-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.3px;
+}
+.wallet-network-pill.devnet {
+  background: #1a1a3e;
+  color: #9999ff;
+}
+.wallet-network-pill.mainnet {
+  background: #1a2e1a;
+  color: #66ff66;
+}
+.wallet-network-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.wallet-network-dot.devnet { background: #6a6aff; }
+.wallet-network-dot.mainnet { background: #44cc44; }
+
+.wallet-rpc-pill {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+}
+.wallet-rpc-pill.connected {
+  background: #1a2e1a;
+  color: #66ff66;
+}
+.wallet-rpc-pill.disconnected {
+  background: #2e1a1a;
+  color: #ff6666;
 }
 
 /* ── Timeframe Bar ────────────────────────────────── */

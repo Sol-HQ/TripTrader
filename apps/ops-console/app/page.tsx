@@ -88,39 +88,69 @@ export default function TerminalPage() {
   // Active wallet for manual trades (trading / funding / browser / null = disconnected)
   const [activeWalletType, setActiveWalletType] = useState<'trading' | 'funding' | 'browser' | null>('trading');
 
-  // Resizable bottom panel
-  const [bottomHeight, setBottomHeight] = useState(320);
+  // Network mode — toggleable (persisted in localStorage, env var is default)
+  const [networkMode, setNetworkMode] = useState<'devnet' | 'mainnet'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('kt-network-mode');
+      if (saved === 'mainnet' || saved === 'devnet') return saved;
+    }
+    return (process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'mainnet' : 'devnet');
+  });
+  const toggleNetwork = useCallback(() => {
+    setNetworkMode((prev) => {
+      const next = prev === 'devnet' ? 'mainnet' : 'devnet';
+      localStorage.setItem('kt-network-mode', next);
+      return next;
+    });
+  }, []);
+
+  // Resizable bottom panel — smooth, throttled, iframe-safe
+  const [bottomHeight, setBottomHeight] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('kt-bottom-height');
+      return saved ? Math.max(180, Math.min(window.innerHeight - 200, parseInt(saved, 10))) : 320;
+    }
+    return 320;
+  });
   const [isDragging, setIsDragging] = useState(false);
-  const startYRef = useRef(0);
-  const startHeightRef = useRef(320);
+  const dragStateRef = useRef({ active: false, startY: 0, startH: 320 });
+  const rafRef = useRef<number>(0);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
-      if (!startYRef.current) return;
-      const delta = startYRef.current - e.clientY;
-      const next = Math.max(180, Math.min(window.innerHeight - 200, startHeightRef.current + delta));
-      setBottomHeight(next);
+      if (!dragStateRef.current.active) return;
+      e.preventDefault();
+      // Throttle to requestAnimationFrame — one paint per frame, no jitter
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        const delta = dragStateRef.current.startY - e.clientY;
+        const next = Math.max(180, Math.min(window.innerHeight - 200, dragStateRef.current.startH + delta));
+        setBottomHeight(next);
+      });
     };
     const handleMouseUp = () => {
-      if (startYRef.current) {
-        startYRef.current = 0;
-        setIsDragging(false);
-        document.body.style.cursor = '';
-        document.body.classList.remove('is-resizing');
-      }
+      if (!dragStateRef.current.active) return;
+      dragStateRef.current.active = false;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      setIsDragging(false);
+      document.body.style.cursor = '';
+      document.body.classList.remove('is-resizing');
+      // Persist panel height to localStorage
+      localStorage.setItem('kt-bottom-height', String(Math.round(bottomHeight)));
     };
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, []);
+  }, [bottomHeight]);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
     setIsDragging(true);
-    startYRef.current = e.clientY;
-    startHeightRef.current = bottomHeight;
+    dragStateRef.current = { active: true, startY: e.clientY, startH: bottomHeight };
     document.body.style.cursor = 'row-resize';
     document.body.classList.add('is-resizing');
   }, [bottomHeight]);
@@ -578,9 +608,14 @@ export default function TerminalPage() {
         </div>
 
         <div className="header-status">
-          <span className={`status-label network-badge ${process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'mainnet' : 'devnet'}`}>
-            {process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'MAINNET' : 'DEVNET'}
-          </span>
+          <button
+            className={`network-toggle ${networkMode}`}
+            onClick={toggleNetwork}
+            title={`Click to switch to ${networkMode === 'devnet' ? 'Mainnet' : 'Devnet'}`}
+          >
+            <span className={`network-toggle-dot ${networkMode}`} />
+            {networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}
+          </button>
           {isLive && (
             <span className="status-label live-indicator">
               <span className="status-dot live-pulse" /> LIVE
@@ -785,7 +820,7 @@ export default function TerminalPage() {
               <div className="jupiter-mainnet-banner">
                 ⚠ Jupiter swaps are mainnet-only — devnet tokens cannot be swapped here
               </div>
-              <JupiterTerminal activeWallet={activeWalletType} inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} />
+              <JupiterTerminal activeWallet={activeWalletType} networkMode={networkMode} inputMint={activeMint === 'So11111111111111111111111111111111111111112' ? undefined : 'So11111111111111111111111111111111111111112'} outputMint={activeMint === 'So11111111111111111111111111111111111111112' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : activeMint} />
             </>
           )}
         </div>
@@ -863,7 +898,7 @@ export default function TerminalPage() {
             />
           )}
           {bottomTab === 'wallet' && (
-            <WalletPanel prices={prices} refreshKey={walletRefreshKey} strategies={liftedStrategies} />
+            <WalletPanel prices={prices} refreshKey={walletRefreshKey} strategies={liftedStrategies} networkMode={networkMode} />
           )}
           {bottomTab === 'positions' && (
             <PositionsPanel positions={positions} prices={prices} />

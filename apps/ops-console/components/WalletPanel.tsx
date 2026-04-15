@@ -43,6 +43,7 @@ interface Props {
   prices: Record<string, { price: number; change24h: number }>;
   refreshKey?: number;
   strategies?: StrategySlot[];
+  networkMode?: 'devnet' | 'mainnet';
 }
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -63,7 +64,7 @@ function CopyAddr({ address, label }: { address: string; label?: string }) {
   );
 }
 
-export default function WalletPanel({ prices, refreshKey, strategies = [] }: Props) {
+export default function WalletPanel({ prices, refreshKey, strategies = [], networkMode = 'devnet' }: Props) {
   const [config, setConfig] = useState<WalletConfig | null>(null);
   const [diagnostics, setDiagnostics] = useState<WalletDiagnostics | null>(null);
   const [wallets, setWallets] = useState<WalletBalance[]>([]);
@@ -227,6 +228,13 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
       <div className="wallet-portfolio-bar">
         <div className="wallet-portfolio-label">Total Portfolio</div>
         <div className="wallet-portfolio-value">{fmtUsd(totalPortfolio)}</div>
+        <span className={`wallet-network-pill ${networkMode}`}>
+          <span className={`wallet-network-dot ${networkMode}`} />
+          {networkMode === 'mainnet' ? 'Mainnet' : 'Devnet'}
+        </span>
+        <span className={`wallet-rpc-pill ${diagnostics?.rpcConfigured ? 'connected' : 'disconnected'}`}>
+          {diagnostics?.rpcConfigured ? 'RPC Connected' : 'No RPC'}
+        </span>
         <button
           className="wallet-refresh-btn"
           onClick={fetchWallets}
@@ -280,7 +288,9 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config?.fundingKeyConfigured ? 'dot-green' : 'dot-yellow'}`} />
                 <span className="wallet-status-text">
-                  {config?.fundingKeyConfigured ? 'Key loaded — can transfer' : 'Watch-only (address only, no signing key)'}
+                  {config?.fundingKeyConfigured
+                    ? `Key loaded — can sign transfers (${networkMode})`
+                    : `Address-only — read-only mode (${networkMode})`}
                 </span>
               </div>
               {!config?.fundingKeyConfigured && diagnostics?.fundingKeyError && (
@@ -361,7 +371,9 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config?.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
                 <span className="wallet-status-text">
-                  {config?.tradingKeyConfigured ? 'Key loaded — trades active' : 'Key not loaded — cannot sign trades'}
+                  {config?.tradingKeyConfigured
+                    ? `Key loaded — trades active (${networkMode})`
+                    : `Key not loaded — read-only (${networkMode})`}
                 </span>
               </div>
               {!config?.tradingKeyConfigured && diagnostics?.tradingKeyError && (
@@ -422,7 +434,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [] }: Pro
               {config?.tradingKeyConfigured && config?.coldAddress && (
                 <option value="trade-to-cold">Trading → Treasury</option>
               )}
-              {process.env.NEXT_PUBLIC_NETWORK_MODE !== 'mainnet' && (
+              {networkMode !== 'mainnet' && (
                 <option value="external">Send to External Address</option>
               )}
             </select>

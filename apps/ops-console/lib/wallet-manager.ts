@@ -168,14 +168,18 @@ export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
   const results: WalletBalance[] = [];
   const fetches: Promise<void>[] = [];
 
-  // Trading wallet (always available if key is set)
+  // Trading wallet — try keypair first, fall back to address-only (read-only balance)
+  let tradingAddr: string | null = null;
   try {
-    const tradingAddr = getTradingPublicKey();
+    tradingAddr = getTradingPublicKey();
+  } catch {
+    // Key decode failed — try address-only fallback
+    tradingAddr = getTradingAddress();
+  }
+  if (tradingAddr) {
     fetches.push(
       fetchWalletBalance(tradingAddr, 'trading').then((b) => { results.push(b); }),
     );
-  } catch {
-    // Key not configured — skip
   }
 
   // Funding wallet
