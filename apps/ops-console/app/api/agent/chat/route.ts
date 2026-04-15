@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import OpenAI from 'openai';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import { requireAuth } from '@/lib/api-auth';
 import { fetchAllWalletBalances, getWalletConfig } from '@/lib/wallet-manager';
 import { KNOWN_TOKENS, findToken } from '@/lib/tokens';
 import { readFileSync, readdirSync, statSync } from 'fs';
@@ -1062,6 +1063,9 @@ export async function GET() {
 /* ─── Runtime config update (hot-swap provider/key/model) ── */
 
 export async function PUT(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+
   let body: Partial<RuntimeConfig>;
   try {
     body = await req.json();

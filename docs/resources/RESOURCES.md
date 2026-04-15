@@ -16,6 +16,16 @@ Every external tool, library, reference, and pattern resource used or evaluated 
 | Helius RPC | Solana RPC provider | RPC fallback chain | https://helius.dev |
 | pnpm Workspaces | Monorepo package management | Root `pnpm-workspace.yaml` | https://pnpm.io/workspaces |
 
+## MCP SERVERS — Wired in `.vscode/mcp.json`
+
+| Server | Type | What | Tools | Link |
+|--------|------|------|-------|------|
+| **Supabase** | HTTP | Database queries, schema, RLS | Full Supabase toolset | https://mcp.supabase.com |
+| **Helius** | stdio (npx) | Solana RPC + DAS via agents | `get_asset`, `get_assets_by_owner`, `search_assets`, `get_token_accounts`, `get_signatures`, `get_parsed_transactions`, `get_current_tps`, `get_priority_fee_estimate` | https://github.com/AntonyDevs/helius-mcp-server |
+| **Jupiter** | stdio (npx) | Swap quote + execution via agents | `get-ultra-order`, `execute-ultra-order` | https://github.com/kukapay/jupiter-mcp |
+| **1inch** | HTTP | Multi-chain DeFi data (quotes, portfolio, gas) | Read-only DeFi analytics | https://api.1inch.com/mcp/protocol |
+| **Solscan** | stdio (npx) | On-chain analytics, accounts, txs | Block explorer tools | https://github.com/wowinter13/solscan-mcp |
+
 ## RECOMMENDED — Evaluated, Ready to Integrate
 
 | Resource | What | Why | Safety | Link |

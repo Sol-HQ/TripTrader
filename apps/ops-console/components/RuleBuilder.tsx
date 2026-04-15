@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from 'react';
 import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
+import { authHeaders } from '@/lib/auth-headers';
 import type { StrategySlot, StrategyRule } from '@/components/AutopilotPanel';
 import { TRIGGER_OPTIONS, type Rule } from '@/types/trading';
 
@@ -39,7 +40,7 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
     try {
       const res = await fetch('/api/rules', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           token_mint: formMint,
           trigger_type: formTrigger,
@@ -69,7 +70,7 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
     try {
       await fetch('/api/rules', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ id: rule.id, enabled: next }),
       });
       onRulesChange(rules.map((r) => r.id === rule.id ? { ...r, enabled: next } : r));
@@ -81,7 +82,7 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
 
   const handleDelete = useCallback(async (rule: Rule) => {
     try {
-      await fetch(`/api/rules?id=${rule.id}`, { method: 'DELETE' });
+      await fetch(`/api/rules?id=${rule.id}`, { method: 'DELETE', headers: authHeaders() });
       onRulesChange(rules.filter((r) => r.id !== rule.id));
       addLog('rule', `Deleted rule: ${rule.trigger_type}`);
     } catch {

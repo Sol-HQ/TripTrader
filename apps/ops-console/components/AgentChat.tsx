@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { authHeaders } from '@/lib/auth-headers';
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -387,7 +388,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
       const res = await fetch('/api/agent/chat', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(payload),
       });
       const data = await res.json();

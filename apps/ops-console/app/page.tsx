@@ -559,7 +559,7 @@ export default function TerminalPage() {
   const handleCreateRule = useCallback(async (rule: { token_mint: string; trigger_type: string; threshold: string; mode: string; cooldown_ms: number }) => {
     const res = await fetch('/api/rules', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(rule),
     });
     if (!res.ok) {
@@ -571,7 +571,7 @@ export default function TerminalPage() {
   }, []);
 
   const handleDeleteRule = useCallback(async (ruleId: string) => {
-    await fetch(`/api/rules?id=${ruleId}`, { method: 'DELETE' });
+    await fetch(`/api/rules?id=${ruleId}`, { method: 'DELETE', headers: authHeaders() });
     setRules((prev) => prev.filter((r) => r.id !== ruleId));
     addLog('rule', 'Deleted rule');
   }, [addLog]);
@@ -579,7 +579,7 @@ export default function TerminalPage() {
   const handleToggleRule = useCallback(async (ruleId: string, enabled: boolean) => {
     await fetch('/api/rules', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ id: ruleId, enabled }),
     });
     setRules((prev) => prev.map((r) => r.id === ruleId ? { ...r, enabled } : r));
