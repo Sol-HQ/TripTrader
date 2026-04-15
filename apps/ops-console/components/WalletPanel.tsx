@@ -254,6 +254,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
         <div className="wallet-section wallet-section-funding">
           <div className="wallet-section-header">
             <span className="wallet-role-badge wallet-badge-funding">FUNDING</span>
+            <span className={`wallet-card-network ${networkMode}`}>{networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}</span>
             <span className="wallet-section-subtitle">Deposit & hold SOL</span>
           </div>
           {fundingWallet ? (
@@ -321,6 +322,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
         <div className="wallet-section wallet-section-trading">
           <div className="wallet-section-header">
             <span className="wallet-role-badge wallet-badge-trading">TRADING</span>
+            <span className={`wallet-card-network ${networkMode}`}>{networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}</span>
             <span className="wallet-section-subtitle">Bot executes swaps here</span>
           </div>
           {tradingWallet ? (

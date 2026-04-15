@@ -639,22 +639,53 @@ export default function TerminalPage() {
 
         {/* ── Wallet Selector (manual trading target) ── */}
         <div className="header-wallet-selector">
-          <span className={`header-wallet-dot ${activeWalletType ? 'connected' : 'disconnected'}`} />
-          <button className={`header-wallet-btn ${activeWalletType === 'trading' ? 'active' : ''}`}
-            onClick={() => setActiveWalletType(activeWalletType === 'trading' ? null : 'trading')}
-            title="Use server-side trading wallet for manual trades">
-            Trading
-          </button>
-          <button className={`header-wallet-btn ${activeWalletType === 'funding' ? 'active' : ''}`}
-            onClick={() => setActiveWalletType(activeWalletType === 'funding' ? null : 'funding')}
-            title="Use server-side funding wallet for transfers">
-            Funding
-          </button>
-          <button className={`header-wallet-btn ${activeWalletType === 'browser' ? 'active' : ''}`}
-            onClick={() => setActiveWalletType(activeWalletType === 'browser' ? null : 'browser')}
-            title="Connect browser wallet (Phantom/Backpack) for manual trades">
-            Browser
-          </button>
+          {/* Trading Wallet */}
+          <div className={`header-wallet-card ${activeWalletType === 'trading' ? 'active' : ''}`}>
+            <button
+              className="header-wallet-card-btn"
+              onClick={() => setActiveWalletType(activeWalletType === 'trading' ? null : 'trading')}
+              title={activeWalletType === 'trading' ? 'Click to disconnect trading wallet' : 'Click to connect trading wallet'}
+            >
+              <span className={`header-wallet-dot ${activeWalletType === 'trading' ? 'connected' : 'disconnected'}`} />
+              <span className="header-wallet-name">Trading</span>
+              <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
+            </button>
+            <span className="header-wallet-state">
+              {activeWalletType === 'trading' ? 'Connected' : 'Off'}
+            </span>
+          </div>
+
+          {/* Funding Wallet */}
+          <div className={`header-wallet-card ${activeWalletType === 'funding' ? 'active' : ''}`}>
+            <button
+              className="header-wallet-card-btn"
+              onClick={() => setActiveWalletType(activeWalletType === 'funding' ? null : 'funding')}
+              title={activeWalletType === 'funding' ? 'Click to disconnect funding wallet' : 'Click to connect funding wallet'}
+            >
+              <span className={`header-wallet-dot ${activeWalletType === 'funding' ? 'connected' : 'disconnected'}`} />
+              <span className="header-wallet-name">Funding</span>
+              <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
+            </button>
+            <span className="header-wallet-state">
+              {activeWalletType === 'funding' ? 'Connected' : 'Off'}
+            </span>
+          </div>
+
+          {/* Browser Wallet */}
+          <div className={`header-wallet-card ${activeWalletType === 'browser' ? 'active' : ''}`}>
+            <button
+              className="header-wallet-card-btn"
+              onClick={() => setActiveWalletType(activeWalletType === 'browser' ? null : 'browser')}
+              title={activeWalletType === 'browser' ? 'Click to disconnect browser wallet' : 'Click to connect browser wallet (Phantom/Backpack)'}
+            >
+              <span className={`header-wallet-dot ${activeWalletType === 'browser' ? 'connected' : 'disconnected'}`} />
+              <span className="header-wallet-name">Browser</span>
+              <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
+            </button>
+            <span className="header-wallet-state">
+              {activeWalletType === 'browser' ? 'Connected' : 'Off'}
+            </span>
+          </div>
         </div>
       </header>
 

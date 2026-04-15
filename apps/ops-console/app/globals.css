@@ -4730,6 +4730,26 @@ body.is-resizing .chart-wrapper {
   font-style: italic;
 }
 
+/* Network badge inside wallet card */
+.wallet-card-network {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+  line-height: 1;
+}
+.wallet-card-network.devnet {
+  background: #1a1a3e;
+  color: #9999ff;
+  border: 1px solid #6a6aff60;
+}
+.wallet-card-network.mainnet {
+  background: #1a2e1a;
+  color: #66ff66;
+  border: 1px solid #44cc4460;
+}
+
 .wallet-balance-block {
   padding: 8px 0;
 }
@@ -5649,36 +5669,95 @@ body.is-resizing .chart-wrapper {
 /* ── Header Wallet Selector ── */
 .header-wallet-selector {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: stretch;
+  gap: 6px;
   margin-left: auto;
-  padding: 2px 4px;
+  padding: 3px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-card);
 }
-.header-wallet-btn {
-  padding: 3px 8px;
+
+/* Individual wallet card */
+.header-wallet-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border-radius: 4px;
   border: 1px solid transparent;
+  padding: 2px 4px;
+  transition: border-color 0.15s, background 0.15s;
+  min-width: 64px;
+}
+.header-wallet-card.active {
+  border-color: var(--neon-green);
+  background: var(--neon-green-dim);
+}
+.header-wallet-card:not(.active):hover {
+  background: rgba(255,255,255,0.03);
+}
+
+.header-wallet-card-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   background: none;
+  border: none;
   color: var(--text-dim);
   font-size: 10px;
   font-weight: 600;
   cursor: pointer;
+  padding: 2px 4px;
   border-radius: 3px;
-  transition: all 0.15s;
   white-space: nowrap;
+  transition: color 0.15s;
 }
-.header-wallet-btn:hover {
-  color: var(--text-primary);
-  background: rgba(255,255,255,0.04);
-}
-.header-wallet-btn.active {
+.header-wallet-card.active .header-wallet-card-btn {
   color: var(--neon-green);
-  border-color: var(--neon-green);
-  background: var(--neon-green-dim);
   text-shadow: var(--neon-green-text);
 }
+.header-wallet-card-btn:hover {
+  color: var(--text-primary);
+}
+
+.header-wallet-name {
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+/* Network badge inside wallet card */
+.header-wallet-net {
+  font-size: 8px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+  line-height: 1;
+}
+.header-wallet-net.devnet {
+  background: #2a2a5e;
+  color: #9999ff;
+  border: 1px solid #6a6aff60;
+}
+.header-wallet-net.mainnet {
+  background: #1a2e1a;
+  color: #66ff66;
+  border: 1px solid #44cc4460;
+}
+
+/* Connect/disconnect state label */
+.header-wallet-state {
+  font-size: 8px;
+  color: var(--text-muted);
+  letter-spacing: 0.3px;
+  opacity: 0.7;
+}
+.header-wallet-card.active .header-wallet-state {
+  color: var(--neon-green);
+  opacity: 1;
+}
+
 .header-wallet-dot {
   width: 6px; height: 6px; border-radius: 50%;
   flex-shrink: 0;

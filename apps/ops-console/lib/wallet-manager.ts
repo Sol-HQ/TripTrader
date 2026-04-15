@@ -20,6 +20,7 @@ export function getConnection(): Connection {
   if (!_connection) {
     const url =
       process.env.HELIUS_RPC_URL ??
+      process.env.NEXT_PUBLIC_HELIUS_RPC_URL ??
       process.env.SOLANA_RPC_URL ??
       'https://api.mainnet-beta.solana.com';
     _connection = new Connection(url, 'confirmed');
