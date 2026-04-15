@@ -53,8 +53,8 @@ export async function POST(req: NextRequest) {
   }
 
   const amount = Number(amountSol);
-  if (isNaN(amount) || amount <= 0 || amount > 1000) {
-    return NextResponse.json({ error: 'Invalid amount (must be 0 < amount ≤ 1000 SOL)' }, { status: 400 });
+  if (isNaN(amount) || amount <= 0 || amount > 100) {
+    return NextResponse.json({ error: 'Invalid amount (must be 0 < amount ≤ 100 SOL)' }, { status: 400 });
   }
 
   const config = getWalletConfig();

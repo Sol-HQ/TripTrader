@@ -28,7 +28,6 @@ The UI is split into two zones:
 - **RuleBuilder** — trigger rules (price cross, % change, volume spike)
 - **EventLog** — system event stream
 - **UserAlertsPanel** — user-configurable alerts
-- **BotAlertsPanel** — bot-generated alerts
 
 ### Wallet Architecture
 - **Trading wallet** — server-side keypair for bot execution (env: TRADING_WALLET_PRIVATE_KEY)

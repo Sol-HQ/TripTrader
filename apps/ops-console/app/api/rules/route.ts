@@ -84,6 +84,8 @@ export async function POST(req: NextRequest) {
       mode,
       trigger_type,
       threshold: String(threshold),
+      action_type,
+      action_payload: action_payload ?? null,
       cooldown_ms: Math.max(0, Number(cooldown_ms) || 0),
       max_notional_usd: max_notional_usd ?? null,
       persistence_ms: 0,
@@ -111,6 +113,7 @@ export async function PATCH(req: NextRequest) {
 
   const allowedKeys = [
     'mode', 'trigger_type', 'threshold',
+    'action_type', 'action_payload',
     'cooldown_ms', 'max_notional_usd', 'enabled',
   ];
   const safeUpdates: Record<string, unknown> = {};

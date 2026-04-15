@@ -80,6 +80,38 @@ const KNOWN_MODELS: Record<string, { label: string; id: string }[]> = {
   ],
 };
 
+/* ─── Provider display config (drives settings panel + pill) ── */
+
+interface ProviderDef {
+  id: string;
+  icon: string;
+  name: string;
+  tier: string;
+  keyLabel: string;
+  keyPlaceholder: string;
+  defaultModel: string;
+  statusKey: keyof ProviderStatus;
+  payloadKeyField: string;
+  payloadModelField: string;
+}
+
+const PROVIDERS: ProviderDef[] = [
+  { id: 'groq', icon: '⚡', name: 'Groq', tier: 'Free: 30 req/min', keyLabel: 'API Key', keyPlaceholder: 'gsk_...', defaultModel: 'llama-3.3-70b-versatile', statusKey: 'groq', payloadKeyField: 'groqKey', payloadModelField: 'groqModel' },
+  { id: 'github', icon: '🟣', name: 'GitHub Models', tier: 'Free: 15 req/min', keyLabel: 'Personal Access Token', keyPlaceholder: 'ghp_...', defaultModel: 'openai/gpt-4o-mini', statusKey: 'github', payloadKeyField: 'githubToken', payloadModelField: 'githubModel' },
+  { id: 'openai', icon: '🔵', name: 'OpenAI', tier: 'Paid', keyLabel: 'API Key', keyPlaceholder: 'sk-...', defaultModel: 'gpt-4o-mini', statusKey: 'openai', payloadKeyField: 'openaiKey', payloadModelField: 'openaiModel' },
+  { id: 'xai', icon: '🟠', name: 'xAI (Grok)', tier: 'Paid', keyLabel: 'API Key', keyPlaceholder: 'xai-...', defaultModel: 'grok-2', statusKey: 'xai', payloadKeyField: 'xaiKey', payloadModelField: 'xaiModel' },
+  { id: 'perplexity', icon: '🔍', name: 'Perplexity', tier: 'Paid', keyLabel: 'API Key', keyPlaceholder: 'pplx-...', defaultModel: 'sonar', statusKey: 'perplexity', payloadKeyField: 'perplexityKey', payloadModelField: 'perplexityModel' },
+  { id: 'anthropic', icon: '🟤', name: 'Anthropic (Claude)', tier: 'Paid', keyLabel: 'API Key', keyPlaceholder: 'sk-ant-...', defaultModel: 'claude-sonnet-4-20250514', statusKey: 'anthropic', payloadKeyField: 'anthropicKey', payloadModelField: 'anthropicModel' },
+];
+
+function getModelLabel(provider: string, modelId?: string): string {
+  if (!modelId) return 'unknown';
+  const models = KNOWN_MODELS[provider];
+  if (!models) return modelId;
+  const found = models.find((m) => m.id === modelId);
+  return found ? found.label.split(' — ')[0] : modelId;
+}
+
 /* ─── Component ──────────────────────────────────── */
 
 export default function AgentChat({ contextSummary }: AgentChatProps) {
@@ -112,22 +144,17 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [providerOverride, setProviderOverride] = useState('');
-  const [groqKey, setGroqKey] = useState('');
-  const [groqModel, setGroqModel] = useState('');
-  const [githubToken, setGithubToken] = useState('');
-  const [githubModel, setGithubModel] = useState('');
-  const [openaiKey, setOpenaiKey] = useState('');
-  const [openaiModel, setOpenaiModel] = useState('');
-  const [xaiKey, setXaiKey] = useState('');
-  const [xaiModel, setXaiModel] = useState('');
-  const [perplexityKey, setPerplexityKey] = useState('');
-  const [perplexityModel, setPerplexityModel] = useState('');
-  const [anthropicKey, setAnthropicKey] = useState('');
-  const [anthropicModel, setAnthropicModel] = useState('');
+  const [providerKeys, setProviderKeys] = useState<Record<string, string>>({});
+  const [providerModels, setProviderModels] = useState<Record<string, string>>({});
   const [devPinInput, setDevPinInput] = useState('');
   const [devUnlocked, setDevUnlocked] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const setProviderKey = (field: string, val: string) =>
+    setProviderKeys((prev) => ({ ...prev, [field]: val }));
+  const setProviderModel = (field: string, val: string) =>
+    setProviderModels((prev) => ({ ...prev, [field]: val }));
 
   // Check provider status on mount
   useEffect(() => {
@@ -351,18 +378,12 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     try {
       const payload: Record<string, string | undefined> = {};
       if (providerOverride) payload.provider = providerOverride;
-      if (groqKey) payload.groqKey = groqKey;
-      if (groqModel) payload.groqModel = groqModel;
-      if (githubToken) payload.githubToken = githubToken;
-      if (githubModel) payload.githubModel = githubModel;
-      if (openaiKey) payload.openaiKey = openaiKey;
-      if (openaiModel) payload.openaiModel = openaiModel;
-      if (xaiKey) payload.xaiKey = xaiKey;
-      if (xaiModel) payload.xaiModel = xaiModel;
-      if (perplexityKey) payload.perplexityKey = perplexityKey;
-      if (perplexityModel) payload.perplexityModel = perplexityModel;
-      if (anthropicKey) payload.anthropicKey = anthropicKey;
-      if (anthropicModel) payload.anthropicModel = anthropicModel;
+      for (const p of PROVIDERS) {
+        const key = providerKeys[p.payloadKeyField];
+        const model = providerModels[p.payloadModelField];
+        if (key) payload[p.payloadKeyField] = key;
+        if (model) payload[p.payloadModelField] = model;
+      }
 
       const res = await fetch('/api/agent/chat', {
         method: 'PUT',
@@ -397,39 +418,23 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     } finally {
       setSettingsSaving(false);
     }
-  }, [providerOverride, groqKey, groqModel, githubToken, githubModel, openaiKey, openaiModel, xaiKey, xaiModel, perplexityKey, perplexityModel, anthropicKey, anthropicModel]);
+  }, [providerOverride, providerKeys, providerModels]);
 
-  // Resolve a friendly model label from the known models list
-  function getModelLabel(provider: string, modelId?: string): string {
-    if (!modelId) return 'unknown';
-    const models = KNOWN_MODELS[provider];
-    if (!models) return modelId;
-    const found = models.find((m) => m.id === modelId);
-    return found ? found.label.split(' — ')[0] : modelId;
-  }
-
-  // Provider status pill — always shows provider name + model name clearly
-  const providerPill = effectiveMode.startsWith('headless')
-    ? headlessUrl
-      ? `🖥 Headless (${effectiveMode === 'headless-system' ? 'SYS' : 'PRJ'})`
-      : '🔴 No Gateway'
-    : providerStatus
-      ? providerStatus.activeProvider === 'groq'
-        ? `⚡ Groq · ${getModelLabel('groq', providerStatus.groq.model)}`
-        : providerStatus.activeProvider === 'github'
-          ? `🟣 GitHub · ${getModelLabel('github', providerStatus.github.model)}`
-          : providerStatus.activeProvider === 'ollama'
-            ? `🟢 Ollama · ${getModelLabel('ollama', providerStatus.ollama.model)}`
-            : providerStatus.activeProvider === 'openai'
-              ? `🔵 OpenAI · ${getModelLabel('openai', providerStatus.openai.model)}`
-              : providerStatus.activeProvider === 'xai'
-                ? `🟠 Grok · ${getModelLabel('xai', providerStatus.xai.model)}`
-                : providerStatus.activeProvider === 'perplexity'
-                  ? `🔍 Perplexity · ${getModelLabel('perplexity', providerStatus.perplexity.model)}`
-                  : providerStatus.activeProvider === 'anthropic'
-                    ? `🟤 Claude · ${getModelLabel('anthropic', providerStatus.anthropic.model)}`
-                    : '🔴 No AI'
-      : '⏳ Checking...';
+  // Provider status pill
+  const providerPill = (() => {
+    if (effectiveMode.startsWith('headless')) {
+      return headlessUrl ? `🖥 Headless (${effectiveMode === 'headless-system' ? 'SYS' : 'PRJ'})` : '🔴 No Gateway';
+    }
+    if (!providerStatus) return '⏳ Checking...';
+    const ap = providerStatus.activeProvider;
+    const def = PROVIDERS.find((p) => p.id === ap);
+    if (!def) return ap === 'ollama'
+      ? `🟢 Ollama · ${getModelLabel('ollama', providerStatus.ollama.model)}`
+      : '🔴 No AI';
+    const status = providerStatus[def.statusKey];
+    const model = status && typeof status === 'object' ? (status as { model?: string }).model : undefined;
+    return `${def.icon} ${def.name.split(' ')[0]} · ${getModelLabel(ap, model)}`;
+  })();
 
   return (
     <div className="agent-chat">
@@ -558,233 +563,51 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
           <div className="agent-settings-divider" />
 
-          {/* ─ Groq ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">⚡</span>
-              <span className="agent-settings-provider-name">Groq</span>
-              <span className={`agent-settings-status ${providerStatus?.groq.available ? 'on' : ''}`}>
-                {providerStatus?.groq.available ? '● Connected' : '○ No key'}
-              </span>
-              <span className="agent-settings-tier">Free: 30 req/min</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="gsk_..."
-                value={groqKey}
-                onChange={(e) => setGroqKey(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={groqModel || providerStatus?.groq.model || 'llama-3.3-70b-versatile'}
-                onChange={(e) => setGroqModel(e.target.value)}
-                title="Select Groq model"
-              >
-                {KNOWN_MODELS.groq.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
-
-          {/* ─ GitHub Models ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">🟣</span>
-              <span className="agent-settings-provider-name">GitHub Models</span>
-              <span className={`agent-settings-status ${providerStatus?.github.available ? 'on' : ''}`}>
-                {providerStatus?.github.available ? '● Connected' : '○ No token'}
-              </span>
-              <span className="agent-settings-tier">Free: 15 req/min</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Personal Access Token</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="ghp_..."
-                value={githubToken}
-                onChange={(e) => setGithubToken(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={githubModel || providerStatus?.github.model || 'openai/gpt-4o-mini'}
-                onChange={(e) => setGithubModel(e.target.value)}
-                title="Select GitHub model"
-              >
-                {KNOWN_MODELS.github.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
-
-          {/* ─ OpenAI ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">🔵</span>
-              <span className="agent-settings-provider-name">OpenAI</span>
-              <span className={`agent-settings-status ${providerStatus?.openai.available ? 'on' : ''}`}>
-                {providerStatus?.openai.available ? '● Connected' : '○ No key'}
-              </span>
-              <span className="agent-settings-tier">Paid</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="sk-..."
-                value={openaiKey}
-                onChange={(e) => setOpenaiKey(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={openaiModel || providerStatus?.openai.model || 'gpt-4o-mini'}
-                onChange={(e) => setOpenaiModel(e.target.value)}
-                title="Select OpenAI model"
-              >
-                {KNOWN_MODELS.openai.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
-
-          {/* ─ xAI (Grok) ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">🟠</span>
-              <span className="agent-settings-provider-name">xAI (Grok)</span>
-              <span className={`agent-settings-status ${providerStatus?.xai?.available ? 'on' : ''}`}>
-                {providerStatus?.xai?.available ? '● Connected' : '○ No key'}
-              </span>
-              <span className="agent-settings-tier">Paid</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="xai-..."
-                value={xaiKey}
-                onChange={(e) => setXaiKey(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={xaiModel || providerStatus?.xai?.model || 'grok-2'}
-                onChange={(e) => setXaiModel(e.target.value)}
-                title="Select xAI model"
-              >
-                {KNOWN_MODELS.xai.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
-
-          {/* ─ Perplexity ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">🔍</span>
-              <span className="agent-settings-provider-name">Perplexity</span>
-              <span className={`agent-settings-status ${providerStatus?.perplexity?.available ? 'on' : ''}`}>
-                {providerStatus?.perplexity?.available ? '● Connected' : '○ No key'}
-              </span>
-              <span className="agent-settings-tier">Paid</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="pplx-..."
-                value={perplexityKey}
-                onChange={(e) => setPerplexityKey(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={perplexityModel || providerStatus?.perplexity?.model || 'sonar'}
-                onChange={(e) => setPerplexityModel(e.target.value)}
-                title="Select Perplexity model"
-              >
-                {KNOWN_MODELS.perplexity.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
-
-          {/* ─ Anthropic (Claude) ─ */}
-          <div className="agent-settings-provider-block">
-            <div className="agent-settings-provider-header">
-              <span className="agent-settings-provider-icon">🟤</span>
-              <span className="agent-settings-provider-name">Anthropic (Claude)</span>
-              <span className={`agent-settings-status ${providerStatus?.anthropic?.available ? 'on' : ''}`}>
-                {providerStatus?.anthropic?.available ? '● Connected' : '○ No key'}
-              </span>
-              <span className="agent-settings-tier">Paid</span>
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="sk-ant-..."
-                value={anthropicKey}
-                onChange={(e) => setAnthropicKey(e.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">Model</label>
-              <select
-                className="agent-settings-select"
-                value={anthropicModel || providerStatus?.anthropic?.model || 'claude-sonnet-4-20250514'}
-                onChange={(e) => setAnthropicModel(e.target.value)}
-                title="Select Anthropic model"
-              >
-                {KNOWN_MODELS.anthropic.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="agent-settings-divider" />
+          {/* ─ Provider blocks (data-driven) ─ */}
+          {PROVIDERS.map((p) => {
+            const status = providerStatus?.[p.statusKey];
+            const available = status && typeof status === 'object' ? (status as { available?: boolean }).available : false;
+            const currentModel = status && typeof status === 'object' ? (status as { model?: string }).model : undefined;
+            return (
+              <div key={p.id}>
+                <div className="agent-settings-provider-block">
+                  <div className="agent-settings-provider-header">
+                    <span className="agent-settings-provider-icon">{p.icon}</span>
+                    <span className="agent-settings-provider-name">{p.name}</span>
+                    <span className={`agent-settings-status ${available ? 'on' : ''}`}>
+                      {available ? '● Connected' : '○ No key'}
+                    </span>
+                    <span className="agent-settings-tier">{p.tier}</span>
+                  </div>
+                  <div className="agent-settings-row">
+                    <label className="agent-settings-label">{p.keyLabel}</label>
+                    <input
+                      className="agent-settings-input"
+                      type="password"
+                      placeholder={p.keyPlaceholder}
+                      value={providerKeys[p.payloadKeyField] ?? ''}
+                      onChange={(e) => setProviderKey(p.payloadKeyField, e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="agent-settings-row">
+                    <label className="agent-settings-label">Model</label>
+                    <select
+                      className="agent-settings-select"
+                      value={providerModels[p.payloadModelField] || currentModel || p.defaultModel}
+                      onChange={(e) => setProviderModel(p.payloadModelField, e.target.value)}
+                      title={`Select ${p.name} model`}
+                    >
+                      {KNOWN_MODELS[p.id].map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="agent-settings-divider" />
+              </div>
+            );
+          })}
 
           {/* ─ Ollama ─ */}
           <div className="agent-settings-provider-block">

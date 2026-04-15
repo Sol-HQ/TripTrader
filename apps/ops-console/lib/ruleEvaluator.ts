@@ -1,6 +1,7 @@
 'use client';
 
 import { showToast } from '@/lib/toast';
+import { authHeaders } from '@/lib/auth-headers';
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
@@ -204,7 +205,7 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
   try {
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({
         inputMint,
         outputMint,
@@ -315,7 +316,7 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
   try {
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({
         inputMint,
         outputMint,
@@ -517,7 +518,7 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
   try {
     const res = await fetch('/api/wallet/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({
         from: fromWallet,
         destination: toWallet,
@@ -588,7 +589,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
 
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({
         inputMint,
         outputMint,
