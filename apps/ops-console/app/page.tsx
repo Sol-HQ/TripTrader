@@ -615,6 +615,7 @@ export default function TerminalPage() {
           >
             <span className={`network-toggle-dot ${networkMode}`} />
             {networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}
+            <span className="network-toggle-arrow">⇄</span>
           </button>
           {isLive && (
             <span className="status-label live-indicator">

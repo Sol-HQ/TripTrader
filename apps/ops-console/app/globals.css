@@ -263,37 +263,55 @@ body.is-resizing .chart-wrapper {
   gap: 6px;
 }
 
-/* Network toggle button */
+/* Network toggle button — must look clickable, not like a static badge */
 .network-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-weight: 700;
-  font-size: 11px;
-  padding: 4px 12px;
+  font-size: 12px;
+  padding: 5px 14px;
   border-radius: var(--radius-sm);
   letter-spacing: 0.5px;
   cursor: pointer;
-  border: 1px solid transparent;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  border: 1px solid;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.network-toggle:hover {
+  transform: scale(1.04);
+}
+.network-toggle:active {
+  transform: scale(0.97);
 }
 .network-toggle.devnet {
   background: #1a1a3e;
   color: #9999ff;
-  border-color: #4a4aff40;
+  border-color: #6a6aff80;
 }
 .network-toggle.devnet:hover {
   background: #2a2a5e;
-  border-color: #6a6aff60;
+  border-color: #8a8affaa;
+  box-shadow: 0 0 8px #6a6aff40;
 }
 .network-toggle.mainnet {
   background: #1a2e1a;
   color: #66ff66;
-  border-color: #33aa3340;
+  border-color: #44cc4480;
 }
 .network-toggle.mainnet:hover {
   background: #2a3e2a;
-  border-color: #44bb4460;
+  border-color: #66ee66aa;
+  box-shadow: 0 0 8px #44cc4440;
+}
+.network-toggle-arrow {
+  font-size: 13px;
+  opacity: 0.5;
+  transition: opacity 0.15s ease;
+}
+.network-toggle:hover .network-toggle-arrow {
+  opacity: 1;
 }
 .network-toggle-dot {
   width: 8px;
