@@ -13,10 +13,12 @@ import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
 import { authHeaders } from '@/lib/auth-headers';
+import { useWallet } from '@solana/wallet-adapter-react';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import { KNOWN_TOKENS, findToken, shortMint, type TokenInfo } from '@/lib/tokens';
+import type { Rule } from '@/types/trading';
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -25,16 +27,6 @@ interface WatchlistItem {
   symbol: string;
   token_tier: string;
   auto_trade_allowed: boolean;
-}
-
-interface Rule {
-  id: string;
-  token_mint: string;
-  mode: string;
-  trigger_type: string;
-  threshold: string;
-  cooldown_ms: number;
-  enabled: boolean;
 }
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'] as const;
@@ -58,6 +50,9 @@ export default function TerminalPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [userAlerts, setUserAlerts] = useState<UserAlert[]>([]);
   const [botLogs, setBotLogs] = useState<BotLogEntry[]>([]);
+
+  // Solana wallet adapter (for browser wallet sync with Jupiter)
+  const browserWallet = useWallet();
 
   // Chart provider
   const [chartProvider, setChartProvider] = useState<ChartProvider>('birdeye');
@@ -88,6 +83,17 @@ export default function TerminalPage() {
 
   // Active wallet for manual trades (trading / funding / browser / null = disconnected)
   const [activeWalletType, setActiveWalletType] = useState<'trading' | 'funding' | 'browser' | null>('trading');
+
+  // Header wallet balances (SOL) + recent blockhash — fetched periodically
+  interface HeaderWalletInfo {
+    tradingSol: number;
+    fundingSol: number;
+    coldSol: number;
+    recentBlockhash: string | null;
+  }
+  const [headerWallet, setHeaderWallet] = useState<HeaderWalletInfo>({
+    tradingSol: 0, fundingSol: 0, coldSol: 0, recentBlockhash: null,
+  });
 
   // Network mode — toggleable (persisted in localStorage, env var is default)
   const [networkMode, setNetworkMode] = useState<'devnet' | 'mainnet'>(() => {
@@ -224,6 +230,30 @@ export default function TerminalPage() {
       } catch { addLog('error', 'Failed to load positions'); }
     })();
   }, [addLog]);
+
+  /* ─── Header wallet balances + blockhash (30s poll) ─ */
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchHeaderWallet = async () => {
+      try {
+        const res = await fetch('/api/wallet/balances', { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        const wallets: { role: string; solBalance: number }[] = data.wallets ?? [];
+        setHeaderWallet({
+          tradingSol: wallets.find((w) => w.role === 'trading')?.solBalance ?? 0,
+          fundingSol: wallets.find((w) => w.role === 'funding')?.solBalance ?? 0,
+          coldSol: wallets.find((w) => w.role === 'cold')?.solBalance ?? 0,
+          recentBlockhash: data.recentBlockhash ?? null,
+        });
+      } catch { /* silent — header balances are non-critical */ }
+    };
+    fetchHeaderWallet();
+    const iv = setInterval(fetchHeaderWallet, 30_000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, [walletRefreshKey]);
 
   /* ─── SSE live price stream from Jupiter ──────── */
 
@@ -557,6 +587,28 @@ export default function TerminalPage() {
 
   /* ─── Copy mint address ────────────────────────── */
 
+  /* ─── Browser wallet toggle (connect/disconnect via adapter) ── */
+
+  const handleBrowserWalletToggle = useCallback(() => {
+    if (activeWalletType === 'browser') {
+      // Disconnect: deselect in header + disconnect wallet adapter
+      setActiveWalletType(null);
+      browserWallet.disconnect().catch(() => { /* ignore */ });
+    } else {
+      // Connect: select browser in header, then trigger wallet adapter connection
+      setActiveWalletType('browser');
+      if (!browserWallet.connected) {
+        // If a wallet is already selected (Phantom installed), connect it
+        if (browserWallet.wallet) {
+          browserWallet.connect().catch(() => { /* user cancelled */ });
+        } else if (browserWallet.wallets.length > 0) {
+          // Auto-select the first available wallet (usually Phantom)
+          browserWallet.select(browserWallet.wallets[0].adapter.name);
+        }
+      }
+    }
+  }, [activeWalletType, browserWallet]);
+
   const copyMint = useCallback(() => {
     navigator.clipboard.writeText(activeMint).then(() => {
       setCopied(true);
@@ -614,6 +666,11 @@ export default function TerminalPage() {
               {activeChange >= 0 ? '+' : ''}{activeChange.toFixed(2)}%
             </span>
           )}
+          {headerWallet.recentBlockhash && (
+            <span className="header-blockhash" title={headerWallet.recentBlockhash}>
+              Block: {headerWallet.recentBlockhash.slice(0, 8)}…{headerWallet.recentBlockhash.slice(-4)}
+            </span>
+          )}
         </div>
 
         <div className="header-status">
@@ -659,8 +716,10 @@ export default function TerminalPage() {
               <span className="header-wallet-name">Trading</span>
               <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
             </button>
-            <span className="header-wallet-state">
-              {activeWalletType === 'trading' ? 'Connected' : 'Off'}
+            <span className="header-wallet-balance">
+              {activeWalletType === 'trading'
+                ? `${headerWallet.tradingSol.toFixed(4)} SOL`
+                : '0.0000 SOL'}
             </span>
           </div>
 
@@ -675,8 +734,10 @@ export default function TerminalPage() {
               <span className="header-wallet-name">Funding</span>
               <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
             </button>
-            <span className="header-wallet-state">
-              {activeWalletType === 'funding' ? 'Connected' : 'Off'}
+            <span className="header-wallet-balance">
+              {activeWalletType === 'funding'
+                ? `${headerWallet.fundingSol.toFixed(4)} SOL`
+                : '0.0000 SOL'}
             </span>
           </div>
 
@@ -684,15 +745,19 @@ export default function TerminalPage() {
           <div className={`header-wallet-card ${activeWalletType === 'browser' ? 'active' : ''}`}>
             <button
               className="header-wallet-card-btn"
-              onClick={() => setActiveWalletType(activeWalletType === 'browser' ? null : 'browser')}
+              onClick={handleBrowserWalletToggle}
               title={activeWalletType === 'browser' ? 'Click to disconnect browser wallet' : 'Click to connect browser wallet (Phantom/Backpack)'}
             >
-              <span className={`header-wallet-dot ${activeWalletType === 'browser' ? 'connected' : 'disconnected'}`} />
+              <span className={`header-wallet-dot ${activeWalletType === 'browser' && browserWallet.connected ? 'connected' : 'disconnected'}`} />
               <span className="header-wallet-name">Browser</span>
               <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
             </button>
-            <span className="header-wallet-state">
-              {activeWalletType === 'browser' ? 'Connected' : 'Off'}
+            <span className="header-wallet-balance">
+              {activeWalletType === 'browser'
+                ? (browserWallet.connected
+                    ? `${browserWallet.publicKey?.toBase58().slice(0, 4)}…${browserWallet.publicKey?.toBase58().slice(-4)}`
+                    : 'Connecting…')
+                : 'Off'}
             </span>
           </div>
         </div>

@@ -220,6 +220,20 @@ body.is-resizing .chart-wrapper {
   background: var(--accent-red-dim);
 }
 
+/* Recent blockhash in header */
+.header-blockhash {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: var(--text-muted);
+  opacity: 0.6;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: default;
+  white-space: nowrap;
+}
+
 .header-status {
   margin-left: auto;
   display: flex;
@@ -5746,14 +5760,15 @@ body.is-resizing .chart-wrapper {
   border: 1px solid #44cc4460;
 }
 
-/* Connect/disconnect state label */
-.header-wallet-state {
-  font-size: 8px;
+/* Wallet balance label on header card */
+.header-wallet-balance {
+  font-size: 9px;
   color: var(--text-muted);
   letter-spacing: 0.3px;
   opacity: 0.7;
+  font-family: var(--font-mono, monospace);
 }
-.header-wallet-card.active .header-wallet-state {
+.header-wallet-card.active .header-wallet-balance {
   color: var(--neon-green);
   opacity: 1;
 }

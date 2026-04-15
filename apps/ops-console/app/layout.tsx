@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import SitePinGate from '@/components/SitePinGate';
+import WalletProviderWrapper from '@/components/WalletProviderWrapper';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -11,7 +12,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>
-        <SitePinGate>{children}</SitePinGate>
+        <WalletProviderWrapper>
+          <SitePinGate>{children}</SitePinGate>
+        </WalletProviderWrapper>
       </body>
     </html>
   );

@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import { authHeaders } from '@/lib/auth-headers';
+import { SOL_MINT, shortMint } from '@/lib/tokens';
+import type { WalletConfig } from '@/types/trading';
 
 interface Props {
   inputMint?: string;
@@ -13,15 +16,6 @@ interface Props {
 
 type SwapWallet = 'trading' | 'funding' | 'browser';
 
-interface WalletConfigData {
-  tradingAddress: string | null;
-  fundingAddress: string | null;
-  coldAddress: string | null;
-  tradingKeyConfigured: boolean;
-  fundingKeyConfigured: boolean;
-}
-
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const JUPITER_CDN = 'https://plugin.jup.ag/plugin-v1.js';
 
 declare global {
@@ -30,6 +24,7 @@ declare global {
       init: (config: Record<string, unknown>) => void;
       close: () => void;
       resume: () => void;
+      syncProps: (props: Record<string, unknown>) => void;
       _instance?: boolean;
     };
   }
@@ -41,13 +36,17 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
   const initialized = useRef(false);
   const [jupLoaded, setJupLoaded] = useState(false);
 
+  // ── Solana wallet adapter (for browser wallet passthrough) ──
+  const wallet = useWallet();
+
   // ── Wallet state — synced from parent header selector ──
-  const swapWallet: SwapWallet = activeWallet ?? 'browser';
+  const swapWallet: SwapWallet | null = activeWallet ?? null;
   const isServerWallet = swapWallet === 'trading' || swapWallet === 'funding';
   const isBrowserWallet = swapWallet === 'browser';
+  const noWalletSelected = swapWallet === null;
 
   // ── Wallet config (addresses + key status) ──
-  const [walletConfig, setWalletConfig] = useState<WalletConfigData | null>(null);
+  const [walletConfig, setWalletConfig] = useState<WalletConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
 
   useEffect(() => {
@@ -67,26 +66,27 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
     return () => { cancelled = true; };
   }, []);
 
-  const shortAddr = (addr: string | null | undefined) =>
-    addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
-
-  // ── Initialize Jupiter widget (ONLY for browser wallet mode) ──
+  // ── Initialize Jupiter widget ONCE with passthrough enabled ──
   const initJupiter = useCallback(() => {
     if (!window.Jupiter || !containerRef.current || initialized.current) return;
-    if (!isBrowserWallet) return; // Jupiter widget only for browser wallets
     initialized.current = true;
     setJupLoaded(true);
 
     window.Jupiter.init({
       displayMode: 'integrated',
       integratedTargetId: 'jupiter-swap-container',
-      // Plugin v1 is RPC-less (Ultra Mode) — do NOT pass endpoint
       formProps: {
         initialInputMint: inputMint || SOL_MINT,
         initialOutputMint: outputMint || SOL_MINT,
       },
-      // No wallet adapter provider — Plugin manages its own wallet via Unified Wallet Kit
-      enableWalletPassthrough: false,
+      // Passthrough mode: OUR app controls the wallet, Jupiter just uses it
+      enableWalletPassthrough: true,
+      passthroughWalletContextState: wallet.connected ? wallet : undefined,
+      onRequestConnectWallet: () => {
+        // Jupiter's "Connect Wallet" button triggers our wallet adapter
+        wallet.select(wallet.wallets[0]?.adapter?.name ?? null);
+        wallet.connect().catch(() => { /* user cancelled */ });
+      },
       branding: {
         name: 'KnighTrader',
       },
@@ -97,26 +97,19 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
         console.warn('[KnighTrader] Jupiter swap error:', error);
       },
     });
-  }, [inputMint, outputMint, isBrowserWallet]);
+  }, [inputMint, outputMint, wallet]);
 
-  // Re-init Jupiter when wallet mode changes
+  // ── Load Jupiter script once, init once ──
   useEffect(() => {
-    if (window.Jupiter?.close) {
-      try { window.Jupiter.close(); } catch { /* ignore */ }
-    }
-    initialized.current = false;
-
-    if (!isBrowserWallet) return; // Don't load Jupiter widget for server wallets
-
     if (scriptLoaded.current) {
-      if (window.Jupiter) initJupiter();
+      if (window.Jupiter && !initialized.current) initJupiter();
       return;
     }
 
     const existingScript = document.querySelector(`script[src="${JUPITER_CDN}"]`);
     if (existingScript) {
       scriptLoaded.current = true;
-      initJupiter();
+      if (window.Jupiter) initJupiter();
       return;
     }
 
@@ -138,7 +131,15 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
       }
       initialized.current = false;
     };
-  }, [initJupiter, isBrowserWallet]);
+  }, [initJupiter]);
+
+  // ── Sync wallet state to Jupiter whenever wallet adapter state changes ──
+  useEffect(() => {
+    if (!window.Jupiter?.syncProps || !initialized.current) return;
+    window.Jupiter.syncProps({
+      passthroughWalletContextState: wallet.connected ? wallet : undefined,
+    });
+  }, [wallet.connected, wallet.publicKey, wallet.signTransaction, wallet.signAllTransactions]);
 
   // ── Resolve display info for active wallet ──
   const activeAddr: string | null = swapWallet === 'trading'
@@ -171,13 +172,16 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
       {/* ── Active Wallet Display (driven by header selector) ── */}
       <div className="jup-wallet-selector">
         <div className="jup-wallet-active-display">
-          <span className={`jup-wallet-status-dot ${isBrowserWallet ? 'browser' : activeKeyLoaded ? 'loaded' : 'missing'}`} />
+          <span className={`jup-wallet-status-dot ${noWalletSelected ? 'disconnected' : isBrowserWallet ? 'browser' : activeKeyLoaded ? 'loaded' : 'missing'}`} />
           <span className="jup-wallet-active-label">
-            {swapWallet.toUpperCase()} WALLET
+            {noWalletSelected ? 'NO WALLET' : `${swapWallet!.toUpperCase()} WALLET`}
           </span>
+          {noWalletSelected && (
+            <span className="jup-wallet-addr">Select a wallet above to swap</span>
+          )}
           {isServerWallet && activeAddr && (
             <>
-              <span className="jup-wallet-addr" title={activeAddr}>{shortAddr(activeAddr)}</span>
+              <span className="jup-wallet-addr" title={activeAddr}>{shortMint(activeAddr)}</span>
               <span className={`jup-wallet-key-badge ${activeKeyLoaded ? 'ok' : 'missing'}`}>
                 {activeKeyLoaded ? '🔑 Key loaded' : '⚠ No key'}
               </span>
@@ -187,32 +191,34 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
             <span className="jup-wallet-key-badge missing">⚠ Not configured</span>
           )}
           {isBrowserWallet && (
-            <span className="jup-wallet-addr">Connect wallet below to swap</span>
+            <span className="jup-wallet-addr">
+              {wallet.connected
+                ? `${shortMint(wallet.publicKey?.toBase58() ?? '')} connected`
+                : 'Connect wallet below to swap'}
+            </span>
           )}
-          {configLoading && (
+          {configLoading && !noWalletSelected && (
             <span className="jup-wallet-addr">Loading...</span>
           )}
         </div>
         <div className="jup-wallet-mode-hint">
-          {isServerWallet
+          {noWalletSelected
+            ? '⬆ Click Trading, Funding, or Browser in the header to begin'
+            : isServerWallet
             ? '🔧 Server-signed mode — Jupiter quote → your wallet key signs → Helius sends'
             : '🌐 Browser mode — Jupiter Terminal handles wallet connection + signing'}
         </div>
       </div>
 
-      {/* ── BROWSER WALLET: Jupiter Terminal widget ── */}
-      {isBrowserWallet && (
-        <>
-          {!jupLoaded && (
-            <div className="jupiter-wallet-notice browser">
-              🌐 Click &quot;Connect Wallet&quot; below to link your Phantom / Backpack
-            </div>
-          )}
-          <div className="jupiter-terminal-frame" ref={containerRef}>
-            <div id="jupiter-swap-container" className="jupiter-swap-container" />
+      {/* ── Jupiter Terminal widget (always mounted, hidden when not in browser mode) ── */}
+      <div className="jupiter-terminal-frame" ref={containerRef} hidden={!isBrowserWallet}>
+        {isBrowserWallet && !jupLoaded && (
+          <div className="jupiter-wallet-notice browser">
+            🌐 Click &quot;Connect Wallet&quot; below to link your Phantom / Backpack
           </div>
-        </>
-      )}
+        )}
+        <div id="jupiter-swap-container" className="jupiter-swap-container" />
+      </div>
 
       {/* ── SERVER WALLET: Server-signed swap panel ── */}
       {isServerWallet && (
@@ -224,6 +230,13 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
           outputMint={outputMint}
           networkMode={networkMode}
         />
+      )}
+
+      {/* ── NO WALLET: prompt user to select one ── */}
+      {noWalletSelected && (
+        <div className="jupiter-wallet-notice">
+          Select a wallet from the header to enable swaps
+        </div>
       )}
     </div>
   );
@@ -400,9 +413,6 @@ function ServerSwapPanel({
     }
   }, [amount, keyLoaded, inputMint, outputMint, inputInfo.decimals, slippage, side, walletRole]);
 
-  const shortAddr = (addr: string | null | undefined) =>
-    addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr ?? '—';
-
   // Computed values from live quote
   const estimatedOutput = liveQuote
     ? formatTokenAmount(liveQuote.outAmount, outputInfo.decimals)
@@ -422,7 +432,7 @@ function ServerSwapPanel({
   return (
     <div className="jup-server-panel">
       <div className="jup-server-panel-title">
-        Swap via {walletRole.toUpperCase()} wallet ({shortAddr(activeAddr)})
+        Swap via {walletRole.toUpperCase()} wallet ({shortMint(activeAddr ?? '')})
       </div>
 
       {/* ── Buy/Sell toggle ── */}
