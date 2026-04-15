@@ -977,6 +977,7 @@ export default function TerminalPage() {
               botLogs={botLogs}
               settings={settings}
               prices={prices}
+              networkMode={networkMode}
               onModeChange={(mode) => {
                 setSettings((s) => s ? { ...s, execution_mode: mode } : s);
                 handleSettingSave('execution_mode', mode);

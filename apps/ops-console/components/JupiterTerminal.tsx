@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { authHeaders } from '@/lib/auth-headers';
 import { SOL_MINT, shortMint } from '@/lib/tokens';
+import { solscanTx } from '@/lib/solscan';
 import type { WalletConfig } from '@/types/trading';
 
 interface Props {
@@ -613,7 +614,7 @@ function ServerSwapPanel({
           {result.signature && (
             <a
               className="jup-server-result-sig"
-              href={`https://${networkMode === 'mainnet' ? '' : 'devnet.'}solscan.io/tx/${result.signature}`}
+              href={solscanTx(result.signature, networkMode)}
               target="_blank"
               rel="noopener noreferrer"
             >

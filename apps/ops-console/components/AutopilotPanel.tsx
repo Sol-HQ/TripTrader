@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
+import { solscanTx } from '@/lib/solscan';
 import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
 
@@ -160,6 +161,7 @@ interface Props {
   settings: SettingsData;
   prices: Record<string, { price: number; change24h: number }>;
   walletBalances?: Record<string, number>; // wallet label → SOL balance (for readiness checks)
+  networkMode?: 'devnet' | 'mainnet';
   onModeChange: (mode: string) => void;
   onDryRunToggle: () => void;
   onClearBotLogs: () => void;
@@ -180,6 +182,7 @@ const LEVEL_CLASSES: Record<string, string> = {
 
 export default function AutopilotPanel({
   executionMode, dryRun, rules, botLogs, settings, prices, walletBalances,
+  networkMode = 'devnet',
   onModeChange, onDryRunToggle, onClearBotLogs, onSettingChange, onStrategiesChange,
 }: Props) {
   const [subView, setSubView] = useState<SubView>('slots');
@@ -1000,7 +1003,7 @@ export default function AutopilotPanel({
                                 {/* Transaction hash display for confirmed rules */}
                                 {r.status === 'confirmed' && r.tx_signature && (
                                   <div className="sr-tx-hash">
-                                    ✓✓ TX: <a href={`https://solscan.io/tx/${r.tx_signature}${(typeof window !== 'undefined' && window.location.search.includes('devnet')) ? '?cluster=devnet' : ''}`}
+                                    ✓✓ TX: <a href={solscanTx(r.tx_signature, networkMode)}
                                       target="_blank" rel="noopener noreferrer" title={r.tx_signature}>
                                       {r.tx_signature.slice(0, 16)}...{r.tx_signature.slice(-8)}
                                     </a>

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
 import { findToken, shortMint, SOL_MINT } from '@/lib/tokens';
+import { solscanAccount } from '@/lib/solscan';
 import type { StrategySlot } from '@/components/AutopilotPanel';
 import type { TokenBalance, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
@@ -13,7 +14,7 @@ interface Props {
   networkMode?: 'devnet' | 'mainnet';
 }
 
-function CopyAddr({ address, label }: { address: string; label?: string }) {
+function CopyAddr({ address, label, networkMode }: { address: string; label?: string; networkMode?: 'devnet' | 'mainnet' }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     navigator.clipboard.writeText(address).then(() => {
@@ -22,10 +23,20 @@ function CopyAddr({ address, label }: { address: string; label?: string }) {
     });
   };
   return (
-    <button className="wallet-addr-copy-btn" onClick={handleCopy} title={`Click to copy: ${address}`}>
-      <span className="wallet-addr-text">{label ?? address}</span>
-      <span className="wallet-addr-copy-icon">{copied ? '✓' : '⎘'}</span>
-    </button>
+    <span className="wallet-addr-actions">
+      <a
+        href={solscanAccount(address, networkMode)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="wallet-addr-link"
+        title={`View on Solscan: ${address}`}
+      >
+        {label ?? address}
+      </a>
+      <button className="wallet-addr-copy-btn" onClick={handleCopy} title={`Click to copy: ${address}`}>
+        <span className="wallet-addr-copy-icon">{copied ? '✓' : '⎘'}</span>
+      </button>
+    </span>
   );
 }
 
@@ -230,7 +241,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
               </div>
               <div className="wallet-addr-row">
                 <span className="wallet-addr-label">Address</span>
-                <CopyAddr address={fundingWallet.address} label={shortAddr(fundingWallet.address)} />
+                <CopyAddr address={fundingWallet.address} label={shortAddr(fundingWallet.address)} networkMode={networkMode} />
               </div>
               {fundingWallet.tokens.length > 0 && (
                 <div className="wallet-holdings-compact">
@@ -269,7 +280,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
               <div className="wallet-balance-usd">$0.00</div>
               <div className="wallet-addr-row">
                 <span className="wallet-addr-label">Address</span>
-                <CopyAddr address={config.fundingAddress} label={shortAddr(config.fundingAddress)} />
+                <CopyAddr address={config.fundingAddress} label={shortAddr(config.fundingAddress)} networkMode={networkMode} />
               </div>
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config.fundingKeyConfigured ? 'dot-green' : 'dot-yellow'}`} />
@@ -298,7 +309,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
               </div>
               <div className="wallet-addr-row">
                 <span className="wallet-addr-label">Address</span>
-                <CopyAddr address={tradingWallet.address} label={shortAddr(tradingWallet.address)} />
+                <CopyAddr address={tradingWallet.address} label={shortAddr(tradingWallet.address)} networkMode={networkMode} />
               </div>
               {/* Strategy connections */}
               {tradingStrategies.length > 0 && (
@@ -353,7 +364,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
               <div className="wallet-balance-usd">$0.00</div>
               <div className="wallet-addr-row">
                 <span className="wallet-addr-label">Address</span>
-                <CopyAddr address={config.tradingAddress} label={shortAddr(config.tradingAddress)} />
+                <CopyAddr address={config.tradingAddress} label={shortAddr(config.tradingAddress)} networkMode={networkMode} />
               </div>
               <div className="wallet-status-row">
                 <span className={`wallet-status-dot ${config.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
@@ -451,7 +462,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
           <span className="wallet-role-badge wallet-badge-cold">TREASURY</span>
           <span className="wallet-cold-balance">{coldWallet.solBalance.toFixed(4)} SOL</span>
           <span className="wallet-cold-usd">{fmtUsd(coldWallet.solBalance * solPrice)}</span>
-          <CopyAddr address={coldWallet.address} label={shortAddr(coldWallet.address)} />
+          <CopyAddr address={coldWallet.address} label={shortAddr(coldWallet.address)} networkMode={networkMode} />
         </div>
       )}
 

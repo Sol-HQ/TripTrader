@@ -4799,6 +4799,23 @@ body.is-resizing .chart-wrapper {
 }
 
 /* ─── Copy-to-clipboard Address Button ────────────── */
+.wallet-addr-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.wallet-addr-link {
+  font-family: var(--font-mono);
+  color: var(--accent);
+  font-size: 11px;
+  text-decoration: none;
+  border-bottom: 1px dashed transparent;
+  transition: border-color 0.15s, color 0.15s;
+}
+.wallet-addr-link:hover {
+  border-bottom-color: var(--accent);
+  color: #7dd3fc;
+}
 .wallet-addr-copy-btn {
   display: inline-flex;
   align-items: center;
@@ -4806,7 +4823,7 @@ body.is-resizing .chart-wrapper {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 4px;
-  padding: 2px 6px;
+  padding: 2px 4px;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
@@ -4816,11 +4833,6 @@ body.is-resizing .chart-wrapper {
 }
 .wallet-addr-copy-btn:active {
   background: rgba(100, 200, 255, 0.12);
-}
-.wallet-addr-text {
-  font-family: var(--font-mono);
-  color: var(--accent);
-  font-size: 11px;
 }
 .wallet-addr-copy-icon {
   font-size: 12px;
