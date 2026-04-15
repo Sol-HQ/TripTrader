@@ -2,8 +2,7 @@
 
 import { showToast } from '@/lib/toast';
 import { authHeaders } from '@/lib/auth-headers';
-
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
+import { SOL_MINT } from '@/lib/tokens';
 
 /**
  * Client-side rule evaluator — "Alert-wake" pattern.

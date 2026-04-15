@@ -16,6 +16,9 @@ export interface TokenInfo {
 
 }
 
+/** Native SOL mint address — used across wallet, swap, and rule logic */
+export const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
 /**
  * All tokens the terminal can display and trade.
  * Order matters — first token is the default when watchlist is empty.

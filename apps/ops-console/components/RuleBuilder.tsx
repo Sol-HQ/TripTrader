@@ -3,16 +3,7 @@
 import { useState, useCallback } from 'react';
 import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
 import type { StrategySlot, StrategyRule } from '@/components/AutopilotPanel';
-
-interface Rule {
-  id: string;
-  token_mint: string;
-  mode: string;
-  trigger_type: string;
-  threshold: string;
-  cooldown_ms: number;
-  enabled: boolean;
-}
+import { TRIGGER_OPTIONS, type Rule } from '@/types/trading';
 
 interface Props {
   rules: Rule[];
@@ -21,14 +12,6 @@ interface Props {
   addLog: (source: string, msg: string) => void;
   armedStrategies?: StrategySlot[];
 }
-
-const TRIGGER_OPTIONS = [
-  { value: 'price_above', label: 'Price Above', unit: 'USD' },
-  { value: 'price_below', label: 'Price Below', unit: 'USD' },
-  { value: 'price_drop_pct', label: 'Price Drop %', unit: '%' },
-  { value: 'price_rise_pct', label: 'Price Rise %', unit: '%' },
-  { value: 'volume_surge', label: 'Volume Surge', unit: 'x' },
-];
 
 export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, armedStrategies = [] }: Props) {
   const [showForm, setShowForm] = useState(false);

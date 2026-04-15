@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
 import { showToast, requestNotificationPermission } from '@/lib/toast';
+import { TRIGGER_OPTIONS, TRIGGER_LABELS, type Rule } from '@/types/trading';
 
 /**
  * User Alerts — create, manage, and review personal price alerts.
@@ -21,16 +22,6 @@ export interface UserAlert {
   message: string;
 }
 
-interface Rule {
-  id: string;
-  token_mint: string;
-  mode: string;
-  trigger_type: string;
-  threshold: string;
-  cooldown_ms: number;
-  enabled: boolean;
-}
-
 interface Props {
   alerts: UserAlert[];
   rules: Rule[];
@@ -43,18 +34,6 @@ interface Props {
 }
 
 type SubTab = 'create' | 'active' | 'history' | 'test';
-
-const TRIGGER_OPTIONS = [
-  { value: 'price_above', label: 'Price Above', unit: 'USD' },
-  { value: 'price_below', label: 'Price Below', unit: 'USD' },
-  { value: 'price_drop_pct', label: 'Price Drop %', unit: '%' },
-  { value: 'price_rise_pct', label: 'Price Rise %', unit: '%' },
-  { value: 'volume_surge', label: 'Volume Surge', unit: 'x' },
-];
-
-const TRIGGER_LABELS: Record<string, string> = Object.fromEntries(
-  TRIGGER_OPTIONS.map((t) => [t.value, t.label])
-);
 
 export default function UserAlertsPanel({
   alerts, rules, activeMint, onClear, onCreateRule, onDeleteRule, onToggleRule, addLog,

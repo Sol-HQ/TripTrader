@@ -3,9 +3,9 @@ import {
   fetchAllWalletBalances,
   fetchWalletBalance,
   getWalletConfig,
+  getConnection,
 } from '@/lib/wallet-manager';
-
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
+import { SOL_MINT } from '@/lib/tokens';
 
 /**
  * GET /api/wallet/balances
@@ -73,10 +73,21 @@ export async function GET(req: NextRequest) {
     balanceError = balErr instanceof Error ? balErr.message : 'RPC error fetching balances';
   }
 
+  // Fetch recent blockhash for UI display
+  let recentBlockhash: string | null = null;
+  try {
+    const conn = getConnection();
+    const bh = await conn.getLatestBlockhash('confirmed');
+    recentBlockhash = bh.blockhash;
+  } catch {
+    // non-critical — UI will show null
+  }
+
   return NextResponse.json({
     config,
     wallets,
     diagnostics,
+    recentBlockhash,
     ...(balanceError ? { balanceError } : {}),
   });
 }

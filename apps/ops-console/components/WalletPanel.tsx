@@ -2,43 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
-import { findToken, shortMint } from '@/lib/tokens';
+import { findToken, shortMint, SOL_MINT } from '@/lib/tokens';
 import type { StrategySlot } from '@/components/AutopilotPanel';
-
-interface TokenBalance {
-  mint: string;
-  amount: string;
-  decimals: number;
-  uiAmount: number;
-}
-
-interface WalletBalance {
-  address: string;
-  role: 'trading' | 'funding' | 'cold';
-  solLamports: number;
-  solBalance: number;
-  tokens: TokenBalance[];
-  totalTokenAccounts: number;
-}
-
-interface WalletConfig {
-  tradingAddress: string | null;
-  fundingAddress: string | null;
-  coldAddress: string | null;
-  tradingKeyConfigured: boolean;
-  fundingKeyConfigured: boolean;
-}
-
-interface WalletDiagnostics {
-  tradingKeyEnvSet: boolean;
-  tradingAddrEnvSet: boolean;
-  fundingKeyEnvSet: boolean;
-  fundingAddrEnvSet: boolean;
-  coldAddrEnvSet: boolean;
-  rpcConfigured: boolean;
-  tradingKeyError: string | null;
-  fundingKeyError: string | null;
-}
+import type { TokenBalance, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 interface Props {
   prices: Record<string, { price: number; change24h: number }>;
@@ -46,8 +12,6 @@ interface Props {
   strategies?: StrategySlot[];
   networkMode?: 'devnet' | 'mainnet';
 }
-
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 function CopyAddr({ address, label }: { address: string; label?: string }) {
   const [copied, setCopied] = useState(false);

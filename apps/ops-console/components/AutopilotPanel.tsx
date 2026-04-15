@@ -3,20 +3,11 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
 import type { SettingsData } from '@/components/SettingsPanel';
+import type { Rule } from '@/types/trading';
 
 /* ─── Inline Tooltip ─────────────────────────────── */
 function Tip({ text }: { text: string }) {
   return <span className="setting-tip" title={text}>ⓘ</span>;
-}
-
-interface Rule {
-  id: string;
-  token_mint: string;
-  mode: string;
-  trigger_type: string;
-  threshold: string;
-  cooldown_ms: number;
-  enabled: boolean;
 }
 
 export interface BotLogEntry {

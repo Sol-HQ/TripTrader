@@ -1,5 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+/* ─── Jupiter V2 Quote Types ─────────────────────── */
+
+interface JupiterSwapInfo {
+  label?: string;
+  inputMint?: string;
+  outputMint?: string;
+  inAmount?: string;
+  outAmount?: string;
+  feeAmount?: string;
+}
+
+interface JupiterRoutePlanStep {
+  swapInfo: JupiterSwapInfo;
+  percent: number;
+}
+
 /**
  * GET /api/jupiter/quote?inputMint=X&outputMint=Y&amount=Z&slippageBps=50
  *
@@ -82,14 +98,14 @@ export async function GET(req: NextRequest) {
       router: quote.router, // which router won: iris | jupiterz | dflow | okx
       feeBps: quote.feeBps,
       platformFee: quote.platformFee,
-      routePlan: quote.routePlan?.map((r: Record<string, unknown>) => ({
+      routePlan: quote.routePlan?.map((r: JupiterRoutePlanStep) => ({
         swapInfo: {
-          label: (r.swapInfo as Record<string, unknown>)?.label,
-          inputMint: (r.swapInfo as Record<string, unknown>)?.inputMint,
-          outputMint: (r.swapInfo as Record<string, unknown>)?.outputMint,
-          inAmount: (r.swapInfo as Record<string, unknown>)?.inAmount,
-          outAmount: (r.swapInfo as Record<string, unknown>)?.outAmount,
-          feeAmount: (r.swapInfo as Record<string, unknown>)?.feeAmount,
+          label: r.swapInfo?.label,
+          inputMint: r.swapInfo?.inputMint,
+          outputMint: r.swapInfo?.outputMint,
+          inAmount: r.swapInfo?.inAmount,
+          outAmount: r.swapInfo?.outAmount,
+          feeAmount: r.swapInfo?.feeAmount,
         },
         percent: r.percent,
       })),
