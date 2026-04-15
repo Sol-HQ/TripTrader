@@ -1,77 +1,101 @@
 # KnighTrader by I.o.
 
-A VS Code-ready repository scaffold for a **real-time Solana trading assistant and optional execution bot** using:
+A **private Solana trading terminal** for a small, trusted group — real-time charts, manual swaps, AI-assisted autopilot, and server-signed execution.
 
-- VS Code + GitHub Copilot
-- Vercel
-- Supabase
-- Helius
-- Jupiter
-- Metaplex
-- Solana web3.js
-- Optional Jito path
+## Stack
 
-## Purpose
+- **Frontend**: Next.js 15 on Vercel (PIN-gated)
+- **AI**: Ollama (local-first) / Groq (cloud fallback) with project knowledge base
+- **Swap**: Jupiter API V2 (server-signed + browser wallet via Jupiter widget)
+- **Data**: Helius RPC/WebSocket, Birdeye/GeckoTerminal charts, SSE price stream
+- **State**: Supabase (positions, rules, watchlist, settings)
+- **Wallets**: Trading + Funding (server keypairs), Cold (address-only), Browser (Phantom/Backpack)
+- **DevOps**: VS Code + GitHub Copilot, pnpm workspaces
 
-This repository is designed as a **modern, non-legacy** architecture for:
+## UI Layout
 
-- Live Solana market intake
-- Local 1-second candle construction
-- Deterministic trigger/rule evaluation
-- Jupiter route building only at execution time
-- Fast transaction landing with Sender
-- Supabase-backed state, replay, alerts, and AI-assisted operations
-- Vercel-hosted operator console and AI workflows
+| Zone | Components | Purpose |
+|------|-----------|---------|
+| **Top** | Chart, WalletPanel, JupiterTerminal, ServerSwapPanel, Positions | Manual trading — human decides |
+| **Bottom** | AutopilotPanel, AgentChat, RuleBuilder, EventLog, Alerts | Agent/autopilot — AI assists |
 
-## Core design rules
+## Quick Start
 
-1. **Do not use Jupiter as the live signal source.**
-2. **Do not use screen OCR for the hot path.**
-3. **Do not put AI inside the latency-critical execution loop.**
-4. **Do use Helius streams for signal intake.**
-5. **Do build 1-second candles locally.**
-6. **Do use Jupiter only for route/build/execute.**
-7. **Do use Sender for fast landing.**
-8. **Do use Supabase for durable state, queues, and replay.**
-9. **Do use Vercel for the operator console, approvals, and AI ops.**
-10. **Do keep bot wallets tightly constrained with risk limits.**
+```bash
+# Install
+pnpm install
 
-## Repository map
+# Set env vars (copy .env.example → .env.local in apps/ops-console/)
+# Required: SITE_PIN, TRADING_WALLET_PRIVATE_KEY, HELIUS_RPC_URL, GROQ_API_KEY
+# See apps/ops-console/.env.example for full list
 
-- `.github/copilot-instructions.md` — repo-wide Copilot rules
-- `.github/prompts/` — reusable prompt files for common engineering tasks
-- `AGENTS.md` — human/agent operating contract
-- `skills.md` and `agentskills.md` — index files for internal skill docs
-- `docs/skills/` — detailed domain knowledge by subsystem
-- `docs/runbooks/` — setup, go-live, and incident procedures
-- `docs/architecture/` — diagrams, boundaries, and latency budget
-- `docs/llm/` — AI assistant and prompt scaffolding
-- `apps/ops-console/` — Vercel operator console skeleton
-- `services/` — ingest, market engine, and execution engine skeletons
+# Dev
+pnpm --filter ops-console dev
+
+# Build
+pnpm build
+```
+
+## Env Vars (Required)
+
+| Variable | Where | Purpose |
+|----------|-------|---------|
+| `SITE_PIN` | Server | PIN gate for UI access |
+| `TRADING_WALLET_PRIVATE_KEY` | Server | Bot execution keypair (base58) |
+| `TRADING_WALLET_ADDRESS` | Server | Trading wallet public key |
+| `FUNDING_WALLET_PRIVATE_KEY` | Server | Reserves keypair (base58) |
+| `FUNDING_WALLET_ADDRESS` | Server | Funding wallet public key |
+| `COLD_WALLET_ADDRESS` | Server | Cold wallet receive address |
+| `HELIUS_RPC_URL` | Server | Helius RPC (with API key) |
+| `NEXT_PUBLIC_HELIUS_RPC_URL` | Client | Helius RPC for Jupiter widget |
+| `NEXT_PUBLIC_NETWORK_MODE` | Client | `devnet` or `mainnet` |
+| `GROQ_API_KEY` | Server | Groq inference fallback |
+| `NEXT_PUBLIC_SUPABASE_URL` | Client | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server | Supabase admin key |
+
+## API Routes
+
+| Route | Method | Purpose |
+|-------|--------|---------|
+| `/api/agent/chat` | POST | AI chat (Ollama → Groq fallback) |
+| `/api/chart/spot` | GET | Current token price |
+| `/api/chart/stream` | GET | SSE live price stream |
+| `/api/jupiter/quote` | GET | Jupiter V2 quote + route |
+| `/api/trade/execute` | POST | Server-signed Jupiter swap |
+| `/api/wallet/balances` | GET | Wallet config + balances |
+| `/api/wallet/transfer` | POST | Internal wallet transfers |
+| `/api/wallet/send` | POST | External send (devnet only) |
+| `/api/positions` | GET/POST | Position tracking |
+| `/api/rules` | GET/POST | Trigger rule CRUD |
+| `/api/settings` | GET/POST | User settings |
+| `/api/watchlist` | GET/POST | Token watchlist |
+
+## Repository Map
+
+- `AGENTS.md` — agent operating contract + architecture docs
+- `apps/ops-console/` — the Next.js trading terminal
+- `services/` — ingest, market engine, execution engine (skeletons)
 - `packages/shared-types/` — shared TypeScript contracts
-- `supabase/` — schema, queues, and project notes
-- `scripts/` — local dev helpers
+- `supabase/` — schema migrations
+- `docs/skills/` — domain knowledge (13 skill files)
+- `docs/runbooks/` — setup, go-live, incident response
+- `docs/architecture/` — latency budget, service boundaries
+- `docs/llm/` — AI assistant prompts + tool policies
+- `scripts/` — dev helpers
 
-## Intended delivery phases
+## Security
 
-### Phase 1
-- Signal intake
-- 1-second candles
-- Alert-only mode
-- Replay and observability
+- PIN gate on every page load
+- Private keys server-side only (never in client bundle)
+- Browser wallet handled by Jupiter widget (no key exposure)
+- External sends restricted to devnet
+- All env secrets in Vercel dashboard (never committed)
 
-### Phase 2
-- Paper execution
-- Jupiter route timing
-- Sender integration tests
+## Design Rules
 
-### Phase 3
-- Tiny live sells on liquid tokens only
-- Strict limits and circuit breakers
-
-### Phase 4
-- Controlled auto-buys with allowlists and staged entries
-
-## Critical note
-
-This scaffold is **complete as a planning and repository-structure package**, not a fully implemented production trading bot. It is built to drop into VS Code so implementation can proceed in a disciplined way.
+1. Do not use Jupiter as the live signal source
+2. Do not put AI inside the latency-critical execution loop
+3. Use Helius streams for signal intake
+4. Use Jupiter only for route/build/execute
+5. Keep bot wallets tightly constrained with risk limits
+6. Ollama-first for AI inference, Groq as fallback only
