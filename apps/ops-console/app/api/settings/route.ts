@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export async function GET() {
@@ -12,6 +13,9 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const body = await req.json();
   const { key, value } = body;
   if (!key) return NextResponse.json({ error: 'key required' }, { status: 400 });

@@ -14,8 +14,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const JUPITER_KEY = process.env.JUPITER_API_KEY ?? '';
-const TICK_INTERVAL_MS = 1_000;
-const TICK_INTERVAL_FAST_MS = 250;    // fast mode: 4x polling when price nears trigger
+const TICK_INTERVAL_MS = 5_000;         // 5 seconds — sufficient for monitoring, saves Jupiter quota
+const TICK_INTERVAL_FAST_MS = 1_000;    // fast mode: 1s polling when price nears trigger
 
 /**
  * Dual-bucket stagger: alternate keyed (1 RPS) and keyless (0.5 RPS)

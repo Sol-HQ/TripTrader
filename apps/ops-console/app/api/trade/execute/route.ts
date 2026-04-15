@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction } from '@/lib/wallet-manager';
 
@@ -27,6 +28,9 @@ import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction } from
  * }
  */
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   let body: Record<string, unknown>;
   try {
     body = await req.json();

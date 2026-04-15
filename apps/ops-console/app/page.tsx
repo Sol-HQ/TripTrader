@@ -12,6 +12,7 @@ import ToastContainer from '@/components/ToastContainer';
 import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
+import { authHeaders } from '@/lib/auth-headers';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
@@ -187,32 +188,40 @@ export default function TerminalPage() {
 
   useEffect(() => {
     (async () => {
-      addLog('system', 'Loading watchlist...');
-      const wlRes = await fetch('/api/watchlist');
-      const wl: WatchlistItem[] = await wlRes.json();
-      setWatchlist(wl);
-      addLog('system', `Loaded ${wl.length} token(s): ${wl.map((w) => w.symbol).join(', ')}`);
+      try {
+        addLog('system', 'Loading watchlist...');
+        const wlRes = await fetch('/api/watchlist');
+        const wl: WatchlistItem[] = await wlRes.json();
+        setWatchlist(wl);
+        addLog('system', `Loaded ${wl.length} token(s): ${wl.map((w) => w.symbol).join(', ')}`);
+      } catch { addLog('error', 'Failed to load watchlist'); }
 
       addLog('system', `Active token: ${KNOWN_TOKENS[0].symbol}`);
 
-      addLog('system', 'Loading settings...');
-      const sRes = await fetch('/api/settings');
-      const sData = await sRes.json();
-      setSettings(sData);
-      addLog('system', 'Settings loaded');
+      try {
+        addLog('system', 'Loading settings...');
+        const sRes = await fetch('/api/settings');
+        const sData = await sRes.json();
+        setSettings(sData);
+        addLog('system', 'Settings loaded');
+      } catch { addLog('error', 'Failed to load settings'); }
 
-      addLog('system', 'Loading rules...');
-      const rRes = await fetch('/api/rules');
-      const rData: Rule[] = await rRes.json();
-      setRules(rData);
-      addLog('system', `Loaded ${rData.length} active rule(s)`);
+      try {
+        addLog('system', 'Loading rules...');
+        const rRes = await fetch('/api/rules');
+        const rData: Rule[] = await rRes.json();
+        setRules(rData);
+        addLog('system', `Loaded ${rData.length} active rule(s)`);
+      } catch { addLog('error', 'Failed to load rules'); }
 
-      addLog('system', 'Loading positions...');
-      const pRes = await fetch('/api/positions');
-      const pData = await pRes.json();
-      const posArr: Position[] = Array.isArray(pData) ? pData : [];
-      setPositions(posArr);
-      addLog('system', `Loaded ${posArr.filter((p) => p.status === 'open').length} open position(s)`);
+      try {
+        addLog('system', 'Loading positions...');
+        const pRes = await fetch('/api/positions');
+        const pData = await pRes.json();
+        const posArr: Position[] = Array.isArray(pData) ? pData : [];
+        setPositions(posArr);
+        addLog('system', `Loaded ${posArr.filter((p) => p.status === 'open').length} open position(s)`);
+      } catch { addLog('error', 'Failed to load positions'); }
     })();
   }, [addLog]);
 
@@ -509,7 +518,7 @@ export default function TerminalPage() {
   const handleSettingSave = useCallback(async (key: string, value: unknown) => {
     await fetch('/api/settings', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ key, value }),
     });
     addLog('system', `Setting updated: ${key}`);
@@ -957,7 +966,7 @@ export default function TerminalPage() {
             <AgentChat
               contextSummary={[
                 `Token: ${activeToken.symbol} (${activeMint})`,
-                `Price: ${fmtPrice}`,
+                `Price: ${fmtPrice(activePrice)}`,
                 `Dry-run: ${settings?.dry_run ?? true}`,
                 `Mode: ${settings?.execution_mode ?? 'manual'}`,
                 `Rules: ${rules.length} loaded, ${rules.filter(r => r.enabled).length} enabled`,

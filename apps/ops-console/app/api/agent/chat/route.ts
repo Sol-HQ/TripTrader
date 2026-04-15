@@ -764,7 +764,8 @@ export async function POST(req: NextRequest) {
   }
 
   if (provider === 'ollama') {
-    const ollamaUp = await checkOllamaHealth();
+    // On Vercel there is no local Ollama — skip the 2-second health check entirely
+    const ollamaUp = process.env.VERCEL ? false : await checkOllamaHealth();
     if (!ollamaUp) {
       const e = eff();
       // Ollama is down — try cloud fallbacks (emergency only)
@@ -796,10 +797,12 @@ export async function POST(req: NextRequest) {
   const model = getModel(provider);
 
   // Rate limit check for cloud providers
+  // Note: rateLimiter.record() is called INSIDE runChat() for each completion call,
+  // so the limiter accurately tracks actual API calls (including tool-call follow-ups).
   const isRateLimited = provider === 'github' || provider === 'groq' || providerLabel.includes('github') || providerLabel.includes('groq');
   if (isRateLimited) {
-    // Groq allows 30 RPM vs GitHub's 15 RPM
-    const limit = provider === 'groq' ? 28 : 14;
+    // Groq allows 30 RPM vs GitHub's 15 RPM — leave headroom for tool-call follow-ups
+    const limit = provider === 'groq' ? 20 : 10;
     rateLimiter.maxRequests = limit;
     if (!rateLimiter.canProceed()) {
       const retryMs = rateLimiter.retryAfterMs();
@@ -813,7 +816,6 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { 'Content-Type': 'application/json' } },
       );
     }
-    rateLimiter.record();
   }
 
   const systemPrompt = mode === 'dev' ? DEV_SYSTEM_PROMPT : USER_SYSTEM_PROMPT;
@@ -845,10 +847,15 @@ export async function POST(req: NextRequest) {
   ];
 
   // Helper: run chat completion with tool loop against a specific provider
+  // Returns { message, completionCalls } so the caller can track API usage.
+  let completionCallCount = 0;
+
   async function runChat(
     chatClient: OpenAI,
     chatModel: string,
   ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
+    completionCallCount++;
+    if (isRateLimited) rateLimiter.record();
     let response = await chatClient.chat.completions.create({
       model: chatModel,
       messages,
@@ -860,9 +867,9 @@ export async function POST(req: NextRequest) {
 
     let assistantMessage = response.choices[0]?.message;
 
-    // Tool call loop (max 3 rounds to prevent runaway)
+    // Tool call loop (max 1 follow-up round — keeps API usage at 2 calls per message)
     let rounds = 0;
-    while (assistantMessage?.tool_calls && assistantMessage.tool_calls.length > 0 && rounds < 3) {
+    while (assistantMessage?.tool_calls && assistantMessage.tool_calls.length > 0 && rounds < 1) {
       rounds++;
       messages.push(assistantMessage);
 
@@ -880,6 +887,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      completionCallCount++;
+      if (isRateLimited) rateLimiter.record();
       response = await chatClient.chat.completions.create({
         model: chatModel,
         messages,
@@ -1007,7 +1016,7 @@ export async function POST(req: NextRequest) {
     }
 
     return new Response(
-      JSON.stringify({ content, provider: providerLabel, model: actualModel, mode, sessionId }),
+      JSON.stringify({ content, provider: providerLabel, model: actualModel, mode, sessionId, apiCalls: completionCallCount }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   } catch (err: unknown) {

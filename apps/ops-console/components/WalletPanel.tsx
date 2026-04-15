@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { authHeaders } from '@/lib/auth-headers';
 import { findToken, shortMint } from '@/lib/tokens';
 import type { StrategySlot } from '@/components/AutopilotPanel';
 
@@ -144,7 +145,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
 
       const res = await fetch('/api/wallet/transfer', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(body),
       });
       const data = await res.json();

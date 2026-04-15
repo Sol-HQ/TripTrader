@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { authHeaders } from '@/lib/auth-headers';
 
 interface Props {
   inputMint?: string;
@@ -377,7 +378,7 @@ function ServerSwapPanel({
 
       const res = await fetch('/api/trade/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           inputMint,
           outputMint,
