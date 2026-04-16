@@ -66,7 +66,9 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
     setError('');
     setBalanceError('');
     try {
-      const res = await fetch(`/api/wallet/balances?network=${networkMode}`);
+      const res = await fetch(`/api/wallet/balances?network=${networkMode}`, {
+        headers: authHeaders(),
+      });
       const data = await res.json();
       // Always grab config + diagnostics even if there's an error
       setConfig(data.config ?? null);

@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
     signerWallet = 'trading',
     userPublicKey,
     executionBackend = 'jupiter',
+    network,
   } = body as {
     inputMint?: string;
     outputMint?: string;
@@ -61,6 +62,7 @@ export async function POST(req: NextRequest) {
     signerWallet?: 'trading' | 'funding';
     userPublicKey?: string;
     executionBackend?: 'jupiter' | 'helius';
+    network?: 'devnet' | 'mainnet';
   };
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
@@ -333,7 +335,7 @@ export async function POST(req: NextRequest) {
 
       } else {
         // ── HELIUS MODE: Sign + send via Helius Sender / RPC ──
-        const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight);
+        const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight, network);
 
         if (execRow?.id) {
           await supabaseAdmin.from('execution_attempts')

@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     }
 
     const rpcUrl = network === 'mainnet'
-      ? (process.env.HELIUS_MAINNET_RPC_URL || process.env.NEXT_PUBLIC_HELIUS_RPC_URL || 'https://api.mainnet-beta.solana.com')
+      ? (process.env.HELIUS_MAINNET_RPC_URL || process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL || 'https://api.mainnet-beta.solana.com')
       : (process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com');
     const connection = new Connection(rpcUrl, 'confirmed');
 

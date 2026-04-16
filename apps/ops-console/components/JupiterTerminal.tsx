@@ -54,7 +54,9 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/wallet/balances');
+        const res = await fetch(`/api/wallet/balances?network=${networkMode}`, {
+          headers: authHeaders(),
+        });
         if (!res.ok) throw new Error('Failed');
         const data = await res.json();
         if (!cancelled && data.config) setWalletConfig(data.config);
@@ -65,7 +67,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [networkMode]);
 
   // ── Initialize Jupiter widget ONCE with passthrough enabled ──
   const initJupiter = useCallback(() => {

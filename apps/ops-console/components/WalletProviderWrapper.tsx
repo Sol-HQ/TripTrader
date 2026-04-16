@@ -18,7 +18,7 @@ export default function WalletProviderWrapper({
 }) {
   const endpoint = useMemo(() => {
     if (network === 'mainnet') {
-      return process.env.NEXT_PUBLIC_HELIUS_RPC_URL ?? 'https://api.mainnet-beta.solana.com';
+      return process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL ?? 'https://api.mainnet-beta.solana.com';
     }
     return process.env.NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL ?? 'https://api.devnet.solana.com';
   }, [network]);

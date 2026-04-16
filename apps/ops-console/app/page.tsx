@@ -186,6 +186,8 @@ export default function TerminalPage() {
   rulesRef.current = rules;
   const settingsRef = useRef<SettingsData | null>(settings);
   settingsRef.current = settings;
+  const networkModeRef = useRef(networkMode);
+  networkModeRef.current = networkMode;
   const strategiesRef = useRef<StrategySlot[]>(liftedStrategies);
   strategiesRef.current = liftedStrategies;
 
@@ -232,7 +234,7 @@ export default function TerminalPage() {
 
       try {
         addLog('system', 'Loading rules...');
-        const rRes = await fetch('/api/rules');
+        const rRes = await fetch('/api/rules', { headers: authHeaders() });
         const rData: Rule[] = await rRes.json();
         setRules(rData);
         addLog('system', `Loaded ${rData.length} active rule(s)`);
@@ -374,6 +376,7 @@ export default function TerminalPage() {
             executionMode: settingsRef.current?.execution_mode ?? 'observe',
             maxTradeSol: settingsRef.current?.max_trade_size_sol ?? undefined,
             executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+            networkMode: networkModeRef.current,
             addLog,
             addUserAlert: (alert) => {
               setUserAlerts((prev) => [
@@ -406,6 +409,7 @@ export default function TerminalPage() {
               dryRun: settingsRef.current?.dry_run ?? true,
               maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
               executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+              networkMode: networkModeRef.current,
               ladderMode: strat.ladder_mode,
               activeStep: strat.ladder_active_step,
               steps: strat.ladder.map((s) => ({
@@ -463,6 +467,7 @@ export default function TerminalPage() {
               dryRun: settingsRef.current?.dry_run ?? true,
               maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
               executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+              networkMode: networkModeRef.current,
               seqMode: 'sequential',
               strategyName: strat.name,
               slippageBps: strat.config?.slippage_bps ?? 50,

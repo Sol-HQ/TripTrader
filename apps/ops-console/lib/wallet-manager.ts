@@ -30,7 +30,7 @@ export function getConnectionForNetwork(network: 'devnet' | 'mainnet'): Connecti
     if (!_connectionMainnet) {
       const url =
         process.env.HELIUS_MAINNET_RPC_URL ??
-        process.env.NEXT_PUBLIC_HELIUS_RPC_URL ??
+        process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL ??
         'https://api.mainnet-beta.solana.com';
       _connectionMainnet = new Connection(url, 'confirmed');
     }
@@ -281,8 +281,9 @@ export async function signAndSendTransaction(
   serializedTx: string,
   walletRole: 'trading' | 'funding' = 'trading',
   lastValidBlockHeight?: number,
+  network?: 'devnet' | 'mainnet',
 ): Promise<{ signature: string; slot: number }> {
-  const conn = getConnection();
+  const conn = network ? getConnectionForNetwork(network) : getConnection();
 
   let keypair: Keypair;
   if (walletRole === 'funding') {

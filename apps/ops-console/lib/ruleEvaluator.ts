@@ -41,6 +41,7 @@ interface EvalContext {
   executionMode: string;   // global: 'observe' | 'alert' | 'autopilot'
   maxTradeSol?: number;      // safety cap — clamp trade amounts to this value
   executionBackend?: 'jupiter' | 'helius';  // which backend to use for execution
+  networkMode?: 'devnet' | 'mainnet';
   addLog: (source: string, msg: string) => void;
   addUserAlert: (alert: {
     ruleId: string;
@@ -230,6 +231,7 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
+        network: ctx.networkMode ?? 'devnet',
       }),
     });
 
@@ -274,6 +276,7 @@ export interface LadderEvalContext {
   dryRun: boolean;
   maxTradeSol?: number;          // safety cap
   executionBackend?: 'jupiter' | 'helius';
+  networkMode?: 'devnet' | 'mainnet';
   ladderMode: 'off' | 'once' | 'loop';
   activeStep: number;           // -1 = not started, 0+ = current step index
   steps: LadderStepEval[];
@@ -351,6 +354,7 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
+        network: ctx.networkMode ?? 'devnet',
       }),
     });
 
@@ -416,6 +420,7 @@ export interface StrategyRuleEvalContext {
   dryRun: boolean;
   maxTradeSol?: number;                 // safety cap — clamp trade amounts
   executionBackend?: 'jupiter' | 'helius';
+  networkMode?: 'devnet' | 'mainnet';
   seqMode: 'sequential';
   rules: StrategyRuleEval[];
   strategyName: string;
@@ -552,6 +557,7 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
         from: fromWallet,
         destination: toWallet,
         amountSol: amount,
+        network: ctx.networkMode ?? 'devnet',
       }),
     });
 
@@ -635,6 +641,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
+        network: ctx.networkMode ?? 'devnet',
       }),
     });
 
