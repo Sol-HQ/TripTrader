@@ -53,13 +53,16 @@ interface Props {
   onSave: (key: string, value: unknown) => void;
   /** REAL network mode — single source of truth for what the app is actually
    *  talking to. Lives in page.tsx (localStorage 'kt-network-mode') and is
-   *  toggled via the header switcher. This panel only DISPLAYS it; changing
-   *  it must be done through the header so that wallet providers, RPC
-   *  clients, and Jupiter Terminal all switch together. */
+   *  also toggled via the header switcher. This panel displays it and — if
+   *  onNetworkToggle is provided — lets the user flip it with a
+   *  hold-to-confirm. The callback MUST be page.tsx's toggleNetwork so
+   *  wallet providers, RPC clients, Jupiter Terminal, and /api/wallet/*
+   *  all re-wire together. */
   networkMode?: 'devnet' | 'mainnet';
+  onNetworkToggle?: () => void;
 }
 
-export default function SettingsPanel({ settings, onSave, networkMode = 'devnet' }: Props) {
+export default function SettingsPanel({ settings, onSave, networkMode = 'devnet', onNetworkToggle }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Staged edits for destructive settings — user picks a value in the UI but
@@ -184,20 +187,37 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
             {settings.dry_run ? 'DRY RUN' : 'LIVE'}
           </span>
         </div>
-        {/* Network — READ-ONLY reflection of real `networkMode` (lives in
-            page.tsx / localStorage, toggled via the header). Switching
-            networks must happen from the header so wallet providers, RPC
-            clients, and Jupiter all rewire together. Previously this was a
-            select bound to a ghost `settings.network` DB row that no
-            consumer read — causing the displayed value to drift from reality. */}
+        {/* Network — single source of truth is `networkMode` in page.tsx
+            (localStorage 'kt-network-mode' + 'kt-network-change' event).
+            Either the header toggle OR the hold-to-confirm here calls the
+            SAME toggleNetwork() so wallet providers / RPC clients / Jupiter
+            Terminal / /api/wallet/balances all re-wire together. The
+            previous version bound to a ghost `settings.network` DB column
+            that no consumer read, which is why switching here "didn't do
+            anything" — it wrote to a dead key. */}
         <div className="setting-row">
           <span className="setting-key">
             Network
-            <Tip text="Read-only. Switch networks from the header toggle so wallet, RPC, and Jupiter all swap together." />
+            <Tip text="Click the target network and hold to switch. The whole app flips in one step: wallet providers, RPC, Jupiter Terminal, and wallet balances all re-wire. Header toggle does the same thing." />
           </span>
-          <span className={`badge ${networkMode === 'mainnet' ? 'autopilot' : 'observe'}`}>
-            {networkMode === 'mainnet' ? 'MAINNET-BETA' : 'DEVNET'}
-          </span>
+          {onNetworkToggle ? (
+            <span className="network-switch-group">
+              <span className={`badge ${networkMode === 'mainnet' ? 'autopilot' : 'observe'}`}>
+                {networkMode === 'mainnet' ? 'MAINNET-BETA' : 'DEVNET'}
+              </span>
+              <HoldToConfirm
+                variant={networkMode === 'devnet' ? 'danger' : 'default'}
+                label={`Hold → ${networkMode === 'devnet' ? 'MAINNET' : 'DEVNET'}`}
+                confirmLabel="Switching…"
+                doneLabel="Switched ✓"
+                onConfirm={onNetworkToggle}
+              />
+            </span>
+          ) : (
+            <span className={`badge ${networkMode === 'mainnet' ? 'autopilot' : 'observe'}`}>
+              {networkMode === 'mainnet' ? 'MAINNET-BETA' : 'DEVNET'}
+            </span>
+          )}
         </div>
         <div className="setting-row">
           <span className="setting-key">Max Trade Size</span>

@@ -6224,3 +6224,10 @@ body.is-resizing {
   margin-top: 6px;
   font-style: italic;
 }
+
+/* Network switch row (Settings → Live Status) */
+.network-switch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

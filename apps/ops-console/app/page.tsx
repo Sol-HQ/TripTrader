@@ -1168,7 +1168,7 @@ export default function TerminalPage() {
             />
           )}
           {bottomTab === 'settings' && settings && (
-            <SettingsPanel settings={settings} onSave={handleSettingSave} networkMode={networkMode} />
+            <SettingsPanel settings={settings} onSave={handleSettingSave} networkMode={networkMode} onNetworkToggle={toggleNetwork} />
           )}
           {bottomTab === 'logs' && (
             <EventLog logs={logs} />
