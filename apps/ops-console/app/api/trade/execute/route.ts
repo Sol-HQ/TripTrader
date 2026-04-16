@@ -231,8 +231,12 @@ export async function POST(req: NextRequest) {
     // ── Bot signing mode: sign and execute ──
     if (botSign) {
 
-      if (backend === 'jupiter' && requestId) {
+      if (backend === 'jupiter') {
         // ── JUPITER MODE: Sign tx, submit to Jupiter /execute for managed landing ──
+        if (!requestId) {
+          return NextResponse.json({ error: 'Jupiter backend requires requestId from /order' }, { status: 400 });
+        }
+
         const signedTxBase64 = signTransactionOnly(orderTransaction, resolvedWallet);
 
         const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -248,104 +252,128 @@ export async function POST(req: NextRequest) {
           signal: AbortSignal.timeout(30_000),
         });
 
-        if (execRes.ok) {
-          const execData = await execRes.json();
-          if (execData.status === 'Success' && execData.signature) {
-            // Jupiter landed it — record result
-            if (execRow?.id) {
-              await supabaseAdmin
-                .from('execution_attempts')
-                .update({
-                  signed_tx_base64: signedTxBase64,
-                  signature: execData.signature,
-                  status: 'confirmed',
-                  updated_at: new Date().toISOString(),
-                })
-                .eq('id', execRow.id);
-            }
+        if (!execRes.ok) {
+          const errBody = await execRes.text().catch(() => '');
+          console.error('[trade/execute] Jupiter /execute HTTP error:', execRes.status, errBody);
 
-            await supabaseAdmin.from('incident_log').insert({
-              severity: 'info',
-              title: `Bot executed ${side} via Jupiter /execute`,
-              details: {
-                signature: execData.signature,
-                backend: 'jupiter',
-                inputMint, outputMint,
-                inAmount: order.inAmount, outAmount: order.outAmount,
-                router: order.router, mode: order.mode,
-              },
-            });
-
-            return NextResponse.json({
-              status: 'confirmed',
-              executionId: execRow?.id ?? null,
-              signature: execData.signature,
-              slot: execData.slot,
-              backend: 'jupiter',
-              quote: {
-                inputMint: order.inputMint, outputMint: order.outputMint,
-                inAmount: order.inAmount, outAmount: order.outAmount,
-                priceImpact: order.priceImpact,
-                router: order.router,
-                slippageBps: order.slippageBps ?? slippage,
-              },
-            });
+          if (execRow?.id) {
+            await supabaseAdmin.from('execution_attempts')
+              .update({ status: 'failed', updated_at: new Date().toISOString() })
+              .eq('id', execRow.id);
           }
 
-          // Jupiter returned a non-success status
-          console.warn('[trade/execute] Jupiter /execute non-success:', execData.status, execData.error || execData.errorMessage || '');
+          await supabaseAdmin.from('incident_log').insert({
+            severity: 'error',
+            title: `Jupiter /execute failed: HTTP ${execRes.status}`,
+            details: { backend: 'jupiter', httpStatus: execRes.status, error: errBody, inputMint, outputMint },
+          });
 
-          // Fall through to Helius/RPC fallback
-          console.warn('[trade/execute] Falling through to Helius/RPC fallback');
-        } else {
-          const errBody = await execRes.text().catch(() => '');
-          console.warn('[trade/execute] Jupiter /execute HTTP error:', execRes.status, errBody);
-          // Fall through to Helius/RPC fallback
+          return NextResponse.json({ error: `Jupiter /execute failed: HTTP ${execRes.status}`, backend: 'jupiter' }, { status: 502 });
         }
-      }
 
-      // ── HELIUS MODE (or Jupiter fallback): Sign + send via Helius Sender / RPC ──
-      const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight);
+        const execData = await execRes.json();
 
-      if (execRow?.id) {
-        await supabaseAdmin
-          .from('execution_attempts')
-          .update({
-            signed_tx_base64: orderTransaction,
+        if (execData.status !== 'Success' || !execData.signature) {
+          const execError = execData.error || execData.errorMessage || `status: ${execData.status}`;
+          console.error('[trade/execute] Jupiter /execute non-success:', execError);
+
+          if (execRow?.id) {
+            await supabaseAdmin.from('execution_attempts')
+              .update({ status: 'failed', updated_at: new Date().toISOString() })
+              .eq('id', execRow.id);
+          }
+
+          await supabaseAdmin.from('incident_log').insert({
+            severity: 'error',
+            title: `Jupiter /execute failed: ${execError}`,
+            details: { backend: 'jupiter', execStatus: execData.status, error: execError, inputMint, outputMint },
+          });
+
+          return NextResponse.json({ error: `Jupiter /execute failed: ${execError}`, backend: 'jupiter' }, { status: 502 });
+        }
+
+        // Jupiter landed it — record result
+        if (execRow?.id) {
+          await supabaseAdmin.from('execution_attempts')
+            .update({
+              signed_tx_base64: signedTxBase64,
+              signature: execData.signature,
+              status: 'confirmed',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', execRow.id);
+        }
+
+        await supabaseAdmin.from('incident_log').insert({
+          severity: 'info',
+          title: `Bot executed ${side} via Jupiter /execute`,
+          details: {
+            signature: execData.signature,
+            backend: 'jupiter',
+            inputMint, outputMint,
+            inAmount: order.inAmount, outAmount: order.outAmount,
+            router: order.router, mode: order.mode,
+          },
+        });
+
+        return NextResponse.json({
+          status: 'confirmed',
+          executionId: execRow?.id ?? null,
+          signature: execData.signature,
+          slot: execData.slot,
+          backend: 'jupiter',
+          quote: {
+            inputMint: order.inputMint, outputMint: order.outputMint,
+            inAmount: order.inAmount, outAmount: order.outAmount,
+            priceImpact: order.priceImpact,
+            router: order.router,
+            slippageBps: order.slippageBps ?? slippage,
+          },
+        });
+
+      } else {
+        // ── HELIUS MODE: Sign + send via Helius Sender / RPC ──
+        const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight);
+
+        if (execRow?.id) {
+          await supabaseAdmin.from('execution_attempts')
+            .update({
+              signed_tx_base64: orderTransaction,
+              signature: result.signature,
+              status: 'confirmed',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', execRow.id);
+        }
+
+        await supabaseAdmin.from('incident_log').insert({
+          severity: 'info',
+          title: `Bot executed ${side} via Helius Sender`,
+          details: {
             signature: result.signature,
-            status: 'confirmed',
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', execRow.id);
-      }
+            slot: result.slot,
+            backend: 'helius',
+            inputMint, outputMint,
+            inAmount: order.inAmount, outAmount: order.outAmount,
+            router: order.router,
+          },
+        });
 
-      await supabaseAdmin.from('incident_log').insert({
-        severity: 'info',
-        title: `Bot executed ${side} via ${backend === 'helius' ? 'Helius Sender' : 'Helius (Jupiter fallback)'}`,
-        details: {
+        return NextResponse.json({
+          status: 'confirmed',
+          executionId: execRow?.id ?? null,
           signature: result.signature,
           slot: result.slot,
-          backend: backend === 'helius' ? 'helius' : 'helius-fallback',
-          inputMint, outputMint,
-          inAmount: order.inAmount, outAmount: order.outAmount,
-          router: order.router,
-        },
-      });
-
-      return NextResponse.json({
-        status: 'confirmed',
-        executionId: execRow?.id ?? null,
-        signature: result.signature,
-        slot: result.slot,
-        backend: backend === 'helius' ? 'helius' : 'helius-fallback',
-        quote: {
-          inputMint: order.inputMint, outputMint: order.outputMint,
-          inAmount: order.inAmount, outAmount: order.outAmount,
-          priceImpact: order.priceImpact,
-          router: order.router,
-          slippageBps: order.slippageBps ?? slippage,
-        },
-      });
+          backend: 'helius',
+          quote: {
+            inputMint: order.inputMint, outputMint: order.outputMint,
+            inAmount: order.inAmount, outAmount: order.outAmount,
+            priceImpact: order.priceImpact,
+            router: order.router,
+            slippageBps: order.slippageBps ?? slippage,
+          },
+        });
+      }
     }
 
     // ── Client signing mode: return serialized tx ──
