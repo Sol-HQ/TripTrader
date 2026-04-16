@@ -39,6 +39,8 @@ interface EvalContext {
   tickHigh?: number;         // highest price observed since last evaluation (for wick detection)
   dryRun: boolean;
   executionMode: string;   // global: 'observe' | 'alert' | 'autopilot'
+  maxTradeSol?: number;      // safety cap — clamp trade amounts to this value
+  executionBackend?: 'jupiter' | 'helius';  // which backend to use for execution
   addLog: (source: string, msg: string) => void;
   addUserAlert: (alert: {
     ruleId: string;
@@ -192,7 +194,21 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
  */
 async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
   const action = rule.action_type ?? 'buy';
-  const amount = (rule.action_payload?.amount as number) ?? 0.01; // SOL
+  let amount = (rule.action_payload?.amount as number) ?? 0.01; // SOL
+  const denomination = (rule.action_payload?.denomination as string) ?? 'SOL';
+
+  // USD→SOL conversion: divide USD amount by current price
+  if (denomination === 'USD' && ctx.currentPrice > 0) {
+    amount = amount / ctx.currentPrice;
+    ctx.addBotLog('info', 'autopilot', `Converted ${(rule.action_payload?.amount as number) ?? 0.01} USD → ${amount.toFixed(6)} SOL @ $${ctx.currentPrice.toFixed(4)}`);
+  }
+
+  // Enforce max_trade_sol safety cap
+  if (ctx.maxTradeSol && ctx.maxTradeSol > 0 && amount > ctx.maxTradeSol) {
+    ctx.addBotLog('warn', 'autopilot', `Trade clamped: ${amount.toFixed(4)} SOL → ${ctx.maxTradeSol} SOL (max_trade_sol limit)`);
+    amount = ctx.maxTradeSol;
+  }
+
   const amountLamports = String(Math.floor(amount * 1e9)); // SOL → lamports
 
   ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[DRY RUN] ' : ''}Executing ${action} ${amount} SOL on ${ctx.tokenSymbol}...`);
@@ -213,6 +229,7 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
         side: action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
+        executionBackend: ctx.executionBackend ?? 'jupiter',
       }),
     });
 
@@ -220,11 +237,12 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
 
     if (res.ok) {
       if (ctx.dryRun) {
-        showToast('success', 'Dry Run Logged', `${action.toUpperCase()} ${amount} SOL — simulated`);
-        ctx.addBotLog('trade', 'autopilot', `DRY RUN: ${action} ${amount} SOL simulated`);
+        showToast('success', 'Dry Run Logged', `${action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
+        ctx.addBotLog('trade', 'autopilot', `DRY RUN: ${action} ${amount.toFixed(4)} SOL simulated`);
       } else {
-        showToast('success', 'Trade Executed', `${action.toUpperCase()} ${amount} SOL — tx: ${(data.txId ?? 'pending').slice(0, 12)}...`);
-        ctx.addBotLog('trade', 'autopilot', `TRADE: ${action} ${amount} SOL — tx: ${data.txId ?? 'pending'}`);
+        const sig = data.signature ?? 'pending';
+        showToast('success', 'Trade Executed', `${action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
+        ctx.addBotLog('trade', 'autopilot', `TRADE: ${action} ${amount.toFixed(4)} SOL — tx: ${sig} [${data.backend ?? 'unknown'}]`);
         ctx.onTradeExecuted?.();
       }
     } else {
@@ -254,6 +272,8 @@ export interface LadderEvalContext {
   tokenMint: string;
   tokenSymbol: string;
   dryRun: boolean;
+  maxTradeSol?: number;          // safety cap
+  executionBackend?: 'jupiter' | 'helius';
   ladderMode: 'off' | 'once' | 'loop';
   activeStep: number;           // -1 = not started, 0+ = current step index
   steps: LadderStepEval[];
@@ -308,6 +328,12 @@ export function evaluateLadder(ctx: LadderEvalContext) {
 }
 
 async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: LadderEvalContext, stepIdx: number) {
+  // Enforce max_trade_sol safety cap
+  if (ctx.maxTradeSol && ctx.maxTradeSol > 0 && amount > ctx.maxTradeSol) {
+    ctx.addBotLog('warn', 'ladder', `Step ${stepIdx + 1} clamped: ${amount.toFixed(4)} SOL → ${ctx.maxTradeSol} SOL (max_trade_sol limit)`);
+    amount = ctx.maxTradeSol;
+  }
+
   const amountLamports = String(Math.floor(amount * 1e9));
   const inputMint = step.action === 'buy' ? SOL_MINT : ctx.tokenMint;
   const outputMint = step.action === 'buy' ? ctx.tokenMint : SOL_MINT;
@@ -324,6 +350,7 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
         side: step.action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
+        executionBackend: ctx.executionBackend ?? 'jupiter',
       }),
     });
 
@@ -331,11 +358,12 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
 
     if (res.ok) {
       if (ctx.dryRun) {
-        showToast('success', 'Ladder Dry Run', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount} SOL — simulated`);
+        showToast('success', 'Ladder Dry Run', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
         ctx.addBotLog('trade', 'ladder', `DRY RUN step ${stepIdx + 1}: simulated`);
       } else {
-        showToast('success', 'Ladder Filled', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount} SOL — tx: ${(data.txId ?? 'pending').slice(0, 12)}...`);
-        ctx.addBotLog('trade', 'ladder', `FILLED step ${stepIdx + 1}: tx ${data.txId ?? 'pending'}`);
+        const sig = data.signature ?? 'pending';
+        showToast('success', 'Ladder Filled', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
+        ctx.addBotLog('trade', 'ladder', `FILLED step ${stepIdx + 1}: tx ${sig} [${data.backend ?? 'unknown'}]`);
         ctx.onTradeExecuted?.();
       }
       ctx.onStepFilled(stepIdx, false);
@@ -386,6 +414,8 @@ export interface StrategyRuleEvalContext {
   tokenMint: string;
   tokenSymbol: string;
   dryRun: boolean;
+  maxTradeSol?: number;                 // safety cap — clamp trade amounts
+  executionBackend?: 'jupiter' | 'helius';
   seqMode: 'sequential';
   rules: StrategyRuleEval[];
   strategyName: string;
@@ -546,6 +576,12 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
 }
 
 async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
+  // Enforce max_trade_sol safety cap
+  if (ctx.maxTradeSol && ctx.maxTradeSol > 0 && amount > ctx.maxTradeSol) {
+    ctx.addBotLog('warn', 'strategy', `Rule #${idx + 1} clamped: ${amount.toFixed(4)} SOL → ${ctx.maxTradeSol} SOL (max_trade_sol limit)`);
+    amount = ctx.maxTradeSol;
+  }
+
   // Resolve slippage: per-rule override > strategy default
   const slippageBps = (rule.slippage_bps && rule.slippage_bps > 0) ? rule.slippage_bps : ctx.slippageBps;
 
@@ -598,6 +634,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
         side,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
+        executionBackend: ctx.executionBackend ?? 'jupiter',
       }),
     });
 
@@ -613,9 +650,9 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
           quote: data.quote ? { inAmount: data.quote.inAmount, outAmount: data.quote.outAmount, priceImpactPct: data.quote.priceImpactPct } : undefined,
         });
       } else {
-        const sig = data.signature ?? data.txId ?? '';
-        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — tx: ${sig.slice(0, 12)}...`);
-        ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: tx ${sig}`);
+        const sig = data.signature ?? '';
+        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
+        ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: tx ${sig} [${data.backend ?? 'unknown'}]`);
         ctx.onRuleFilled({
           ruleId: rule.id,
           status: data.status === 'confirmed' ? 'confirmed' : 'filled',

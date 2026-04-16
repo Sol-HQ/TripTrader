@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction } from '@/lib/wallet-manager';
+import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly } from '@/lib/wallet-manager';
 
 /**
  * POST /api/trade/execute
@@ -24,7 +24,8 @@ import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction } from
  *   dryRun: boolean,
  *   botSign?: boolean,       // true = server signs with specified wallet
  *   signerWallet?: 'trading' | 'funding',  // which server wallet to sign with
- *   userPublicKey?: string   // required if botSign=false
+ *   userPublicKey?: string,   // required if botSign=false
+ *   executionBackend?: 'jupiter' | 'helius'  // jupiter = /execute managed landing, helius = staked sender
  * }
  */
 export async function POST(req: NextRequest) {
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
     botSign = false,
     signerWallet = 'trading',
     userPublicKey,
+    executionBackend = 'jupiter',
   } = body as {
     inputMint?: string;
     outputMint?: string;
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest) {
     botSign?: boolean;
     signerWallet?: 'trading' | 'funding';
     userPublicKey?: string;
+    executionBackend?: 'jupiter' | 'helius';
   };
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
@@ -194,7 +197,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // ── Step 4: Live trade — V2 /order already returned assembled tx, sign + /execute ──
+  // ── Step 4: Live trade — V2 /order already returned assembled tx, sign + execute ──
   const resolvedWallet = (['trading', 'funding'] as const).includes(
     signerWallet as 'trading' | 'funding'
   )
@@ -204,6 +207,7 @@ export async function POST(req: NextRequest) {
   // V2: transaction is in the order response (only present when taker was provided)
   const orderTransaction = order.transaction as string | undefined;
   const requestId = order.requestId as string | undefined;
+  const orderLastValidBlockHeight = order.lastValidBlockHeight as number | undefined;
 
   if (!orderTransaction) {
     // If transaction is empty string, check errorCode/errorMessage
@@ -220,84 +224,95 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Order error: ${errorMsg}` }, { status: 502 });
   }
 
+  // Resolve which execution backend to use (default: jupiter)
+  const backend = executionBackend === 'helius' ? 'helius' : 'jupiter';
+
   try {
-    // ── Bot signing mode: sign and send via Jupiter /execute ──
+    // ── Bot signing mode: sign and execute ──
     if (botSign) {
-      // Sign the transaction server-side
-      const result = await signAndSendTransaction(orderTransaction, resolvedWallet);
 
-      // If we have a requestId, also submit via Jupiter /execute for managed landing
-      if (requestId) {
-        try {
-          const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-          if (jupiterKey) execHeaders['x-api-key'] = jupiterKey;
+      if (backend === 'jupiter' && requestId) {
+        // ── JUPITER MODE: Sign tx, submit to Jupiter /execute for managed landing ──
+        const signedTxBase64 = signTransactionOnly(orderTransaction, resolvedWallet);
 
-          const execRes = await fetch('https://api.jup.ag/swap/v2/execute', {
-            method: 'POST',
-            headers: execHeaders,
-            body: JSON.stringify({
-              signedTransaction: orderTransaction, // Will be re-signed by signAndSendTransaction
-              requestId,
-            }),
-            signal: AbortSignal.timeout(30_000),
-          });
+        const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (jupiterKey) execHeaders['x-api-key'] = jupiterKey;
 
-          if (execRes.ok) {
-            const execData = await execRes.json();
-            if (execData.status === 'Success' && execData.signature) {
-              // Jupiter landed it — use their result
-              if (execRow?.id) {
-                await supabaseAdmin
-                  .from('execution_attempts')
-                  .update({
-                    tx_signature: execData.signature,
-                    status: 'confirmed',
-                    updated_at: new Date().toISOString(),
-                  })
-                  .eq('id', execRow.id);
-              }
+        const execRes = await fetch('https://api.jup.ag/swap/v2/execute', {
+          method: 'POST',
+          headers: execHeaders,
+          body: JSON.stringify({
+            signedTransaction: signedTxBase64,
+            requestId,
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
 
-              await supabaseAdmin.from('incident_log').insert({
-                severity: 'info',
-                source: 'trade-execute',
-                message: `Bot executed ${side} via Jupiter /execute: ${order.inAmount} → ${order.outAmount}`,
-                meta: {
+        if (execRes.ok) {
+          const execData = await execRes.json();
+          if (execData.status === 'Success' && execData.signature) {
+            // Jupiter landed it — record result
+            if (execRow?.id) {
+              await supabaseAdmin
+                .from('execution_attempts')
+                .update({
+                  signed_tx_base64: signedTxBase64,
                   signature: execData.signature,
-                  inputMint, outputMint,
-                  inAmount: order.inAmount, outAmount: order.outAmount,
-                  router: order.router, mode: order.mode,
-                },
-              });
-
-              return NextResponse.json({
-                status: 'confirmed',
-                executionId: execRow?.id ?? null,
-                signature: execData.signature,
-                slot: execData.slot,
-                quote: {
-                  inputMint: order.inputMint, outputMint: order.outputMint,
-                  inAmount: order.inAmount, outAmount: order.outAmount,
-                  priceImpact: order.priceImpact,
-                  router: order.router,
-                  slippageBps: order.slippageBps ?? slippage,
-                },
-              });
+                  status: 'confirmed',
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', execRow.id);
             }
+
+            await supabaseAdmin.from('incident_log').insert({
+              severity: 'info',
+              title: `Bot executed ${side} via Jupiter /execute`,
+              details: {
+                signature: execData.signature,
+                backend: 'jupiter',
+                inputMint, outputMint,
+                inAmount: order.inAmount, outAmount: order.outAmount,
+                router: order.router, mode: order.mode,
+              },
+            });
+
+            return NextResponse.json({
+              status: 'confirmed',
+              executionId: execRow?.id ?? null,
+              signature: execData.signature,
+              slot: execData.slot,
+              backend: 'jupiter',
+              quote: {
+                inputMint: order.inputMint, outputMint: order.outputMint,
+                inAmount: order.inAmount, outAmount: order.outAmount,
+                priceImpact: order.priceImpact,
+                router: order.router,
+                slippageBps: order.slippageBps ?? slippage,
+              },
+            });
           }
-          // If /execute failed, fall through to use signAndSendTransaction result
-        } catch {
-          // /execute failed — fall through to use direct send result
-          console.warn('[trade/execute] Jupiter /execute failed, using direct send');
+
+          // Jupiter returned a non-success status
+          console.warn('[trade/execute] Jupiter /execute non-success:', execData.status, execData.error || execData.errorMessage || '');
+
+          // Fall through to Helius/RPC fallback
+          console.warn('[trade/execute] Falling through to Helius/RPC fallback');
+        } else {
+          const errBody = await execRes.text().catch(() => '');
+          console.warn('[trade/execute] Jupiter /execute HTTP error:', execRes.status, errBody);
+          // Fall through to Helius/RPC fallback
         }
       }
 
-      // Fallback: use direct signAndSendTransaction result
+      // ── HELIUS MODE (or Jupiter fallback): Sign + send via Helius Sender / RPC ──
+      const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight);
+
       if (execRow?.id) {
         await supabaseAdmin
           .from('execution_attempts')
           .update({
             signed_tx_base64: orderTransaction,
-            tx_signature: result.signature,
+            signature: result.signature,
             status: 'confirmed',
             updated_at: new Date().toISOString(),
           })
@@ -306,11 +321,11 @@ export async function POST(req: NextRequest) {
 
       await supabaseAdmin.from('incident_log').insert({
         severity: 'info',
-        source: 'trade-execute',
-        message: `Bot executed ${side}: ${order.inAmount} → ${order.outAmount}`,
-        meta: {
+        title: `Bot executed ${side} via ${backend === 'helius' ? 'Helius Sender' : 'Helius (Jupiter fallback)'}`,
+        details: {
           signature: result.signature,
           slot: result.slot,
+          backend: backend === 'helius' ? 'helius' : 'helius-fallback',
           inputMint, outputMint,
           inAmount: order.inAmount, outAmount: order.outAmount,
           router: order.router,
@@ -322,6 +337,7 @@ export async function POST(req: NextRequest) {
         executionId: execRow?.id ?? null,
         signature: result.signature,
         slot: result.slot,
+        backend: backend === 'helius' ? 'helius' : 'helius-fallback',
         quote: {
           inputMint: order.inputMint, outputMint: order.outputMint,
           inAmount: order.inAmount, outAmount: order.outAmount,

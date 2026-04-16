@@ -221,17 +221,45 @@ export function signTransaction(tx: VersionedTransaction): VersionedTransaction 
 }
 
 /**
- * Sign and send a versioned transaction.
- * Uses Helius Sender (staked connections) when available for faster landing,
- * falls back to standard RPC sendTransaction.
+ * Sign a base64-encoded versioned transaction without sending it.
+ * Returns the signed transaction re-serialized as base64.
+ * Used for Jupiter V2 /execute flow where Jupiter handles managed landing.
  *
- * @param serializedTx  Base64-encoded VersionedTransaction
+ * @param serializedTx  Base64-encoded unsigned VersionedTransaction
  * @param walletRole    Which server wallet to sign with ('trading' or 'funding')
+ */
+export function signTransactionOnly(
+  serializedTx: string,
+  walletRole: 'trading' | 'funding' = 'trading',
+): string {
+  let keypair: Keypair;
+  if (walletRole === 'funding') {
+    const fkp = getFundingKeypair();
+    if (!fkp) throw new Error('Funding wallet private key not configured');
+    keypair = fkp;
+  } else {
+    keypair = getTradingKeypair();
+  }
+
+  const txBuffer = Buffer.from(serializedTx, 'base64');
+  const tx = VersionedTransaction.deserialize(txBuffer);
+  tx.sign([keypair]);
+  return Buffer.from(tx.serialize()).toString('base64');
+}
+
+/**
+ * Sign and send a versioned transaction via Helius Sender (staked connections).
+ * Falls back to standard RPC sendTransaction when Helius is not configured.
+ *
+ * @param serializedTx          Base64-encoded VersionedTransaction
+ * @param walletRole            Which server wallet to sign with ('trading' or 'funding')
+ * @param lastValidBlockHeight  Optional block height from Jupiter /order for confirmation timeout
  * Returns the transaction signature.
  */
 export async function signAndSendTransaction(
   serializedTx: string,
   walletRole: 'trading' | 'funding' = 'trading',
+  lastValidBlockHeight?: number,
 ): Promise<{ signature: string; slot: number }> {
   const conn = getConnection();
 
@@ -248,7 +276,7 @@ export async function signAndSendTransaction(
   const txBuffer = Buffer.from(serializedTx, 'base64');
   const tx = VersionedTransaction.deserialize(txBuffer);
 
-  // Sign with trading wallet
+  // Sign with wallet keypair
   tx.sign([keypair]);
 
   const senderUrl = process.env.HELIUS_SENDER_URL;
@@ -290,12 +318,26 @@ export async function signAndSendTransaction(
     });
   }
 
-  // Wait for confirmation
-  const latestBlockhash = await conn.getLatestBlockhash();
+  // Wait for confirmation — use Jupiter's lastValidBlockHeight when available
+  // so the timeout matches the transaction's actual expiry, not a fresh blockhash
+  let confirmBlockhash: string;
+  let confirmBlockHeight: number;
+
+  if (lastValidBlockHeight) {
+    // Use the blockhash embedded in the transaction for confirmation timeout
+    const latestBh = await conn.getLatestBlockhash();
+    confirmBlockhash = latestBh.blockhash;
+    confirmBlockHeight = lastValidBlockHeight;
+  } else {
+    const latestBh = await conn.getLatestBlockhash();
+    confirmBlockhash = latestBh.blockhash;
+    confirmBlockHeight = latestBh.lastValidBlockHeight;
+  }
+
   const confirmation = await conn.confirmTransaction({
     signature,
-    blockhash: latestBlockhash.blockhash,
-    lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+    blockhash: confirmBlockhash,
+    lastValidBlockHeight: confirmBlockHeight,
   });
 
   if (confirmation.value.err) {

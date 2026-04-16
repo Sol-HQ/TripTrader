@@ -29,6 +29,7 @@ export interface SettingsData {
   dca_enabled: boolean;
   dca_interval_ms: number;
   dca_amount_sol: number;
+  execution_backend: string;  // 'jupiter' | 'helius'
 }
 
 interface Props {
@@ -77,6 +78,21 @@ export default function SettingsPanel({ settings, onSave }: Props) {
         <div className="setting-row">
           <span className="setting-key">Slippage</span>
           <span className="setting-value">{(settings.slippage_bps / 100).toFixed(2)}%</span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Execution Backend
+            <span className="setting-tip" title="Jupiter: managed landing via /execute (recommended). Helius: staked connections for direct send.">ⓘ</span>
+          </span>
+          <select
+            className="setting-select setting-select-compact"
+            title="Execution backend — Jupiter managed landing or Helius staked connections"
+            value={settings.execution_backend ?? 'jupiter'}
+            onChange={(e) => onSave('execution_backend', e.target.value)}
+          >
+            <option value="jupiter">Jupiter (managed)</option>
+            <option value="helius">Helius (staked)</option>
+          </select>
         </div>
         <div className="setting-row">
           <span className="setting-key">SOL Reserve</span>

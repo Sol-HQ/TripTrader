@@ -265,6 +265,8 @@ export default function TerminalPage() {
   // Adaptive polling: track whether we're in fast mode
   const fastModeRef = useRef(false);
   const fastModeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sseRetryCountRef = useRef(0);
+  const MAX_SSE_RETRIES = 10;
 
   /**
    * Check if current price is within 2% of any armed strategy trigger threshold.
@@ -321,6 +323,7 @@ export default function TerminalPage() {
       try {
         const tick = JSON.parse(ev.data) as { price: number; change24h: number | null; ts: number };
         setIsLive(true);
+        sseRetryCountRef.current = 0; // reset on successful message
         const prevPrice = prevPriceRef.current;
         // Track running min/max for wick detection, then reset after evaluation
         tickLowRef.current = Math.min(tickLowRef.current, tick.price);
@@ -351,6 +354,8 @@ export default function TerminalPage() {
             tickHigh,
             dryRun: settingsRef.current?.dry_run ?? true,
             executionMode: settingsRef.current?.execution_mode ?? 'observe',
+            maxTradeSol: settingsRef.current?.max_trade_size_sol ?? undefined,
+            executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
             addLog,
             addUserAlert: (alert) => {
               setUserAlerts((prev) => [
@@ -381,6 +386,8 @@ export default function TerminalPage() {
               tokenMint: activeMint,
               tokenSymbol: activeToken.symbol,
               dryRun: settingsRef.current?.dry_run ?? true,
+              maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
+              executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
               ladderMode: strat.ladder_mode,
               activeStep: strat.ladder_active_step,
               steps: strat.ladder.map((s) => ({
@@ -436,6 +443,8 @@ export default function TerminalPage() {
               tokenMint: activeMint,
               tokenSymbol: activeToken.symbol,
               dryRun: settingsRef.current?.dry_run ?? true,
+              maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
+              executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
               seqMode: 'sequential',
               strategyName: strat.name,
               slippageBps: strat.config?.slippage_bps ?? 50,
@@ -494,12 +503,22 @@ export default function TerminalPage() {
 
     const handleError = () => {
       setIsLive(false);
+      sseRetryCountRef.current += 1;
+      if (sseRetryCountRef.current >= MAX_SSE_RETRIES) {
+        es.close();
+        addLog('stream', `⛔ Price stream disconnected after ${MAX_SSE_RETRIES} retries — refresh to reconnect`);
+        setBotLogs((prev) => [
+          ...prev.slice(-499),
+          { id: Date.now(), ts: Date.now(), level: 'error' as BotLogEntry['level'], source: 'stream', message: `SSE disconnected after ${MAX_SSE_RETRIES} retries` },
+        ]);
+      }
     };
 
     es.onmessage = handleMessage;
     es.onerror = handleError;
 
     addLog('stream', `Jupiter price stream → ${activeToken.symbol}`);
+    sseRetryCountRef.current = 0; // reset on fresh connection
 
     return () => {
       es.close();
