@@ -723,6 +723,9 @@ const GROQ_PREMIUM_MODEL = 'llama-3.3-70b-versatile';
 /* ─── Chat handler ───────────────────────────────── */
 
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   let body: { messages?: Array<{ role: string; content: string }>; mode?: AgentMode; sessionId?: string };
   try {
     body = await req.json();
@@ -765,8 +768,14 @@ export async function POST(req: NextRequest) {
   }
 
   if (provider === 'ollama') {
-    // On Vercel there is no local Ollama — skip the 2-second health check entirely
-    const ollamaUp = process.env.VERCEL ? false : await checkOllamaHealth();
+    // On Vercel there is no local Ollama — but if OLLAMA_BASE_URL points to a remote
+    // machine (not localhost), still try the health check so headless setups work.
+    const isRemoteOllama = OLLAMA_BASE &&
+      !OLLAMA_BASE.includes('127.0.0.1') &&
+      !OLLAMA_BASE.includes('localhost');
+    const ollamaUp = process.env.VERCEL
+      ? (isRemoteOllama ? await checkOllamaHealth() : false)
+      : await checkOllamaHealth();
     if (!ollamaUp) {
       const e = eff();
       // Ollama is down — try cloud fallbacks (emergency only)
@@ -1031,7 +1040,10 @@ export async function POST(req: NextRequest) {
 
 /* ─── Status endpoint ────────────────────────────── */
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const e = eff();
   const ollamaUp = await checkOllamaHealth();
   const hasOpenAI = !!e.openaiKey;

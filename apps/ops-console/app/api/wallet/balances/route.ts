@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import {
   fetchAllWalletBalances,
   fetchWalletBalance,
   getWalletConfig,
-  getConnection,
+  getConnectionForNetwork,
 } from '@/lib/wallet-manager';
 import { SOL_MINT } from '@/lib/tokens';
 
@@ -12,9 +13,16 @@ import { SOL_MINT } from '@/lib/tokens';
  *
  * No params → returns all configured wallets (trading, funding, cold).
  * ?address=<PUBKEY> → returns balances for a specific address (legacy compat).
+ * ?network=devnet|mainnet → query the correct RPC for that network.
  */
 export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const address = req.nextUrl.searchParams.get('address');
+  const networkParam = req.nextUrl.searchParams.get('network');
+  const network: 'devnet' | 'mainnet' =
+    networkParam === 'mainnet' ? 'mainnet' : 'devnet';
 
   if (address) {
     // Legacy single-address mode
@@ -22,7 +30,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Valid Solana address required' }, { status: 400 });
     }
     try {
-      const balance = await fetchWalletBalance(address, 'trading');
+      const balance = await fetchWalletBalance(address, 'trading', network);
       return NextResponse.json({
         address: balance.address,
         sol: { lamports: balance.solLamports, balance: balance.solBalance, mint: SOL_MINT },
@@ -67,7 +75,7 @@ export async function GET(req: NextRequest) {
   let balanceError: string | null = null;
 
   try {
-    wallets = await fetchAllWalletBalances();
+    wallets = await fetchAllWalletBalances(network);
   } catch (balErr) {
     console.error('[wallet/balances] RPC error (config still returned):', balErr);
     balanceError = balErr instanceof Error ? balErr.message : 'RPC error fetching balances';
@@ -76,7 +84,7 @@ export async function GET(req: NextRequest) {
   // Fetch recent blockhash for UI display
   let recentBlockhash: string | null = null;
   try {
-    const conn = getConnection();
+    const conn = getConnectionForNetwork(network);
     const bh = await conn.getLatestBlockhash('confirmed');
     recentBlockhash = bh.blockhash;
   } catch {

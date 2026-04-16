@@ -32,6 +32,8 @@ export async function POST(req: NextRequest) {
     destination?: string;
     amountSol?: number;
   };
+  const network: 'devnet' | 'mainnet' =
+    (body as { network?: string }).network === 'mainnet' ? 'mainnet' : 'devnet';
 
   if (!from || !destination || !amountSol) {
     return NextResponse.json(
@@ -84,7 +86,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `${destination} wallet address not configured` }, { status: 400 });
     }
 
-    const rpcUrl = process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com';
+    const rpcUrl = network === 'mainnet'
+      ? (process.env.HELIUS_MAINNET_RPC_URL || process.env.NEXT_PUBLIC_HELIUS_RPC_URL || 'https://api.mainnet-beta.solana.com')
+      : (process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com');
     const connection = new Connection(rpcUrl, 'confirmed');
 
     const fromKey = from === 'trading'
@@ -112,12 +116,12 @@ export async function POST(req: NextRequest) {
     tx.feePayer = keypair.publicKey;
     tx.sign(keypair);
 
-    // Use Helius Sender for faster landing when available, standard RPC fallback
+    // Use Helius Sender for faster landing when available (mainnet only — sender is mainnet)
     const senderUrl = process.env.HELIUS_SENDER_URL;
     const apiKey = process.env.HELIUS_API_KEY;
     let signature: string;
 
-    if (senderUrl && apiKey) {
+    if (senderUrl && apiKey && network === 'mainnet') {
       const rawTx = tx.serialize().toString('base64');
       const res = await fetch(`${senderUrl}?api-key=${encodeURIComponent(apiKey)}`, {
         method: 'POST',

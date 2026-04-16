@@ -159,7 +159,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
   // Check provider status on mount
   useEffect(() => {
-    fetch('/api/agent/chat')
+    fetch('/api/agent/chat', { headers: authHeaders() })
       .then((r) => r.json())
       .then((data) => setProviderStatus(data))
       .catch(() => {/* ignore */});
@@ -197,10 +197,10 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     ]);
   }, []);
 
-  const [devHeadless, setDevHeadless] = useState(false); // DEV mode: headless toggle
+  const [devHeadless, setDevHeadless] = useState(false); // headless gateway toggle
 
-  // Effective mode for routing: if DEV + headless enabled, route through gateway
-  const effectiveMode: AgentMode = mode === 'dev' && devHeadless
+  // Effective mode for routing: if headless enabled (any mode), route through gateway
+  const effectiveMode: AgentMode = (mode === 'dev' || mode === 'user') && devHeadless
     ? 'headless-project'
     : mode;
 
@@ -300,7 +300,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
       const res = await fetch('/api/agent/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ messages: history, mode, sessionId }),
       });
 
@@ -444,7 +444,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         <div className="agent-mode-toggle">
           <button
             className={`agent-mode-btn ${mode === 'user' ? 'active' : ''}`}
-            onClick={() => { setMode('user'); setDevHeadless(false); switchMode('user'); }}
+            onClick={() => { setMode('user'); switchMode('user'); }}
             title="Trading assistant — prices, positions, rules, guidance"
           >
             👤 USER
@@ -465,8 +465,8 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           >
             ⚙ DEV
           </button>
-          {mode === 'dev' && (
-            <label className="agent-headless-toggle" title="Route through headless agent gateway">
+          {(mode === 'dev' || mode === 'user') && (
+            <label className="agent-headless-toggle" title="Route through headless agent gateway (Ollama on your remote machine)">
               <input
                 type="checkbox"
                 checked={devHeadless}

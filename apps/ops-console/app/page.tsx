@@ -255,7 +255,7 @@ export default function TerminalPage() {
     let cancelled = false;
     const fetchHeaderWallet = async () => {
       try {
-        const res = await fetch('/api/wallet/balances', { headers: authHeaders() });
+        const res = await fetch(`/api/wallet/balances?network=${networkMode}`, { headers: authHeaders() });
         if (!res.ok) return;
         const data = await res.json();
         if (cancelled) return;
@@ -271,7 +271,7 @@ export default function TerminalPage() {
     fetchHeaderWallet();
     const iv = setInterval(fetchHeaderWallet, 30_000);
     return () => { cancelled = true; clearInterval(iv); };
-  }, [walletRefreshKey]);
+  }, [walletRefreshKey, networkMode]);
 
   /* ─── SSE live price stream from Jupiter ──────── */
 
@@ -626,11 +626,22 @@ export default function TerminalPage() {
 
   /* ─── Browser wallet toggle (connect/disconnect via adapter) ── */
 
-  const handleBrowserWalletToggle = useCallback(() => {
+  const handleBrowserWalletToggle = useCallback(async () => {
     if (activeWalletType === 'browser') {
-      // Disconnect: deselect in header + disconnect wallet adapter
+      // Disconnect: first disconnect the wallet adapter, then deselect in header
+      try {
+        await browserWallet.disconnect();
+      } catch { /* ignore */ }
+      // Sync Jupiter widget to clear passthrough state
+      if (typeof window !== 'undefined') {
+        const w = window as unknown as Record<string, unknown>;
+        if (w.Jupiter) {
+          (w.Jupiter as { syncProps?: (p: Record<string, unknown>) => void }).syncProps?.({
+            passthroughWalletContextState: undefined,
+          });
+        }
+      }
       setActiveWalletType(null);
-      browserWallet.disconnect().catch(() => { /* ignore */ });
     } else {
       // Connect: select browser in header, then trigger wallet adapter connection
       setActiveWalletType('browser');
@@ -754,9 +765,7 @@ export default function TerminalPage() {
               <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
             </button>
             <span className="header-wallet-balance">
-              {activeWalletType === 'trading'
-                ? `${headerWallet.tradingSol.toFixed(4)} SOL`
-                : '0.0000 SOL'}
+              {`${headerWallet.tradingSol.toFixed(4)} SOL`}
             </span>
           </div>
 
@@ -772,9 +781,7 @@ export default function TerminalPage() {
               <span className={`header-wallet-net ${networkMode}`}>{networkMode === 'mainnet' ? 'M' : 'D'}</span>
             </button>
             <span className="header-wallet-balance">
-              {activeWalletType === 'funding'
-                ? `${headerWallet.fundingSol.toFixed(4)} SOL`
-                : '0.0000 SOL'}
+              {`${headerWallet.fundingSol.toFixed(4)} SOL`}
             </span>
           </div>
 

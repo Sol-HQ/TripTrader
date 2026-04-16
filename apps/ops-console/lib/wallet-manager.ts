@@ -12,20 +12,40 @@
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 
-// ── RPC Connection (singleton) ──────────────────────────────────
+// ── RPC Connection (per-network singletons) ────────────────────
 
-let _connection: Connection | null = null;
+let _connectionDevnet: Connection | null = null;
+let _connectionMainnet: Connection | null = null;
 
+/** Default connection (uses HELIUS_RPC_URL — typically devnet during development). */
 export function getConnection(): Connection {
-  if (!_connection) {
+  return getConnectionForNetwork(
+    (process.env.NEXT_PUBLIC_NETWORK_MODE as 'devnet' | 'mainnet') ?? 'devnet',
+  );
+}
+
+/** Network-aware connection — returns the correct RPC for devnet or mainnet. */
+export function getConnectionForNetwork(network: 'devnet' | 'mainnet'): Connection {
+  if (network === 'mainnet') {
+    if (!_connectionMainnet) {
+      const url =
+        process.env.HELIUS_MAINNET_RPC_URL ??
+        process.env.NEXT_PUBLIC_HELIUS_RPC_URL ??
+        'https://api.mainnet-beta.solana.com';
+      _connectionMainnet = new Connection(url, 'confirmed');
+    }
+    return _connectionMainnet;
+  }
+  // devnet
+  if (!_connectionDevnet) {
     const url =
       process.env.HELIUS_RPC_URL ??
-      process.env.NEXT_PUBLIC_HELIUS_RPC_URL ??
+      process.env.NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL ??
       process.env.SOLANA_RPC_URL ??
-      'https://api.mainnet-beta.solana.com';
-    _connection = new Connection(url, 'confirmed');
+      'https://api.devnet.solana.com';
+    _connectionDevnet = new Connection(url, 'confirmed');
   }
-  return _connection;
+  return _connectionDevnet;
 }
 
 // ── Trading Wallet (hot wallet — has private key) ───────────────
@@ -124,8 +144,9 @@ export interface TokenBalance {
 export async function fetchWalletBalance(
   address: string,
   role: 'trading' | 'funding' | 'cold',
+  network?: 'devnet' | 'mainnet',
 ): Promise<WalletBalance> {
-  const conn = getConnection();
+  const conn = network ? getConnectionForNetwork(network) : getConnection();
   const pubkey = new PublicKey(address);
 
   // SOL balance
@@ -165,7 +186,7 @@ export async function fetchWalletBalance(
  * Fetch balances for all configured wallets.
  * Skips wallets that aren't configured.
  */
-export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
+export async function fetchAllWalletBalances(network?: 'devnet' | 'mainnet'): Promise<WalletBalance[]> {
   const results: WalletBalance[] = [];
   const fetches: Promise<void>[] = [];
 
@@ -179,7 +200,7 @@ export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
   }
   if (tradingAddr) {
     fetches.push(
-      fetchWalletBalance(tradingAddr, 'trading').then((b) => { results.push(b); }),
+      fetchWalletBalance(tradingAddr, 'trading', network).then((b) => { results.push(b); }),
     );
   }
 
@@ -187,7 +208,7 @@ export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
   const fundingAddr = getFundingAddress();
   if (fundingAddr) {
     fetches.push(
-      fetchWalletBalance(fundingAddr, 'funding').then((b) => { results.push(b); }),
+      fetchWalletBalance(fundingAddr, 'funding', network).then((b) => { results.push(b); }),
     );
   }
 
@@ -195,7 +216,7 @@ export async function fetchAllWalletBalances(): Promise<WalletBalance[]> {
   const coldAddr = getColdWalletAddress();
   if (coldAddr) {
     fetches.push(
-      fetchWalletBalance(coldAddr, 'cold').then((b) => { results.push(b); }),
+      fetchWalletBalance(coldAddr, 'cold', network).then((b) => { results.push(b); }),
     );
   }
 

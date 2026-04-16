@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
 import { findToken, shortMint, SOL_MINT } from '@/lib/tokens';
 import { solscanAccount } from '@/lib/solscan';
@@ -52,6 +52,13 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
   const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold' | 'external'>('fund-to-trade');
   const [externalAddr, setExternalAddr] = useState('');
   const [externalFrom, setExternalFrom] = useState<'trading' | 'funding'>('trading');
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    from: string;
+    destination: string;
+    amountSol: number;
+    network: string;
+  } | null>(null);
+  const pendingBodyRef = useRef<Record<string, unknown> | null>(null);
 
 
   const fetchWallets = useCallback(async () => {
@@ -59,7 +66,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
     setError('');
     setBalanceError('');
     try {
-      const res = await fetch('/api/wallet/balances');
+      const res = await fetch(`/api/wallet/balances?network=${networkMode}`);
       const data = await res.json();
       // Always grab config + diagnostics even if there's an error
       setConfig(data.config ?? null);
@@ -72,7 +79,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [networkMode]);
 
   useEffect(() => {
     fetchWallets();
@@ -99,25 +106,48 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
   const handleTransfer = async () => {
     const amt = parseFloat(transferAmount);
     if (!amt || amt <= 0) return;
+
+    // Build transfer details for confirmation
+    let fromLabel: string;
+    let destLabel: string;
+    let body: Record<string, unknown>;
+
+    if (transferDir === 'external') {
+      if (!externalAddr || externalAddr.length < 32) {
+        setError('Enter a valid Solana address');
+        return;
+      }
+      fromLabel = externalFrom === 'funding' ? 'Funding' : 'Trading';
+      destLabel = `${externalAddr.slice(0, 8)}…${externalAddr.slice(-4)}`;
+      body = { from: externalFrom, destination: externalAddr, amountSol: amt, network: networkMode };
+    } else if (transferDir === 'fund-to-trade') {
+      fromLabel = 'Funding';
+      destLabel = 'Trading';
+      body = { from: 'funding', destination: 'trading', amountSol: amt, network: networkMode };
+    } else if (transferDir === 'trade-to-fund') {
+      fromLabel = 'Trading';
+      destLabel = 'Funding';
+      body = { from: 'trading', destination: 'funding', amountSol: amt, network: networkMode };
+    } else {
+      fromLabel = 'Trading';
+      destLabel = 'Cold';
+      body = { from: 'trading', destination: 'cold', amountSol: amt, network: networkMode };
+    }
+
+    // Show confirmation dialog
+    setPendingConfirm({ from: fromLabel, destination: destLabel, amountSol: amt, network: networkMode });
+    // Store body for execution after confirmation
+    pendingBodyRef.current = body;
+  };
+
+  const executeConfirmedTransfer = async () => {
+    const body = pendingBodyRef.current;
+    if (!body) return;
+    pendingBodyRef.current = null;
+    setPendingConfirm(null);
     setTransferring(true);
     setError('');
     try {
-      let body: Record<string, unknown>;
-      if (transferDir === 'external') {
-        if (!externalAddr || externalAddr.length < 32) {
-          setError('Enter a valid Solana address');
-          setTransferring(false);
-          return;
-        }
-        body = { from: externalFrom, destination: externalAddr, amountSol: amt };
-      } else if (transferDir === 'fund-to-trade') {
-        body = { from: 'funding', destination: 'trading', amountSol: amt };
-      } else if (transferDir === 'trade-to-fund') {
-        body = { from: 'trading', destination: 'funding', amountSol: amt };
-      } else {
-        body = { from: 'trading', destination: 'cold', amountSol: amt };
-      }
-
       const res = await fetch('/api/wallet/transfer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -135,6 +165,11 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
     } finally {
       setTransferring(false);
     }
+  };
+
+  const cancelTransfer = () => {
+    setPendingConfirm(null);
+    pendingBodyRef.current = null;
   };
 
   const fmtUsd = (v: number) => {
@@ -453,6 +488,38 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
               {transferring ? '...' : 'Send'}
             </button>
           </div>
+          {/* ── Transfer Confirmation Dialog ── */}
+          {pendingConfirm && (
+            <div className="wallet-confirm-overlay">
+              <div className="wallet-confirm-dialog">
+                <div className="wallet-confirm-title">Confirm Transfer</div>
+                <div className="wallet-confirm-detail">
+                  <span className="wallet-confirm-label">From:</span>
+                  <span>{pendingConfirm.from}</span>
+                </div>
+                <div className="wallet-confirm-detail">
+                  <span className="wallet-confirm-label">To:</span>
+                  <span>{pendingConfirm.destination}</span>
+                </div>
+                <div className="wallet-confirm-detail">
+                  <span className="wallet-confirm-label">Amount:</span>
+                  <span>{pendingConfirm.amountSol} SOL</span>
+                </div>
+                <div className="wallet-confirm-detail">
+                  <span className="wallet-confirm-label">Network:</span>
+                  <span className={`wallet-network-pill ${pendingConfirm.network}`}>
+                    {pendingConfirm.network === 'mainnet' ? 'MAINNET' : 'DEVNET'}
+                  </span>
+                </div>
+                <div className="wallet-confirm-actions">
+                  <button className="wallet-confirm-cancel" onClick={cancelTransfer}>Cancel</button>
+                  <button className="wallet-confirm-send" onClick={executeConfirmedTransfer}>
+                    Confirm &amp; Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

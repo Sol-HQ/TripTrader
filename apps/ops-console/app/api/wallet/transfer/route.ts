@@ -3,7 +3,7 @@ import { requireAuth } from '@/lib/api-auth';
 import {
   getTradingKeypair,
   getFundingKeypair,
-  getConnection,
+  getConnectionForNetwork,
   getColdWalletAddress,
   getFundingAddress,
   getTradingPublicKey,
@@ -49,6 +49,8 @@ export async function POST(req: NextRequest) {
     destination?: string;
     amountSol?: number;
   };
+  const network: 'devnet' | 'mainnet' =
+    (body as { network?: string }).network === 'mainnet' ? 'mainnet' : 'devnet';
 
   if (!destination || !amountSol || amountSol <= 0) {
     return NextResponse.json(
@@ -129,7 +131,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const keypair = sourceKeypair;
-    const conn = getConnection();
+    const conn = getConnectionForNetwork(network);
     const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL);
 
     // Check balance first
@@ -154,12 +156,12 @@ export async function POST(req: NextRequest) {
     tx.feePayer = keypair.publicKey;
     tx.sign(keypair);
 
-    // Use Helius Sender for faster landing when available
+    // Use Helius Sender for faster landing when available (mainnet only — sender is mainnet)
     const senderUrl = process.env.HELIUS_SENDER_URL;
     const apiKey = process.env.HELIUS_API_KEY;
     let signature: string;
 
-    if (senderUrl && apiKey) {
+    if (senderUrl && apiKey && network === 'mainnet') {
       const rawTx = tx.serialize().toString('base64');
       const res = await fetch(`${senderUrl}?api-key=${encodeURIComponent(apiKey)}`, {
         method: 'POST',

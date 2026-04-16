@@ -141,8 +141,9 @@ body.is-resizing {
   background: var(--bg-secondary);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   padding: 0 16px;
-  gap: 16px;
+  gap: 8px 16px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -4763,6 +4764,73 @@ body.is-resizing {
 }
 .wallet-transfer-btn:hover { opacity: 0.85; }
 .wallet-transfer-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ── Transfer Confirmation Dialog ── */
+.wallet-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+.wallet-confirm-dialog {
+  background: var(--bg-card);
+  border: 1px solid var(--neon-green);
+  border-radius: var(--radius);
+  padding: 20px 24px;
+  min-width: 280px;
+  max-width: 400px;
+  box-shadow: 0 0 20px rgba(0, 255, 100, 0.15);
+}
+.wallet-confirm-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--neon-green);
+  text-shadow: var(--neon-green-text);
+  margin-bottom: 12px;
+}
+.wallet-confirm-detail {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+}
+.wallet-confirm-label {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.wallet-confirm-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+.wallet-confirm-cancel {
+  padding: 6px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.wallet-confirm-cancel:hover { color: var(--text-primary); }
+.wallet-confirm-send {
+  padding: 6px 14px;
+  border-radius: 4px;
+  border: none;
+  background: var(--neon-green);
+  color: #000;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.wallet-confirm-send:hover { opacity: 0.85; }
 
 .wallet-transfer-note {
   font-size: 10px;
