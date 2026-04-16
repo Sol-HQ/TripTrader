@@ -3920,17 +3920,149 @@ body.is-resizing .chart-wrapper {
 
 /* ── Responsive ───────────────────────────────────── */
 @media (max-width: 900px) {
+  /* Allow vertical scrolling on mobile */
+  html, body {
+    overflow-x: clip;
+    overflow-y: auto;
+    height: auto;
+    min-height: 100vh;
+    /* Prevent horizontal bounce/overscroll */
+    overscroll-behavior-x: none;
+  }
+
   .terminal-root {
     grid-template-columns: 1fr;
-    grid-template-rows: 48px 1fr auto auto auto;
+    grid-template-rows: auto auto auto auto;
     grid-template-areas:
       "header"
       "chart"
       "sidebar"
-      "resize"
       "bottom";
+    height: auto;
+    min-height: 100vh;
+    /* Remove the fixed-height CSS custom property effect */
+    --bottom-h: auto !important;
   }
+
+  /* Hide resize handle entirely on mobile */
   .resize-handle { display: none; }
+
+  /* ── Header: make it scrollable horizontally on very small screens ── */
+  .terminal-header {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 10px;
+    padding: 0 10px;
+    min-height: 48px;
+    height: auto;
+    flex-shrink: 0;
+  }
+  .terminal-header::-webkit-scrollbar { display: none; }
+
+  /* Hide blockhash — too wide, low value on mobile */
+  .header-blockhash { display: none; }
+
+  /* Shrink brand text */
+  .header-brand { font-size: 13px; }
+
+  /* Token pills: allow horizontal scroll, don't wrap */
+  .header-token-selector {
+    flex-shrink: 0;
+    gap: 3px;
+  }
+  .token-pill {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  /* Compact price block */
+  .header-token {
+    flex-shrink: 0;
+    padding: 3px 8px;
+    gap: 6px;
+  }
+  .header-token-symbol,
+  .header-token-price { font-size: 13px; }
+
+  /* Compact status area */
+  .header-status { gap: 8px; flex-shrink: 0; }
+
+  /* Wallet selector: hide on very small screens — wallet lives in bottom Wallet tab */
+  .header-wallet-selector { display: none; }
+
+  /* ── Chart: fixed reasonable height instead of flex-grow ── */
+  .terminal-chart {
+    height: 300px;
+    min-height: 220px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  /* ── Sidebar: natural height, fully scrollable ── */
+  .terminal-sidebar {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    flex-shrink: 0;
+  }
+  .sidebar-content {
+    overflow-y: visible;
+    height: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* ── Bottom panel: natural height, no hard min ── */
+  .terminal-bottom {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    flex-shrink: 0;
+  }
+
+  /* Bottom tabs: horizontally scrollable */
+  .bottom-tabs {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+  .bottom-tabs::-webkit-scrollbar { display: none; }
+  .bottom-tab {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 11px;
+  }
+
+  /* Bottom content: natural height */
+  .bottom-content {
+    overflow-y: visible;
+    height: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 12px;
+  }
+
+  /* ── Panels that internally scroll: let them grow on mobile ── */
+  .event-log-list,
+  .agent-messages,
+  .autopilot-log-list,
+  .rule-list,
+  .positions-list,
+  .wallet-section,
+  .alerts-list {
+    overflow-y: visible;
+    max-height: none;
+  }
+}
+
+/* Tighten status labels on very small screens */
+@media (max-width: 540px) {
+  .status-label.armed-count { display: none; }
+  .header-token-name { display: none; }
+  .network-toggle { padding: 4px 8px; font-size: 11px; }
 }
 
 /* ── Token Selector (Header) ──────────────────────── */
