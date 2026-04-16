@@ -130,6 +130,11 @@ body.is-resizing iframe,
 body.is-resizing .chart-wrapper {
   pointer-events: none !important;
 }
+/* Prevent pull-to-refresh during panel resize on mobile */
+body.is-resizing {
+  overscroll-behavior: none;
+  touch-action: none;
+}
 
 .terminal-header {
   grid-area: header;
@@ -3919,18 +3924,183 @@ body.is-resizing .chart-wrapper {
 }
 
 /* ── Responsive ───────────────────────────────────── */
+
+/* ── Tablet (≤900px) — single-column, scrollable ── */
 @media (max-width: 900px) {
+  html, body {
+    overflow: auto;
+    overflow-x: hidden;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
   .terminal-root {
     grid-template-columns: 1fr;
-    grid-template-rows: 48px 1fr auto auto auto;
+    grid-template-rows: auto minmax(300px, 50vh) auto auto var(--bottom-h, 320px);
     grid-template-areas:
       "header"
       "chart"
       "sidebar"
       "resize"
       "bottom";
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
   }
-  .resize-handle { display: none; }
+
+  .terminal-header {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .header-brand { font-size: 14px; }
+
+  .header-token-selector {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .header-token-selector .token-pill {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  .header-token {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+
+  .header-status {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .header-wallet-selector {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .terminal-sidebar {
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+
+  .resize-handle {
+    display: flex;
+    height: 24px;
+  }
+  .resize-handle::after {
+    width: 64px;
+    height: 4px;
+  }
+
+  .terminal-bottom {
+    min-height: 240px;
+  }
+
+  .bottom-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .bottom-tabs::-webkit-scrollbar { display: none; }
+
+  .bottom-tab {
+    padding: 8px 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+}
+
+/* ── Phone (≤600px) — compact everything ── */
+@media (max-width: 600px) {
+  .terminal-root {
+    grid-template-rows: auto minmax(220px, 40vh) auto auto var(--bottom-h, 260px);
+    gap: 0;
+  }
+
+  .terminal-header {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .header-brand {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .header-brand svg { width: 16px; height: 16px; }
+
+  .header-token {
+    padding: 3px 6px;
+    gap: 4px;
+  }
+  .header-token-symbol { font-size: 13px; }
+  .header-token-price { font-size: 13px; }
+  .header-token-name { display: none; }
+  .header-blockhash { display: none; }
+
+  .header-token-selector {
+    order: 10;
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .header-token-selector::-webkit-scrollbar { display: none; }
+
+  .header-status {
+    gap: 4px;
+    font-size: 10px;
+  }
+
+  .network-toggle {
+    font-size: 10px;
+    padding: 3px 8px;
+  }
+
+  .header-wallet-selector {
+    gap: 4px;
+    padding: 2px;
+  }
+  .header-wallet-card { min-width: 56px; padding: 2px; }
+  .header-wallet-card-btn { font-size: 9px; padding: 1px 3px; }
+  .header-wallet-balance { font-size: 8px; }
+
+  .tf-bar {
+    padding: 4px 8px;
+    gap: 2px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .tf-bar::-webkit-scrollbar { display: none; }
+  .tf-btn { padding: 3px 8px; font-size: 11px; flex-shrink: 0; }
+
+  .sidebar-content { padding: 8px; }
+  .terminal-sidebar { max-height: 40vh; }
+
+  .resize-handle {
+    height: 28px;
+  }
+  .resize-handle::after {
+    width: 72px;
+    height: 5px;
+  }
+
+  .terminal-bottom { min-height: 200px; }
+
+  .bottom-tab {
+    padding: 6px 10px;
+    font-size: 10px;
+  }
+
+  .bottom-content { padding: 8px; }
 }
 
 /* ── Token Selector (Header) ──────────────────────── */

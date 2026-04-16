@@ -111,7 +111,7 @@ export default function TerminalPage() {
     });
   }, []);
 
-  // Resizable bottom panel — smooth, throttled, iframe-safe
+  // Resizable bottom panel — smooth, throttled, iframe-safe, touch-enabled
   const [bottomHeight, setBottomHeight] = useState(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('kt-bottom-height');
@@ -122,45 +122,63 @@ export default function TerminalPage() {
   const [isDragging, setIsDragging] = useState(false);
   const dragStateRef = useRef({ active: false, startY: 0, startH: 320 });
   const rafRef = useRef<number>(0);
+  const bottomHeightRef = useRef(bottomHeight);
+  bottomHeightRef.current = bottomHeight;
 
   useEffect(() => {
+    const calcNext = (clientY: number) => {
+      const delta = dragStateRef.current.startY - clientY;
+      return Math.max(180, Math.min(window.innerHeight - 200, dragStateRef.current.startH + delta));
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (!dragStateRef.current.active) return;
       e.preventDefault();
-      // Throttle to requestAnimationFrame — one paint per frame, no jitter
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(() => {
-        const delta = dragStateRef.current.startY - e.clientY;
-        const next = Math.max(180, Math.min(window.innerHeight - 200, dragStateRef.current.startH + delta));
-        setBottomHeight(next);
+        setBottomHeight(calcNext(e.clientY));
       });
     };
-    const handleMouseUp = () => {
+    const handleTouchMove = (e: TouchEvent) => {
+      if (!dragStateRef.current.active) return;
+      e.preventDefault();
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        setBottomHeight(calcNext(e.touches[0].clientY));
+      });
+    };
+    const endDrag = () => {
       if (!dragStateRef.current.active) return;
       dragStateRef.current.active = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       setIsDragging(false);
       document.body.style.cursor = '';
       document.body.classList.remove('is-resizing');
-      // Persist panel height to localStorage
-      localStorage.setItem('kt-bottom-height', String(Math.round(bottomHeight)));
+      localStorage.setItem('kt-bottom-height', String(Math.round(bottomHeightRef.current)));
     };
     window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('touchmove', handleTouchMove, { passive: false });
+    window.addEventListener('touchend', endDrag);
+    window.addEventListener('touchcancel', endDrag);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('mouseup', endDrag);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', endDrag);
+      window.removeEventListener('touchcancel', endDrag);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [bottomHeight]);
+  }, []);
 
-  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+  const handleResizeStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
     setIsDragging(true);
-    dragStateRef.current = { active: true, startY: e.clientY, startH: bottomHeight };
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    dragStateRef.current = { active: true, startY: clientY, startH: bottomHeightRef.current };
     document.body.style.cursor = 'row-resize';
     document.body.classList.add('is-resizing');
-  }, [bottomHeight]);
+  }, []);
 
   // Refs for rules/settings so the SSE callback always reads the latest values
   // without restarting the EventSource connection
@@ -955,6 +973,7 @@ export default function TerminalPage() {
       <div
         className={`resize-handle ${isDragging ? 'dragging' : ''}`}
         onMouseDown={handleResizeStart}
+        onTouchStart={handleResizeStart}
         title="Drag to resize"
       />
 
