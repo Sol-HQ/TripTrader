@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import HoldToConfirm from '@/components/HoldToConfirm';
+import { authHeaders } from '@/lib/auth-headers';
 
 export interface SettingsData {
   helius_plan: string;
@@ -30,6 +32,11 @@ export interface SettingsData {
   dca_interval_ms: number;
   dca_amount_sol: number;
   execution_backend: string;  // 'jupiter' | 'helius'
+  // ── Retention knobs (migration 010) ──
+  agent_conversation_days?: number;
+  agent_context_days?: number;
+  closed_position_days?: number;
+  agent_task_days?: number;
 }
 
 interface Props {
@@ -40,9 +47,63 @@ interface Props {
 export default function SettingsPanel({ settings, onSave }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
+  // Staged edits for destructive settings — user picks a value in the UI but
+  // it doesn't persist until they press-and-hold the confirm button. Prevents
+  // accidental changes to retention, network, execution backend, etc.
+  const [stagedNetwork, setStagedNetwork] = useState<string | null>(null);
+  const [stagedBackend, setStagedBackend] = useState<string | null>(null);
+  const [stagedRetentionHours, setStagedRetentionHours] = useState<number | null>(null);
+  const [stagedAgentConvDays, setStagedAgentConvDays] = useState<number | null>(null);
+  const [stagedAgentCtxDays, setStagedAgentCtxDays] = useState<number | null>(null);
+  const [stagedClosedPosDays, setStagedClosedPosDays] = useState<number | null>(null);
+  const [stagedAgentTaskDays, setStagedAgentTaskDays] = useState<number | null>(null);
+
   const update = (key: keyof SettingsData, value: unknown) => {
     onSave(key, value);
   };
+
+  // Retention preview + manual purge run
+  interface PreviewRow { table_name: string; total_rows: number; to_purge: number; cutoff: string }
+  const [preview, setPreview] = useState<PreviewRow[] | null>(null);
+  const [purgeStatus, setPurgeStatus] = useState<string>('');
+  const [purgeStatusKind, setPurgeStatusKind] = useState<'ok' | 'err' | ''>('');
+
+  const loadPreview = useCallback(async () => {
+    try {
+      const res = await fetch('/api/settings/retention', { headers: authHeaders() });
+      if (!res.ok) { setPreview([]); return; }
+      const data = await res.json();
+      setPreview(Array.isArray(data.preview) ? data.preview : []);
+    } catch { setPreview([]); }
+  }, []);
+
+  const runPurge = useCallback(async () => {
+    setPurgeStatus('Running…');
+    setPurgeStatusKind('');
+    try {
+      const res = await fetch('/api/settings/retention', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPurgeStatus(`Error: ${data.error ?? 'purge failed'}`);
+        setPurgeStatusKind('err');
+        return;
+      }
+      setPurgeStatus(`Purged ${data.total ?? 0} rows`);
+      setPurgeStatusKind('ok');
+      loadPreview();
+    } catch (e) {
+      setPurgeStatus(`Error: ${(e as Error).message}`);
+      setPurgeStatusKind('err');
+    }
+  }, [loadPreview]);
+
+  // Load preview once when advanced section opens
+  useEffect(() => {
+    if (showAdvanced && preview === null) loadPreview();
+  }, [showAdvanced, preview, loadPreview]);
 
   return (
     <div className="settings-grid">
@@ -59,17 +120,38 @@ export default function SettingsPanel({ settings, onSave }: Props) {
             {settings.dry_run ? 'DRY RUN' : 'LIVE'}
           </span>
         </div>
-        <div className="setting-row">
+        {/* Network — hold-to-confirm. Switching mainnet↔devnet mid-session is
+            destructive (invalidates in-flight quotes, reroutes wallet calls).
+            User stages a choice then press-and-holds to apply. */}
+        <div className={`setting-row ${stagedNetwork !== null ? 'staged' : ''}`}>
           <span className="setting-key">Network</span>
           <select
             className="setting-select setting-select-compact"
             title="Solana network — devnet for testing, mainnet for real trades"
-            value={settings.network ?? 'mainnet'}
-            onChange={(e) => onSave('network', e.target.value)}
+            value={stagedNetwork ?? settings.network ?? 'mainnet'}
+            onChange={(e) => {
+              const v = e.target.value;
+              setStagedNetwork(v === (settings.network ?? 'mainnet') ? null : v);
+            }}
           >
             <option value="mainnet">Mainnet-Beta</option>
             <option value="devnet">Devnet (testing)</option>
           </select>
+          {stagedNetwork !== null && (
+            <span className="setting-staged-actions">
+              <HoldToConfirm
+                variant="danger"
+                label="Hold to switch"
+                confirmLabel="Holding…"
+                doneLabel="Switched ✓"
+                onConfirm={() => {
+                  onSave('network', stagedNetwork);
+                  setStagedNetwork(null);
+                }}
+              />
+              <button className="setting-cancel-btn" onClick={() => setStagedNetwork(null)}>Cancel</button>
+            </span>
+          )}
         </div>
         <div className="setting-row">
           <span className="setting-key">Max Trade Size</span>
@@ -79,7 +161,9 @@ export default function SettingsPanel({ settings, onSave }: Props) {
           <span className="setting-key">Slippage</span>
           <span className="setting-value">{(settings.slippage_bps / 100).toFixed(2)}%</span>
         </div>
-        <div className="setting-row">
+        {/* Execution Backend — hold-to-confirm. Swapping backends mid-session
+            changes tx routing (Jupiter managed vs Helius staked sender). */}
+        <div className={`setting-row ${stagedBackend !== null ? 'staged' : ''}`}>
           <span className="setting-key">
             Execution Backend
             <span className="setting-tip" title="Jupiter: managed landing via /execute (recommended). Helius: staked connections for direct send.">ⓘ</span>
@@ -87,12 +171,30 @@ export default function SettingsPanel({ settings, onSave }: Props) {
           <select
             className="setting-select setting-select-compact"
             title="Execution backend — Jupiter managed landing or Helius staked connections"
-            value={settings.execution_backend ?? 'jupiter'}
-            onChange={(e) => onSave('execution_backend', e.target.value)}
+            value={stagedBackend ?? settings.execution_backend ?? 'jupiter'}
+            onChange={(e) => {
+              const v = e.target.value;
+              setStagedBackend(v === (settings.execution_backend ?? 'jupiter') ? null : v);
+            }}
           >
             <option value="jupiter">Jupiter (managed)</option>
             <option value="helius">Helius (staked)</option>
           </select>
+          {stagedBackend !== null && (
+            <span className="setting-staged-actions">
+              <HoldToConfirm
+                variant="danger"
+                label="Hold to swap"
+                confirmLabel="Holding…"
+                doneLabel="Swapped ✓"
+                onConfirm={() => {
+                  onSave('execution_backend', stagedBackend);
+                  setStagedBackend(null);
+                }}
+              />
+              <button className="setting-cancel-btn" onClick={() => setStagedBackend(null)}>Cancel</button>
+            </span>
+          )}
         </div>
         <div className="setting-row">
           <span className="setting-key">SOL Reserve</span>
@@ -194,18 +296,100 @@ export default function SettingsPanel({ settings, onSave }: Props) {
               </select>
             </div>
 
-            <div className="setting-row">
-              <span className="setting-key">Retention</span>
-              <div className="setting-input-group">
-                <input
-                  className="setting-input"
-                  type="number"
-                  title="Data retention in hours"
-                  min={1}
-                  value={settings.retention_hours}
-                  onChange={(e) => update('retention_hours', Number(e.target.value))}
+            {/* ── Data Retention (hold-to-confirm on all knobs) ──
+                Each value stages locally; user presses and holds to persist.
+                Preview table shows exactly how many rows will be purged with
+                the current saved settings (NOT the staged values). Running
+                the purge requires hold-to-confirm on the red button. */}
+            <div className="retention-card">
+              <div className="settings-sub-label">Data Retention</div>
+
+              {/* Hot: execution attempts + incidents */}
+              <StagedHoursRow
+                label="Hot Data"
+                tip="execution_attempts + incident_log. Open positions are always preserved regardless."
+                value={settings.retention_hours}
+                staged={stagedRetentionHours}
+                setStaged={setStagedRetentionHours}
+                min={1}
+                max={24 * 90}
+                unit="hrs"
+                onConfirm={(v) => onSave('retention_hours', v)}
+              />
+              <StagedDaysRow
+                label="Chat History"
+                tip="agent_conversations"
+                value={settings.agent_conversation_days ?? 90}
+                staged={stagedAgentConvDays}
+                setStaged={setStagedAgentConvDays}
+                min={1}
+                max={730}
+                onConfirm={(v) => onSave('agent_conversation_days', v)}
+              />
+              <StagedDaysRow
+                label="Agent Context"
+                tip="agent_context (snapshots, decisions)"
+                value={settings.agent_context_days ?? 180}
+                staged={stagedAgentCtxDays}
+                setStaged={setStagedAgentCtxDays}
+                min={1}
+                max={730}
+                onConfirm={(v) => onSave('agent_context_days', v)}
+              />
+              <StagedDaysRow
+                label="Closed Positions"
+                tip="positions (closed only — open rows never purged)"
+                value={settings.closed_position_days ?? 365}
+                staged={stagedClosedPosDays}
+                setStaged={setStagedClosedPosDays}
+                min={7}
+                max={365 * 5}
+                onConfirm={(v) => onSave('closed_position_days', v)}
+              />
+              <StagedDaysRow
+                label="Agent Tasks"
+                tip="agent_tasks (completed + failed only — pending/running kept)"
+                value={settings.agent_task_days ?? 14}
+                staged={stagedAgentTaskDays}
+                setStaged={setStagedAgentTaskDays}
+                min={1}
+                max={180}
+                onConfirm={(v) => onSave('agent_task_days', v)}
+              />
+
+              {preview && preview.length > 0 && (
+                <table className="retention-preview-table">
+                  <thead>
+                    <tr><th>Table</th><th className="num">Rows</th><th className="num">Will purge</th></tr>
+                  </thead>
+                  <tbody>
+                    {preview.map((row) => (
+                      <tr key={row.table_name}>
+                        <td>{row.table_name}</td>
+                        <td className="num">{Number(row.total_rows).toLocaleString()}</td>
+                        <td className={`purge-count ${row.to_purge === 0 ? 'zero' : ''}`}>
+                          {row.to_purge === 0 ? '—' : Number(row.to_purge).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <div className="retention-actions">
+                <button className="setting-cancel-btn" onClick={loadPreview} title="Refresh preview counts">
+                  ↻ Refresh
+                </button>
+                <HoldToConfirm
+                  variant="danger"
+                  label="Hold to purge now"
+                  confirmLabel="Purging…"
+                  doneLabel="Purged ✓"
+                  onConfirm={runPurge}
                 />
-                <span className="setting-unit">hrs</span>
+                {purgeStatus && (
+                  <span className={`retention-status ${purgeStatusKind}`}>{purgeStatus}</span>
+                )}
               </div>
             </div>
 
@@ -235,6 +419,78 @@ export default function SettingsPanel({ settings, onSave }: Props) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ── StagedHoursRow / StagedDaysRow ───────────────────────
+   Small helpers for the retention card. Each one renders a label + input
+   and — when the input value diverges from the currently saved value —
+   a hold-to-confirm button that commits the change. Lets the user type
+   freely without accidentally triggering a save on every keystroke. */
+
+interface StagedRowProps {
+  label: string;
+  tip?: string;
+  value: number;
+  staged: number | null;
+  setStaged: (v: number | null) => void;
+  min: number;
+  max: number;
+  onConfirm: (v: number) => void;
+}
+
+function StagedHoursRow(props: StagedRowProps & { unit: string }) {
+  return <StagedNumberRow {...props} />;
+}
+function StagedDaysRow(props: StagedRowProps) {
+  return <StagedNumberRow {...props} unit="days" />;
+}
+
+function StagedNumberRow({
+  label, tip, value, staged, setStaged, min, max, unit, onConfirm,
+}: StagedRowProps & { unit: string }) {
+  const current = staged ?? value;
+  const pending = staged !== null && staged !== value;
+  return (
+    <div className={`setting-row ${pending ? 'staged' : ''}`}>
+      <span className="setting-key">
+        {label}
+        {tip && <span className="setting-tip" title={tip}>ⓘ</span>}
+      </span>
+      <div className="setting-input-group">
+        <input
+          className="setting-input"
+          type="number"
+          min={min}
+          max={max}
+          value={current}
+          title={`${label} (${min}–${max} ${unit})`}
+          aria-label={label}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            if (!Number.isFinite(n)) return;
+            setStaged(n === value ? null : n);
+          }}
+        />
+        <span className="setting-unit">{unit}</span>
+      </div>
+      {pending && (
+        <span className="setting-staged-actions">
+          <HoldToConfirm
+            label="Hold to save"
+            confirmLabel="Holding…"
+            doneLabel="Saved ✓"
+            onConfirm={() => {
+              if (staged === null) return;
+              const clamped = Math.min(Math.max(staged, min), max);
+              onConfirm(clamped);
+              setStaged(null);
+            }}
+          />
+          <button className="setting-cancel-btn" onClick={() => setStaged(null)}>Cancel</button>
+        </span>
+      )}
     </div>
   );
 }

@@ -14,67 +14,39 @@ export function getClient(): SupabaseClient {
 }
 
 /**
- * Purge candles, market_events, and old incidents.
- * Called on startup and periodically to keep the DB lean.
+ * Purge old rows across the tables that actually exist.
+ *
+ * History note: previous versions of this function deleted from `candles_1s`
+ * and `market_events`. Those tables were removed in migration 008 because
+ * charts became iframe-based and the market-engine stubs never wrote data.
+ * Attempting to delete from non-existent tables threw 42P01 errors every
+ * run. This version calls the `purge_old_data()` RPC added in migration 010
+ * which prunes execution_attempts, incident_log, positions (closed), and
+ * agent_* tables using retention knobs stored in bot_settings.
+ *
+ * The `retentionHours` argument is kept for backwards compat but ignored —
+ * the RPC reads `retention_hours` + the day-scaled knobs from bot_settings
+ * so the UI is the single source of truth.
  */
 export async function purgeStaleData(retentionHours: number): Promise<void> {
-  const cutoff = new Date(Date.now() - retentionHours * 60 * 60 * 1000).toISOString();
-  const incidentCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const db = getClient();
-
-  const { error: candleErr } = await db
-    .from('candles_1s')
-    .delete()
-    .lt('bucket_start', cutoff);
-
-  if (candleErr) console.error('[supabase] candle purge error:', candleErr.message);
-
-  const { error: eventErr } = await db
-    .from('market_events')
-    .delete()
-    .lt('observed_at', cutoff);
-
-  if (eventErr) console.error('[supabase] event purge error:', eventErr.message);
-
-  const { error: incidentErr } = await db
-    .from('incident_log')
-    .delete()
-    .lt('created_at', incidentCutoff);
-
-  if (incidentErr) console.error('[supabase] incident purge error:', incidentErr.message);
-
-  console.log(`[supabase] Purged candles/events older than ${retentionHours}h, incidents older than 7d`);
+  const { data, error } = await db.rpc('purge_old_data');
+  if (error) {
+    console.error('[supabase] purge_old_data error:', error.message);
+    return;
+  }
+  const rows = Array.isArray(data) ? data : [];
+  const total = rows.reduce((s: number, r: { rows_purged?: number }) => s + (Number(r.rows_purged) || 0), 0);
+  console.log(`[supabase] purge_old_data ran (retentionHours=${retentionHours} hint, server-authoritative): ${total} rows across ${rows.length} tables`);
 }
 
 /**
- * Batch-write candles to Supabase.
- * Uses upsert so re-flush of the same bucket is idempotent.
+ * No-op: candles are no longer stored in Supabase (migration 008 dropped
+ * candles_1s). Kept exported so callers compile; candle engine stays pure
+ * in-memory for rule evaluation.
  */
-export async function flushCandles(candles: Candle1s[]): Promise<void> {
-  if (candles.length === 0) return;
-
-  const rows = candles.map((c) => ({
-    token_mint: c.tokenMint,
-    bucket_start: new Date(c.bucketStartMs).toISOString(),
-    open: c.open,
-    high: c.high,
-    low: c.low,
-    close: c.close,
-    volume_base: c.volumeBase,
-    volume_quote: c.volumeQuote,
-    trade_count: c.tradeCount,
-    synthetic: c.synthetic,
-  }));
-
-  const { error } = await getClient()
-    .from('candles_1s')
-    .upsert(rows, { onConflict: 'token_mint,bucket_start' });
-
-  if (error) {
-    console.error('[supabase] candle flush error:', error.message);
-  } else {
-    console.log(`[supabase] Flushed ${rows.length} candles`);
-  }
+export async function flushCandles(_candles: Candle1s[]): Promise<void> {
+  // intentionally blank — see purgeStaleData note above
 }
 
 /**

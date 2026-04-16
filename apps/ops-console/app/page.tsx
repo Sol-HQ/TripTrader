@@ -660,12 +660,24 @@ export default function TerminalPage() {
   /* ─── Settings save handler ────────────────────── */
 
   const handleSettingSave = useCallback(async (key: string, value: unknown) => {
-    await fetch('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ key, value }),
-    });
-    addLog('system', `Setting updated: ${key}`);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ key, value }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        addLog('error', `Setting rejected: ${key} — ${err.error ?? res.statusText}`);
+        return;
+      }
+      // Optimistic local update so the UI reflects the server's accepted value
+      // immediately without waiting for the next settings poll/realtime push.
+      setSettings((s) => (s ? { ...s, [key]: value } as typeof s : s));
+      addLog('system', `Setting updated: ${key}`);
+    } catch (e) {
+      addLog('error', `Setting save failed: ${key} — ${(e as Error).message}`);
+    }
   }, [addLog]);
 
   /* ─── Rule CRUD handlers (shared by Rules tab + User Alerts) ── */

@@ -1188,6 +1188,133 @@ body.is-resizing {
   gap: 10px;
 }
 
+/* ── Hold-to-Confirm Button ───────────────────────── */
+.hold-confirm-btn {
+  --hold-progress: 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  min-height: 28px;
+  min-width: 110px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary, #e6e8ea);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.hold-confirm-btn:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.35); }
+.hold-confirm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.hold-confirm-btn.danger { border-color: #f87171; color: #fecaca; background: rgba(239, 68, 68, 0.08); }
+.hold-confirm-btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.14); }
+.hold-confirm-btn.holding { border-color: #fbbf24; }
+.hold-confirm-btn.danger.holding { border-color: #ef4444; }
+.hold-confirm-btn.fired { border-color: #10b981; color: #6ee7b7; }
+
+.hold-confirm-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hold-progress));
+  background: linear-gradient(90deg,
+    rgba(251, 191, 36, 0.22) 0%,
+    rgba(251, 191, 36, 0.35) 100%);
+  pointer-events: none;
+  transition: background 200ms ease;
+}
+.hold-confirm-btn.danger .hold-confirm-fill {
+  background: linear-gradient(90deg,
+    rgba(239, 68, 68, 0.25) 0%,
+    rgba(239, 68, 68, 0.45) 100%);
+}
+.hold-confirm-btn.fired .hold-confirm-fill {
+  background: linear-gradient(90deg,
+    rgba(16, 185, 129, 0.35) 0%,
+    rgba(16, 185, 129, 0.5) 100%);
+  transform: scaleX(1);
+}
+.hold-confirm-label {
+  position: relative;
+  z-index: 1;
+}
+
+/* Staged setting row (pending local change awaiting hold-to-save) */
+.setting-row.staged {
+  background: rgba(251, 191, 36, 0.06);
+  border-left: 2px solid #fbbf24;
+  padding-left: 6px;
+}
+.setting-row.staged .setting-key::after {
+  content: ' (pending)';
+  color: #fbbf24;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-left: 4px;
+}
+.setting-staged-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: 8px;
+}
+.setting-cancel-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.15);
+  color: var(--text-dim, #9aa0a6);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.setting-cancel-btn:hover { color: var(--text-primary, #e6e8ea); border-color: rgba(255,255,255,0.3); }
+
+/* Retention admin card */
+.retention-card {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.retention-preview-table {
+  width: 100%;
+  font-size: 11px;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.retention-preview-table th,
+.retention-preview-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.retention-preview-table th { color: var(--text-dim, #9aa0a6); font-weight: 500; }
+.retention-preview-table .num { text-align: right; }
+.retention-preview-table .purge-count { color: #fbbf24; font-variant-numeric: tabular-nums; text-align: right; }
+.retention-preview-table .purge-count.zero { color: var(--text-dim, #9aa0a6); }
+.retention-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.retention-status {
+  font-size: 11px;
+  color: var(--text-dim, #9aa0a6);
+}
+.retention-status.ok { color: #6ee7b7; }
+.retention-status.err { color: #fca5a5; }
+
 .settings-section {
   margin-bottom: 12px;
 }

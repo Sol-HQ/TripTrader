@@ -22,7 +22,43 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'max_open_positions', 'min_sol_reserve',
   'buy_cooldown_ms', 'sell_cooldown_ms',
   'consecutive_logic', 'dca_enabled', 'dca_interval_ms', 'dca_amount_sol',
+  // Execution backend (was missing — UI silently failed to save)
+  'execution_backend',
+  // Long-tail retention knobs (migration 010)
+  'agent_conversation_days', 'agent_context_days',
+  'closed_position_days', 'agent_task_days',
 ]);
+
+// Sane bounds to prevent "save 0 retention and nuke everything" accidents.
+// Critical destructive settings are also gated by hold-to-confirm in the UI,
+// but server-side clamping is the real safety net.
+const SETTING_BOUNDS: Record<string, { min?: number; max?: number; type?: 'number' | 'boolean' | 'string' }> = {
+  retention_hours:          { min: 1,   max: 24 * 90, type: 'number' },
+  agent_conversation_days:  { min: 1,   max: 365 * 2, type: 'number' },
+  agent_context_days:       { min: 1,   max: 365 * 2, type: 'number' },
+  closed_position_days:     { min: 7,   max: 365 * 5, type: 'number' },
+  agent_task_days:          { min: 1,   max: 180,     type: 'number' },
+  max_trade_size_sol:       { min: 0,   max: 100,     type: 'number' },
+  slippage_bps:             { min: 1,   max: 5000,    type: 'number' },
+  max_open_positions:       { min: 1,   max: 50,      type: 'number' },
+  min_sol_reserve:          { min: 0,   max: 100,     type: 'number' },
+  jupiter_price_poll_ms:    { min: 5000, max: 300_000, type: 'number' },
+  helius_health_poll_ms:    { min: 10_000, max: 600_000, type: 'number' },
+  buy_cooldown_ms:          { min: 0,   max: 3_600_000, type: 'number' },
+  sell_cooldown_ms:         { min: 0,   max: 3_600_000, type: 'number' },
+  dca_interval_ms:          { min: 10_000, max: 24 * 3_600_000, type: 'number' },
+};
+
+function validateSettingValue(key: string, value: unknown): string | null {
+  const bounds = SETTING_BOUNDS[key];
+  if (!bounds) return null;
+  if (bounds.type === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return `${key} must be a finite number`;
+    if (bounds.min !== undefined && value < bounds.min) return `${key} must be >= ${bounds.min}`;
+    if (bounds.max !== undefined && value > bounds.max) return `${key} must be <= ${bounds.max}`;
+  }
+  return null;
+}
 
 export async function PATCH(req: Request) {
   const authErr = requireAuth(req);
@@ -33,6 +69,10 @@ export async function PATCH(req: Request) {
   if (!key) return NextResponse.json({ error: 'key required' }, { status: 400 });
   if (!ALLOWED_SETTINGS_KEYS.has(key)) {
     return NextResponse.json({ error: `Unknown setting key: ${key}` }, { status: 400 });
+  }
+  const validationErr = validateSettingValue(key, value);
+  if (validationErr) {
+    return NextResponse.json({ error: validationErr }, { status: 400 });
   }
 
   const { error } = await supabaseAdmin
