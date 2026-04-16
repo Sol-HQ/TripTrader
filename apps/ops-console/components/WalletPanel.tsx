@@ -1,17 +1,24 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
 import { findToken, shortMint, SOL_MINT } from '@/lib/tokens';
 import { solscanAccount } from '@/lib/solscan';
 import type { StrategySlot } from '@/components/AutopilotPanel';
-import type { TokenBalance, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
+import type { WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 interface Props {
   prices: Record<string, { price: number; change24h: number }>;
   refreshKey?: number;
   strategies?: StrategySlot[];
   networkMode?: 'devnet' | 'mainnet';
+  // Shared wallet snapshot (owned by parent page.tsx — single source of truth)
+  wallets: WalletBalance[];
+  config: WalletConfig | null;
+  diagnostics: WalletDiagnostics | null;
+  balanceError: string | null;
+  loading: boolean;
+  onRefresh: () => void;
 }
 
 function CopyAddr({ address, label, networkMode }: { address: string; label?: string; networkMode?: 'devnet' | 'mainnet' }) {
@@ -40,13 +47,18 @@ function CopyAddr({ address, label, networkMode }: { address: string; label?: st
   );
 }
 
-export default function WalletPanel({ prices, refreshKey, strategies = [], networkMode = 'devnet' }: Props) {
-  const [config, setConfig] = useState<WalletConfig | null>(null);
-  const [diagnostics, setDiagnostics] = useState<WalletDiagnostics | null>(null);
-  const [wallets, setWallets] = useState<WalletBalance[]>([]);
-  const [loading, setLoading] = useState(false);
+export default function WalletPanel({
+  prices,
+  strategies = [],
+  networkMode = 'devnet',
+  wallets,
+  config,
+  diagnostics,
+  balanceError,
+  loading,
+  onRefresh,
+}: Props) {
   const [error, setError] = useState('');
-  const [balanceError, setBalanceError] = useState('');
   const [transferring, setTransferring] = useState(false);
   const [transferAmount, setTransferAmount] = useState('');
   const [transferDir, setTransferDir] = useState<'fund-to-trade' | 'trade-to-fund' | 'trade-to-cold' | 'external'>('fund-to-trade');
@@ -59,35 +71,6 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
     network: string;
   } | null>(null);
   const pendingBodyRef = useRef<Record<string, unknown> | null>(null);
-
-
-  const fetchWallets = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    setBalanceError('');
-    try {
-      const res = await fetch(`/api/wallet/balances?network=${networkMode}`, {
-        headers: authHeaders(),
-      });
-      const data = await res.json();
-      // Always grab config + diagnostics even if there's an error
-      setConfig(data.config ?? null);
-      setDiagnostics(data.diagnostics ?? null);
-      setWallets(Array.isArray(data.wallets) ? data.wallets : []);
-      if (data.balanceError) setBalanceError(data.balanceError);
-      if (data.error) setError(data.error);
-    } catch {
-      setError('Failed to fetch wallet data');
-    } finally {
-      setLoading(false);
-    }
-  }, [networkMode]);
-
-  useEffect(() => {
-    fetchWallets();
-    const iv = setInterval(fetchWallets, 30_000);
-    return () => clearInterval(iv);
-  }, [fetchWallets, refreshKey]);
 
   const solPrice = prices[SOL_MINT]?.price ?? 0;
 
@@ -160,7 +143,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
         setError(data.error);
       } else {
         setTransferAmount('');
-        fetchWallets();
+        onRefresh();
       }
     } catch {
       setError('Transfer failed');
@@ -250,7 +233,7 @@ export default function WalletPanel({ prices, refreshKey, strategies = [], netwo
         </span>
         <button
           className="wallet-refresh-btn"
-          onClick={fetchWallets}
+          onClick={onRefresh}
           disabled={loading}
           title="Refresh balances"
         >

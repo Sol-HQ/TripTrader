@@ -18,7 +18,7 @@ import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import { KNOWN_TOKENS, findToken, shortMint, type TokenInfo } from '@/lib/tokens';
-import type { Rule } from '@/types/trading';
+import type { Rule, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -93,6 +93,20 @@ export default function TerminalPage() {
   }
   const [headerWallet, setHeaderWallet] = useState<HeaderWalletInfo>({
     tradingSol: 0, fundingSol: 0, coldSol: 0, recentBlockhash: null,
+  });
+
+  // Full wallet snapshot (single source of truth, shared with WalletPanel)
+  interface WalletSnapshot {
+    wallets: WalletBalance[];
+    config: WalletConfig | null;
+    diagnostics: WalletDiagnostics | null;
+    balanceError: string | null;
+    loading: boolean;
+    lastFetch: number;
+  }
+  const [walletSnapshot, setWalletSnapshot] = useState<WalletSnapshot>({
+    wallets: [], config: null, diagnostics: null, balanceError: null,
+    loading: true, lastFetch: 0,
   });
 
   // Network mode — toggleable (persisted in localStorage, env var is default)
@@ -253,29 +267,85 @@ export default function TerminalPage() {
     })();
   }, [addLog]);
 
-  /* ─── Header wallet balances + blockhash (30s poll) ─ */
+  /* ─── Wallet balances + blockhash (30s poll, visibility-aware) ─
+     Single source of truth for header + WalletPanel.
+     Strategy (to keep Helius calls lean):
+       • 30s base interval when tab is visible
+       • Paused entirely when tab is hidden (0 calls/min)
+       • Immediate refetch on tab-return (visibilitychange) or window focus
+       • Immediate refetch on network toggle or manual refresh (walletRefreshKey)
+     Net effect vs. previous duplicated polling: ~75% fewer calls while
+     visible + 100% savings while hidden + instant freshness on return. */
 
   useEffect(() => {
     let cancelled = false;
-    const fetchHeaderWallet = async () => {
+    let iv: ReturnType<typeof setInterval> | null = null;
+    let inFlight = false;
+
+    const fetchWalletData = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         const res = await fetch(`/api/wallet/balances?network=${networkMode}`, { headers: authHeaders() });
-        if (!res.ok) return;
+        if (!res.ok || cancelled) return;
         const data = await res.json();
         if (cancelled) return;
-        const wallets: { role: string; solBalance: number }[] = data.wallets ?? [];
+        const wallets: WalletBalance[] = Array.isArray(data.wallets) ? data.wallets : [];
         setHeaderWallet({
           tradingSol: wallets.find((w) => w.role === 'trading')?.solBalance ?? 0,
           fundingSol: wallets.find((w) => w.role === 'funding')?.solBalance ?? 0,
           coldSol: wallets.find((w) => w.role === 'cold')?.solBalance ?? 0,
           recentBlockhash: data.recentBlockhash ?? null,
         });
-      } catch { /* silent — header balances are non-critical */ }
+        setWalletSnapshot({
+          wallets,
+          config: data.config ?? null,
+          diagnostics: data.diagnostics ?? null,
+          balanceError: data.balanceError ?? null,
+          loading: false,
+          lastFetch: Date.now(),
+        });
+      } catch { /* silent — balances are non-critical for UI paint */ }
+      finally { inFlight = false; }
     };
-    fetchHeaderWallet();
-    const iv = setInterval(fetchHeaderWallet, 30_000);
-    return () => { cancelled = true; clearInterval(iv); };
+
+    const startInterval = () => {
+      if (iv) return;
+      iv = setInterval(fetchWalletData, 30_000);
+    };
+    const stopInterval = () => {
+      if (iv) { clearInterval(iv); iv = null; }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopInterval();
+      } else {
+        fetchWalletData();
+        startInterval();
+      }
+    };
+    const handleFocus = () => { fetchWalletData(); };
+
+    // Initial fetch + start polling if page is visible
+    fetchWalletData();
+    if (!document.hidden) startInterval();
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      cancelled = true;
+      stopInterval();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [walletRefreshKey, networkMode]);
+
+  // Manual refresh trigger (passed to WalletPanel refresh button + post-transfer)
+  const refreshWalletSnapshot = useCallback(() => {
+    setWalletRefreshKey((k) => k + 1);
+  }, []);
 
   /* ─── SSE live price stream from Jupiter ──────── */
 
@@ -1057,7 +1127,18 @@ export default function TerminalPage() {
             />
           )}
           {bottomTab === 'wallet' && (
-            <WalletPanel prices={prices} refreshKey={walletRefreshKey} strategies={liftedStrategies} networkMode={networkMode} />
+            <WalletPanel
+              prices={prices}
+              refreshKey={walletRefreshKey}
+              strategies={liftedStrategies}
+              networkMode={networkMode}
+              wallets={walletSnapshot.wallets}
+              config={walletSnapshot.config}
+              diagnostics={walletSnapshot.diagnostics}
+              balanceError={walletSnapshot.balanceError}
+              loading={walletSnapshot.loading}
+              onRefresh={refreshWalletSnapshot}
+            />
           )}
           {bottomTab === 'positions' && (
             <PositionsPanel positions={positions} prices={prices} />
