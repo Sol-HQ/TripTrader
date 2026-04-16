@@ -4,6 +4,15 @@ import { useState, useEffect, useCallback } from 'react';
 import HoldToConfirm from '@/components/HoldToConfirm';
 import { authHeaders } from '@/lib/auth-headers';
 
+/** Small inline tooltip indicator used next to setting labels. Same visual
+ *  contract as the one in AutopilotPanel — kept local so SettingsPanel has
+ *  zero cross-component coupling. */
+function Tip({ text }: { text: string }) {
+  return (
+    <span className="setting-tip" title={text} aria-label={text}>ⓘ</span>
+  );
+}
+
 export interface SettingsData {
   helius_plan: string;
   jupiter_plan: string;
@@ -42,15 +51,21 @@ export interface SettingsData {
 interface Props {
   settings: SettingsData;
   onSave: (key: string, value: unknown) => void;
+  /** REAL network mode — single source of truth for what the app is actually
+   *  talking to. Lives in page.tsx (localStorage 'kt-network-mode') and is
+   *  toggled via the header switcher. This panel only DISPLAYS it; changing
+   *  it must be done through the header so that wallet providers, RPC
+   *  clients, and Jupiter Terminal all switch together. */
+  networkMode?: 'devnet' | 'mainnet';
 }
 
-export default function SettingsPanel({ settings, onSave }: Props) {
+export default function SettingsPanel({ settings, onSave, networkMode = 'devnet' }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Staged edits for destructive settings — user picks a value in the UI but
   // it doesn't persist until they press-and-hold the confirm button. Prevents
-  // accidental changes to retention, network, execution backend, etc.
-  const [stagedNetwork, setStagedNetwork] = useState<string | null>(null);
+  // accidental changes to execution backend, retention, etc. Note: Network is
+  // NOT staged here — it's owned by the header toggle (see networkMode prop).
   const [stagedBackend, setStagedBackend] = useState<string | null>(null);
   const [stagedRetentionHours, setStagedRetentionHours] = useState<number | null>(null);
   const [stagedAgentConvDays, setStagedAgentConvDays] = useState<number | null>(null);
@@ -111,47 +126,35 @@ export default function SettingsPanel({ settings, onSave }: Props) {
       <div className="settings-section">
         <div className="settings-section-title">Live Status</div>
         <div className="setting-row">
-          <span className="setting-key">Execution Mode</span>
+          <span className="setting-key">
+            Execution Mode
+            <Tip text="OBSERVE = bot only watches and logs. ALERT = bot logs + fires notifications but does not trade. AUTO = bot places real trades through Jupiter when rules fire. Change from the Autopilot panel." />
+          </span>
           <span className={`badge ${settings.execution_mode}`}>{settings.execution_mode.toUpperCase()}</span>
         </div>
         <div className="setting-row">
-          <span className="setting-key">Trading</span>
+          <span className="setting-key">
+            Trading
+            <Tip text="DRY RUN = simulated fills only (nothing on-chain). LIVE = real on-chain trades. Flip this from the Autopilot panel where safety checks apply." />
+          </span>
           <span className={`badge ${settings.dry_run ? 'alert' : 'autopilot'}`}>
             {settings.dry_run ? 'DRY RUN' : 'LIVE'}
           </span>
         </div>
-        {/* Network — hold-to-confirm. Switching mainnet↔devnet mid-session is
-            destructive (invalidates in-flight quotes, reroutes wallet calls).
-            User stages a choice then press-and-holds to apply. */}
-        <div className={`setting-row ${stagedNetwork !== null ? 'staged' : ''}`}>
-          <span className="setting-key">Network</span>
-          <select
-            className="setting-select setting-select-compact"
-            title="Solana network — devnet for testing, mainnet for real trades"
-            value={stagedNetwork ?? settings.network ?? 'mainnet'}
-            onChange={(e) => {
-              const v = e.target.value;
-              setStagedNetwork(v === (settings.network ?? 'mainnet') ? null : v);
-            }}
-          >
-            <option value="mainnet">Mainnet-Beta</option>
-            <option value="devnet">Devnet (testing)</option>
-          </select>
-          {stagedNetwork !== null && (
-            <span className="setting-staged-actions">
-              <HoldToConfirm
-                variant="danger"
-                label="Hold to switch"
-                confirmLabel="Holding…"
-                doneLabel="Switched ✓"
-                onConfirm={() => {
-                  onSave('network', stagedNetwork);
-                  setStagedNetwork(null);
-                }}
-              />
-              <button className="setting-cancel-btn" onClick={() => setStagedNetwork(null)}>Cancel</button>
-            </span>
-          )}
+        {/* Network — READ-ONLY reflection of real `networkMode` (lives in
+            page.tsx / localStorage, toggled via the header). Switching
+            networks must happen from the header so wallet providers, RPC
+            clients, and Jupiter all rewire together. Previously this was a
+            select bound to a ghost `settings.network` DB row that no
+            consumer read — causing the displayed value to drift from reality. */}
+        <div className="setting-row">
+          <span className="setting-key">
+            Network
+            <Tip text="Read-only. Switch networks from the header toggle so wallet, RPC, and Jupiter all swap together." />
+          </span>
+          <span className={`badge ${networkMode === 'mainnet' ? 'autopilot' : 'observe'}`}>
+            {networkMode === 'mainnet' ? 'MAINNET-BETA' : 'DEVNET'}
+          </span>
         </div>
         <div className="setting-row">
           <span className="setting-key">Max Trade Size</span>
@@ -215,57 +218,63 @@ export default function SettingsPanel({ settings, onSave }: Props) {
       {/* ── Risk Summary ─────────────── */}
       <div className="settings-section">
         <div className="settings-section-title">Risk Profile</div>
-        {(settings.stop_loss_pct ?? 0) > 0 ? (
-          <div className="setting-row">
-            <span className="setting-key">Stop Loss</span>
-            <span className="setting-value setting-value-red">{settings.stop_loss_pct}%</span>
-          </div>
-        ) : (
-          <div className="setting-row">
-            <span className="setting-key">Stop Loss</span>
-            <span className="setting-value dim">OFF</span>
-          </div>
-        )}
-        {(settings.take_profit_pct ?? 0) > 0 ? (
-          <div className="setting-row">
-            <span className="setting-key">Take Profit</span>
-            <span className="setting-value setting-value-green">{settings.take_profit_pct}%</span>
-          </div>
-        ) : (
-          <div className="setting-row">
-            <span className="setting-key">Take Profit</span>
-            <span className="setting-value dim">OFF</span>
-          </div>
-        )}
-        {(settings.trailing_stop_pct ?? 0) > 0 ? (
-          <div className="setting-row">
-            <span className="setting-key">Trailing Stop</span>
-            <span className="setting-value">{settings.trailing_stop_pct}%</span>
-          </div>
-        ) : (
-          <div className="setting-row">
-            <span className="setting-key">Trailing Stop</span>
-            <span className="setting-value dim">OFF</span>
-          </div>
-        )}
         <div className="setting-row">
-          <span className="setting-key">Sequence Discipline</span>
+          <span className="setting-key">
+            Stop Loss
+            <Tip text="Auto-sell a position if price drops this % below entry. Hard floor on losses. OFF = no automatic stop — position rides it out until a rule or manual sell. Change per-strategy in the Autopilot panel." />
+          </span>
+          {(settings.stop_loss_pct ?? 0) > 0
+            ? <span className="setting-value setting-value-red">{settings.stop_loss_pct}%</span>
+            : <span className="setting-value dim">OFF</span>}
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Take Profit
+            <Tip text="Auto-sell a position if price rises this % above entry. Locks in gains. OFF = no automatic exit on the upside. Change per-strategy in the Autopilot panel." />
+          </span>
+          {(settings.take_profit_pct ?? 0) > 0
+            ? <span className="setting-value setting-value-green">{settings.take_profit_pct}%</span>
+            : <span className="setting-value dim">OFF</span>}
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Trailing Stop
+            <Tip text="Dynamic stop that follows price up. As the high-water mark rises, the stop rises with it (but never drops). Fires if price pulls back this % from the peak. OFF = no trailing." />
+          </span>
+          {(settings.trailing_stop_pct ?? 0) > 0
+            ? <span className="setting-value">{settings.trailing_stop_pct}%</span>
+            : <span className="setting-value dim">OFF</span>}
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Sequence Discipline
+            <Tip text="ENFORCED = bot will not open a new position on a token until any existing position on it is closed. Prevents laddering into a losing trade. OFF = multiple concurrent positions per token allowed (subject to Max Positions)." />
+          </span>
           <span className={`badge ${settings.consecutive_logic ? 'alert' : 'observe'}`}>
             {settings.consecutive_logic ? 'ENFORCED' : 'OFF'}
           </span>
         </div>
         <div className="setting-row">
-          <span className="setting-key">DCA</span>
+          <span className="setting-key">
+            DCA
+            <Tip text="Dollar-Cost Averaging. When ON, the bot buys a fixed SOL amount on a fixed interval regardless of price. Use for accumulation, not momentum. Shown as: amount / interval when enabled." />
+          </span>
           <span className={`badge ${settings.dca_enabled ? 'alert' : 'observe'}`}>
             {settings.dca_enabled ? `ON · ${(settings.dca_amount_sol ?? 0.01)} SOL / ${Math.floor((settings.dca_interval_ms ?? 60000) / 60000)}min` : 'OFF'}
           </span>
         </div>
         <div className="setting-row">
-          <span className="setting-key">Buy Cooldown</span>
+          <span className="setting-key">
+            Buy Cooldown
+            <Tip text="Minimum seconds between two BUY executions (any strategy, any token). Prevents the bot from firing multiple buys in the same candle if rules re-trigger rapidly. Counts from the last successful buy." />
+          </span>
           <span className="setting-value">{Math.floor((settings.buy_cooldown_ms ?? 5000) / 1000)}s</span>
         </div>
         <div className="setting-row">
-          <span className="setting-key">Sell Cooldown</span>
+          <span className="setting-key">
+            Sell Cooldown
+            <Tip text="Minimum seconds between two SELL executions. Prevents ping-pong exits on a single position if stop-loss and take-profit both trigger back-to-back during a spike." />
+          </span>
           <span className="setting-value">{Math.floor((settings.sell_cooldown_ms ?? 5000) / 1000)}s</span>
         </div>
       </div>
@@ -282,17 +291,20 @@ export default function SettingsPanel({ settings, onSave }: Props) {
         {showAdvanced && (
           <>
             <div className="setting-row">
-              <span className="setting-key">Log Level</span>
+              <span className="setting-key">
+                Log Level
+                <Tip text="Console verbosity of the trading-bot service. DEBUG = everything (noisy, for troubleshooting). INFO = normal operations (default). WARN = only problems worth a look. ERROR = only things that went wrong. Does NOT affect data collection — all market prices, trades, and rule evaluations are always stored in Supabase regardless of this setting." />
+              </span>
               <select
                 className="setting-select"
-                title="Log verbosity level"
+                title="Log verbosity — controls console output only, not data storage"
                 value={settings.log_level}
                 onChange={(e) => update('log_level', e.target.value)}
               >
-                <option value="debug">Debug</option>
-                <option value="info">Info</option>
-                <option value="warn">Warn</option>
-                <option value="error">Error</option>
+                <option value="debug">Debug — everything</option>
+                <option value="info">Info — normal (default)</option>
+                <option value="warn">Warn — problems only</option>
+                <option value="error">Error — failures only</option>
               </select>
             </div>
 
@@ -395,25 +407,40 @@ export default function SettingsPanel({ settings, onSave }: Props) {
 
             <div className="settings-sub-label">Infrastructure</div>
             <div className="setting-row">
-              <span className="setting-key">Helius</span>
+              <span className="setting-key">
+                Helius
+                <Tip text="Current Helius plan tier. Determines RPC rate limits, DAS calls/sec, sendTx rate, WebSocket connections, and webhook count. Shown read-only here; change via HELIUS_PLAN env var on redeploy." />
+              </span>
               <span className="setting-value-label">{settings.helius_plan}</span>
             </div>
             <div className="setting-row">
-              <span className="setting-key">Jupiter</span>
+              <span className="setting-key">
+                Jupiter
+                <Tip text="Current Jupiter plan tier. Determines quote/swap/execute requests/sec. Free = Lite endpoints (no key), Pro = Ultra endpoints with higher throughput." />
+              </span>
               <span className="setting-value-label">{settings.jupiter_plan}</span>
             </div>
             <div className="setting-row">
-              <span className="setting-key">Supabase</span>
+              <span className="setting-key">
+                Supabase
+                <Tip text="Current Supabase plan tier. Free = 500MB db + 2GB egress / month. Pro = 8GB db + 250GB egress. Retention settings above control how much of that budget the bot consumes." />
+              </span>
               <span className="setting-value-label">{settings.supabase_plan}</span>
             </div>
 
             <div className="settings-sub-label">Price Stream</div>
             <div className="setting-row">
-              <span className="setting-key">Jupiter Poll</span>
+              <span className="setting-key">
+                Jupiter Poll
+                <Tip text="How often the bot re-fetches prices from Jupiter Lite Price API. Lower = faster reaction but more API calls. Jupiter caches server-side for ~15s anyway so polling below that is wasted." />
+              </span>
               <span className="setting-value">{settings.jupiter_price_poll_ms}ms</span>
             </div>
             <div className="setting-row">
-              <span className="setting-key">Helius Health</span>
+              <span className="setting-key">
+                Helius Health
+                <Tip text="How often the bot pings Helius to check RPC health and remaining credit budget. Triggers slowdown / pause if limits approach. 60s is plenty." />
+              </span>
               <span className="setting-value">{settings.helius_health_poll_ms}ms</span>
             </div>
           </>

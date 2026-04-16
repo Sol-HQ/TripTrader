@@ -6,6 +6,7 @@ import { PricePoller } from './market/price-poller.js';
 import { evaluateRules } from './rules/engine.js';
 import { loadSettings, formatSettingsTable } from './settings.js';
 import { createRateLimitManager } from './rate-limits/index.js';
+import { setLogLevel, log } from './log.js';
 import type { NormalizedTradeEvent, StreamHealth } from './types.js';
 import { createServer } from 'node:net';
 
@@ -47,6 +48,8 @@ async function main(): Promise<void> {
 
   // ── 2b. Load settings from Supabase ──────────────────────────
   const settings = await loadSettings(getClient());
+  setLogLevel(settings.logLevel);
+  log.info(`[boot] log level set to ${settings.logLevel}`);
   console.log(formatSettingsTable(settings));
 
   // ── 2c. Rate-limit manager ───────────────────────────────────
