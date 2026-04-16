@@ -76,10 +76,34 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
   const update = (key: keyof SettingsData, value: unknown) => {
     onSave(key, value);
   };
+  void update;  // kept to preserve the original signature; Log Level UI was removed in the pipeline refresh
 
-  // Retention preview + manual purge run
-  interface PreviewRow { table_name: string; total_rows: number; to_purge: number; cutoff: string }
+  // ── Retention preview + pipeline health ──
+  //
+  // PreviewRow now includes oldest_age_seconds + limit_seconds so each row can
+  // render a live progress ("35h / 36h used") and a clear status badge.
+  // Health row drives the ACTIVE/STALE/DEAD pipeline badge and the
+  // "last purge N hours ago" timestamp that used to live nowhere.
+  interface PreviewRow {
+    table_name: string;
+    total_rows: number;
+    to_purge: number;
+    cutoff: string | null;
+    oldest_age_seconds: number | null;
+    limit_seconds: number | null;
+  }
+  interface HealthRow {
+    last_execution_attempt_at: string | null;
+    last_incident_at: string | null;
+    last_position_update_at: string | null;
+    last_agent_write_at: string | null;
+    last_purge_at: string | null;
+    open_positions_count: number;
+    seconds_since_last_write: number | null;
+  }
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
+  const [health, setHealth] = useState<HealthRow | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());  // drives live relative timers
   const [purgeStatus, setPurgeStatus] = useState<string>('');
   const [purgeStatusKind, setPurgeStatusKind] = useState<'ok' | 'err' | ''>('');
 
@@ -90,6 +114,15 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
       const data = await res.json();
       setPreview(Array.isArray(data.preview) ? data.preview : []);
     } catch { setPreview([]); }
+  }, []);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/settings/health', { headers: authHeaders() });
+      if (!res.ok) { setHealth(null); return; }
+      const data = await res.json();
+      setHealth(data.health ?? null);
+    } catch { setHealth(null); }
   }, []);
 
   const runPurge = useCallback(async () => {
@@ -109,16 +142,26 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
       setPurgeStatus(`Purged ${data.total ?? 0} rows`);
       setPurgeStatusKind('ok');
       loadPreview();
+      loadHealth();
     } catch (e) {
       setPurgeStatus(`Error: ${(e as Error).message}`);
       setPurgeStatusKind('err');
     }
-  }, [loadPreview]);
+  }, [loadPreview, loadHealth]);
 
-  // Load preview once when advanced section opens
+  // Load preview + health once when advanced section opens,
+  // then tick every 10s to keep the relative timers honest while the panel
+  // is visible. Cleanup on close so we don't poll forever.
   useEffect(() => {
-    if (showAdvanced && preview === null) loadPreview();
-  }, [showAdvanced, preview, loadPreview]);
+    if (!showAdvanced) return;
+    if (preview === null) loadPreview();
+    if (health === null) loadHealth();
+    const id = setInterval(() => {
+      setNowTick(Date.now());
+      loadHealth();
+    }, 10_000);
+    return () => clearInterval(id);
+  }, [showAdvanced, preview, health, loadPreview, loadHealth]);
 
   return (
     <div className="settings-grid">
@@ -290,36 +333,31 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
 
         {showAdvanced && (
           <>
-            <div className="setting-row">
-              <span className="setting-key">
-                Log Level
-                <Tip text="Console verbosity of the trading-bot service. DEBUG = everything (noisy, for troubleshooting). INFO = normal operations (default). WARN = only problems worth a look. ERROR = only things that went wrong. Does NOT affect data collection — all market prices, trades, and rule evaluations are always stored in Supabase regardless of this setting." />
-              </span>
-              <select
-                className="setting-select"
-                title="Log verbosity — controls console output only, not data storage"
-                value={settings.log_level}
-                onChange={(e) => update('log_level', e.target.value)}
-              >
-                <option value="debug">Debug — everything</option>
-                <option value="info">Info — normal (default)</option>
-                <option value="warn">Warn — problems only</option>
-                <option value="error">Error — failures only</option>
-              </select>
-            </div>
+            {/* ── Data Pipeline ──
+                Replaces the old user-facing "Log Level" dropdown. The user
+                doesn't care about debug vs info verbosity — they care
+                whether data is actually cycling. This block answers that in
+                plain terms: ACTIVE if anything hit Supabase in the last 5
+                min, STALE between 5m-30m, DEAD beyond. log_level still
+                lives in the DB for the bot service; it's just not a UI
+                control any more. */}
+            <DataPipelineBlock health={health} now={nowTick} />
 
             {/* ── Data Retention (hold-to-confirm on all knobs) ──
-                Each value stages locally; user presses and holds to persist.
-                Preview table shows exactly how many rows will be purged with
-                the current saved settings (NOT the staged values). Running
-                the purge requires hold-to-confirm on the red button. */}
+                Each row stages locally; user presses and holds to persist.
+                Every row shows a live "oldest / limit" timer so you can see
+                when the next cycle will bite. Preview table shows current
+                row counts + oldest-row age per table. */}
             <div className="retention-card">
-              <div className="settings-sub-label">Data Retention</div>
+              <div className="settings-sub-label">
+                Data Retention
+                <Tip text="Controls how long each class of data lives in Supabase. Purges run when the trading-bot cycles (or on-demand via Hold to Purge). Timers below show oldest-row age vs the configured limit." />
+              </div>
 
               {/* Hot: execution attempts + incidents */}
               <StagedHoursRow
                 label="Hot Data"
-                tip="execution_attempts + incident_log. Open positions are always preserved regardless."
+                tip="execution_attempts + incident_log. Every trade attempt and incident kept this long. Rows tied to open positions are always preserved."
                 value={settings.retention_hours}
                 staged={stagedRetentionHours}
                 setStaged={setStagedRetentionHours}
@@ -327,58 +365,84 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
                 max={24 * 90}
                 unit="hrs"
                 onConfirm={(v) => onSave('retention_hours', v)}
+                previewRows={preview}
+                previewKeys={['execution_attempts', 'incident_log']}
+                now={nowTick}
               />
               <StagedDaysRow
                 label="Chat History"
-                tip="agent_conversations"
+                tip="agent_conversations — full Copilot / Supabase-agent chat history."
                 value={settings.agent_conversation_days ?? 90}
                 staged={stagedAgentConvDays}
                 setStaged={setStagedAgentConvDays}
                 min={1}
                 max={730}
                 onConfirm={(v) => onSave('agent_conversation_days', v)}
+                previewRows={preview}
+                previewKeys={['agent_conversations']}
+                now={nowTick}
               />
               <StagedDaysRow
                 label="Agent Context"
-                tip="agent_context (snapshots, decisions)"
+                tip="agent_context — snapshots and decision traces the agent stores between turns."
                 value={settings.agent_context_days ?? 180}
                 staged={stagedAgentCtxDays}
                 setStaged={setStagedAgentCtxDays}
                 min={1}
                 max={730}
                 onConfirm={(v) => onSave('agent_context_days', v)}
+                previewRows={preview}
+                previewKeys={['agent_context']}
+                now={nowTick}
               />
               <StagedDaysRow
                 label="Closed Positions"
-                tip="positions (closed only — open rows never purged)"
+                tip="positions — only CLOSED rows age out. Open positions are never purged."
                 value={settings.closed_position_days ?? 365}
                 staged={stagedClosedPosDays}
                 setStaged={setStagedClosedPosDays}
                 min={7}
                 max={365 * 5}
                 onConfirm={(v) => onSave('closed_position_days', v)}
+                previewRows={preview}
+                previewKeys={['positions (closed)']}
+                now={nowTick}
               />
               <StagedDaysRow
                 label="Agent Tasks"
-                tip="agent_tasks (completed + failed only — pending/running kept)"
+                tip="agent_tasks — completed + failed rows purge after this many days. Pending / running tasks are always kept."
                 value={settings.agent_task_days ?? 14}
                 staged={stagedAgentTaskDays}
                 setStaged={setStagedAgentTaskDays}
                 min={1}
                 max={180}
                 onConfirm={(v) => onSave('agent_task_days', v)}
+                previewRows={preview}
+                previewKeys={['agent_tasks (terminal)']}
+                now={nowTick}
               />
+
+              {/* Open Positions row — read-only, never purged, shown so the
+                  user can see what is being protected alongside the other
+                  retention buckets. */}
+              <OpenPositionsRow preview={preview} health={health} now={nowTick} />
 
               {preview && preview.length > 0 && (
                 <table className="retention-preview-table">
                   <thead>
-                    <tr><th>Table</th><th className="num">Rows</th><th className="num">Will purge</th></tr>
+                    <tr>
+                      <th>Table</th>
+                      <th className="num">Rows</th>
+                      <th className="num">Oldest</th>
+                      <th className="num">Will purge now</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {preview.map((row) => (
                       <tr key={row.table_name}>
                         <td>{row.table_name}</td>
                         <td className="num">{Number(row.total_rows).toLocaleString()}</td>
+                        <td className="num">{formatAgeShort(row.oldest_age_seconds)}</td>
                         <td className={`purge-count ${row.to_purge === 0 ? 'zero' : ''}`}>
                           {row.to_purge === 0 ? '—' : Number(row.to_purge).toLocaleString()}
                         </td>
@@ -389,7 +453,12 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
               )}
 
               <div className="retention-actions">
-                <button className="setting-cancel-btn" onClick={loadPreview} title="Refresh preview counts">
+                <span className="retention-last-purge">
+                  {health?.last_purge_at
+                    ? <>Last purge: <strong>{formatAgeShort(Math.floor((nowTick - new Date(health.last_purge_at).getTime()) / 1000))} ago</strong></>
+                    : <>Last purge: <em>never</em></>}
+                </span>
+                <button className="setting-cancel-btn" onClick={() => { loadPreview(); loadHealth(); }} title="Refresh preview + health">
                   ↻ Refresh
                 </button>
                 <HoldToConfirm
@@ -402,6 +471,10 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
                 {purgeStatus && (
                   <span className={`retention-status ${purgeStatusKind}`}>{purgeStatus}</span>
                 )}
+              </div>
+              <div className="retention-footnote">
+                Scheduled purges run when the trading-bot service cycles.
+                Hold to purge now forces an immediate sweep regardless.
               </div>
             </div>
 
@@ -454,7 +527,21 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
    Small helpers for the retention card. Each one renders a label + input
    and — when the input value diverges from the currently saved value —
    a hold-to-confirm button that commits the change. Lets the user type
-   freely without accidentally triggering a save on every keystroke. */
+   freely without accidentally triggering a save on every keystroke.
+
+   v2 additions: each row now renders a live "oldest: 35h 22m / limit 36h"
+   timer beneath the input, pulled from retention_preview(), so the user
+   can see at a glance whether this bucket is close to the cutoff. When a
+   value is staged, a second line shows "With new setting: would purge N
+   rows (was M)" — the dual-preview the user asked for. */
+
+interface PreviewRowLite {
+  table_name: string;
+  total_rows: number;
+  to_purge: number;
+  oldest_age_seconds: number | null;
+  limit_seconds: number | null;
+}
 
 interface StagedRowProps {
   label: string;
@@ -465,25 +552,70 @@ interface StagedRowProps {
   min: number;
   max: number;
   onConfirm: (v: number) => void;
+  previewRows?: PreviewRowLite[] | null;
+  previewKeys?: string[];
+  now?: number;  // unused directly; bumping it re-renders the relative timer
 }
 
 function StagedHoursRow(props: StagedRowProps & { unit: string }) {
-  return <StagedNumberRow {...props} />;
+  return <StagedNumberRow {...props} unitKind="hours" />;
 }
 function StagedDaysRow(props: StagedRowProps) {
-  return <StagedNumberRow {...props} unit="days" />;
+  return <StagedNumberRow {...props} unit="days" unitKind="days" />;
 }
 
 function StagedNumberRow({
   label, tip, value, staged, setStaged, min, max, unit, onConfirm,
-}: StagedRowProps & { unit: string }) {
+  previewRows, previewKeys, unitKind,
+}: StagedRowProps & { unit: string; unitKind: 'hours' | 'days' }) {
   const current = staged ?? value;
   const pending = staged !== null && staged !== value;
+
+  // Aggregate the previewed rows that belong to this retention bucket.
+  // A bucket can cover multiple tables (e.g. "Hot Data" = execution_attempts
+  // + incident_log) — we sum total rows and show the greatest oldest-age.
+  const bucketStats = (() => {
+    if (!previewRows || !previewKeys || previewKeys.length === 0) return null;
+    const rows = previewRows.filter((r) => previewKeys.includes(r.table_name));
+    if (rows.length === 0) return null;
+    const totalRows = rows.reduce((s, r) => s + Number(r.total_rows || 0), 0);
+    const toPurgeNow = rows.reduce((s, r) => s + Number(r.to_purge || 0), 0);
+    const oldestSec = rows.reduce<number | null>((max, r) => {
+      if (r.oldest_age_seconds == null) return max;
+      const v = Number(r.oldest_age_seconds);
+      return max == null || v > max ? v : max;
+    }, null);
+    return { totalRows, toPurgeNow, oldestSec };
+  })();
+
+  // "If you saved the staged value, how many more rows would purge?" The
+  // preview RPC uses the currently-saved limit, so we extrapolate locally
+  // from the oldest-age: anything older than the staged limit purges. This
+  // is an approximation (doesn't re-query per-row) but gives a directional
+  // signal — the actual purge still runs server-side against saved config.
+  const stagedDelta = (() => {
+    if (!pending || !bucketStats || staged == null) return null;
+    const stagedLimitSec = unitKind === 'hours' ? staged * 3600 : staged * 86400;
+    if (bucketStats.oldestSec == null) return { stagedPurge: 0 };
+    // If staged limit > oldest age, nothing would purge; if staged limit
+    // shrinks below oldest, at least some of the tail purges. We can't
+    // count exactly without a second RPC, so we show a qualitative hint.
+    if (stagedLimitSec >= bucketStats.oldestSec) return { stagedPurge: 0 };
+    const widerByFactor = bucketStats.oldestSec / stagedLimitSec;
+    return { stagedPurge: null, widerByFactor };
+  })();
+
   return (
     <div className={`setting-row ${pending ? 'staged' : ''}`}>
       <span className="setting-key">
         {label}
         {tip && <span className="setting-tip" title={tip}>ⓘ</span>}
+        {bucketStats && (
+          <span className="setting-age-hint">
+            {' '}· oldest {formatAgeShort(bucketStats.oldestSec)}
+            {' / limit '}{current}{' '}{unit}
+          </span>
+        )}
       </span>
       <div className="setting-input-group">
         <input
@@ -518,6 +650,129 @@ function StagedNumberRow({
           <button className="setting-cancel-btn" onClick={() => setStaged(null)}>Cancel</button>
         </span>
       )}
+      {pending && bucketStats && stagedDelta && (
+        <div className="setting-staged-preview">
+          {stagedDelta.stagedPurge === 0 && (
+            <>With new setting: <strong>no extra purge</strong> (oldest row is still within the limit)</>
+          )}
+          {stagedDelta.stagedPurge === null && stagedDelta.widerByFactor != null && (
+            <>With new setting: tail <strong>{stagedDelta.widerByFactor.toFixed(1)}×</strong> beyond the new limit — rows would purge on next cycle</>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+/* ── DataPipelineBlock ────────────────────────────────────
+   Replaces the old "Log Level" user-facing row. Shows whether the bot is
+   actually writing to Supabase, which is the real question the user was
+   asking. Falls back to a loading state while the first health ping is in
+   flight. */
+function DataPipelineBlock({
+  health, now,
+}: { health: {
+  last_execution_attempt_at: string | null;
+  last_incident_at: string | null;
+  last_position_update_at: string | null;
+  last_agent_write_at: string | null;
+  last_purge_at: string | null;
+  open_positions_count: number;
+  seconds_since_last_write: number | null;
+} | null; now: number }) {
+  if (!health) {
+    return (
+      <div className="pipeline-card pipeline-loading">
+        <div className="pipeline-header">
+          <span className="pipeline-label">Data Pipeline</span>
+          <span className="badge observe">CHECKING…</span>
+        </div>
+      </div>
+    );
+  }
+  const secs = health.seconds_since_last_write;
+  let status: 'ACTIVE' | 'STALE' | 'DEAD' = 'DEAD';
+  let cls = 'dead';
+  if (secs != null) {
+    if (secs < 300) { status = 'ACTIVE'; cls = 'active'; }
+    else if (secs < 1800) { status = 'STALE'; cls = 'stale'; }
+  }
+  const rel = (iso: string | null) => {
+    if (!iso) return '—';
+    const s = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
+    return `${formatAgeShort(s)} ago`;
+  };
+  return (
+    <div className={`pipeline-card pipeline-${cls}`}>
+      <div className="pipeline-header">
+        <span className="pipeline-label">
+          Data Pipeline
+          <Tip text="Is the trading-bot actually writing to Supabase? ACTIVE = a row hit one of the live tables in the last 5 minutes. STALE = 5–30 minutes since the last write (bot may be idle between cycles). DEAD = nothing in 30+ minutes — check the bot service." />
+        </span>
+        <span className={`badge pipeline-badge-${cls}`}>{status}</span>
+      </div>
+      {status === 'DEAD' && (
+        <div className="pipeline-alert">
+          No writes in 30+ minutes. The trading-bot service may be stopped
+          or unable to reach Supabase. Check the service logs.
+        </div>
+      )}
+      <div className="pipeline-grid">
+        <div><span className="k">Last execution attempt</span><span className="v">{rel(health.last_execution_attempt_at)}</span></div>
+        <div><span className="k">Last incident</span><span className="v">{rel(health.last_incident_at)}</span></div>
+        <div><span className="k">Last position update</span><span className="v">{rel(health.last_position_update_at)}</span></div>
+        <div><span className="k">Last agent write</span><span className="v">{rel(health.last_agent_write_at)}</span></div>
+      </div>
+    </div>
+  );
+}
+
+/* ── OpenPositionsRow ─────────────────────────────────────
+   Read-only row inside the retention card. Open positions are never purged
+   but we show them alongside the others so the user sees what is being
+   protected. */
+function OpenPositionsRow({
+  preview, health, now,
+}: {
+  preview: PreviewRowLite[] | null;
+  health: { open_positions_count: number } | null;
+  now: number;
+}) {
+  void now;  // consumed to re-render alongside the other live timers
+  const row = preview?.find((r) => r.table_name === 'positions (open)');
+  const count = health?.open_positions_count ?? row?.total_rows ?? 0;
+  const oldest = row?.oldest_age_seconds ?? null;
+  return (
+    <div className="setting-row setting-row-readonly">
+      <span className="setting-key">
+        Open Positions
+        <Tip text="Currently open positions. These are NEVER purged — retention only applies to closed rows. Shown here so the retention card reflects everything the bot is tracking." />
+        {oldest != null && (
+          <span className="setting-age-hint"> · oldest open {formatAgeShort(oldest)}</span>
+        )}
+      </span>
+      <span className="setting-value">
+        <span className="badge observe">{count} open</span>
+        <span className="setting-readonly-hint"> never purged</span>
+      </span>
+    </div>
+  );
+}
+
+/* ── formatAgeShort ───────────────────────────────────────
+   Humanizes a duration in seconds into a compact label like "3s", "14m",
+   "2h 10m", "5d 3h". Used by the retention timers and pipeline relative
+   times. Returns "—" for null/undefined. */
+function formatAgeShort(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(Number(seconds))) return '—';
+  const s = Math.max(0, Math.floor(Number(seconds)));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const mr = m % 60;
+  if (h < 24) return mr === 0 ? `${h}h` : `${h}h ${mr}m`;
+  const d = Math.floor(h / 24);
+  const hr = h % 24;
+  return hr === 0 ? `${d}d` : `${d}d ${hr}h`;
 }

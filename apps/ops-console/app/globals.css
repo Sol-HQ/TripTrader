@@ -6157,3 +6157,70 @@ body.is-resizing {
 }
 .header-wallet-dot.connected { background: var(--neon-green); box-shadow: var(--neon-green-glow); }
 .header-wallet-dot.disconnected { background: var(--neon-red); box-shadow: var(--neon-red-glow); }
+
+
+/* ── Pipeline health card (replaces the old Log Level row) ── */
+.pipeline-card {
+  margin: 4px 0 10px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 6px;
+  background: rgba(255,255,255,0.02);
+}
+.pipeline-card.pipeline-active { border-color: rgba(110,231,183,0.35); background: rgba(110,231,183,0.04); }
+.pipeline-card.pipeline-stale  { border-color: rgba(251,191,36,0.35);  background: rgba(251,191,36,0.04);  }
+.pipeline-card.pipeline-dead   { border-color: rgba(252,165,165,0.5);  background: rgba(252,165,165,0.06); }
+.pipeline-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 6px;
+}
+.pipeline-label { font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-dim,#9aa0a6); }
+.pipeline-badge-active { background: #065f46; color: #6ee7b7; }
+.pipeline-badge-stale  { background: #78350f; color: #fbbf24; }
+.pipeline-badge-dead   { background: #7f1d1d; color: #fca5a5; }
+.pipeline-alert {
+  font-size: 11px; color: #fca5a5;
+  padding: 4px 6px; margin-bottom: 6px;
+  border-left: 2px solid #fca5a5;
+  background: rgba(252,165,165,0.06);
+}
+.pipeline-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px;
+  font-size: 11px;
+}
+.pipeline-grid > div { display: flex; justify-content: space-between; gap: 8px; }
+.pipeline-grid .k { color: var(--text-dim,#9aa0a6); }
+.pipeline-grid .v { color: var(--text-primary,#e5e7eb); font-variant-numeric: tabular-nums; }
+
+/* ── Per-row oldest-age hint + staged-preview delta ── */
+.setting-age-hint {
+  font-size: 10px;
+  color: var(--text-dim,#9aa0a6);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.setting-staged-preview {
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 6px;
+  font-size: 11px;
+  color: #fbbf24;
+  background: rgba(251,191,36,0.06);
+  border-left: 2px solid rgba(251,191,36,0.5);
+  border-radius: 2px;
+}
+.setting-row-readonly { opacity: 0.85; }
+.setting-readonly-hint { font-size: 10px; color: var(--text-dim,#9aa0a6); margin-left: 6px; }
+
+.retention-last-purge {
+  font-size: 11px;
+  color: var(--text-dim,#9aa0a6);
+  margin-right: auto;
+}
+.retention-footnote {
+  font-size: 10px;
+  color: var(--text-dim,#9aa0a6);
+  margin-top: 6px;
+  font-style: italic;
+}
