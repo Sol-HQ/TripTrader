@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly } from '@/lib/wallet-manager';
+import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
+import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { SOL_MINT } from '@/lib/tokens';
+import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 
 /**
  * POST /api/trade/execute
@@ -11,7 +14,7 @@ import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signT
  *
  * V2 flow: GET /order (quote + assembled tx) → sign → POST /execute (managed landing)
  *
- * In DRY RUN mode: fetches quote only (no taker → no transaction).
+ * In PAPER mode: fetches quote only (no taker → no transaction).
  * In LIVE mode with botSign=true: signs server-side with the specified wallet.
  * In LIVE mode with botSign=false: returns serialized tx for client-side signing.
  *
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
     inputMint,
     outputMint,
     amountLamports,
-    slippageBps = 50,
+    slippageBps = 10,
     side,
     dryRun = true,
     botSign = false,
@@ -83,12 +86,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'side must be buy or sell' }, { status: 400 });
   }
 
-  const slippage = Math.min(Math.max(Number(slippageBps) || 50, 1), 5000);
+  const slippage = Math.min(Math.max(Number(slippageBps) || 10, 1), 5000);
 
   // ── Step 1: Get Jupiter V2 order (quote-only if dryRun, with taker if live) ──
   const jupiterKey = process.env.JUPITER_API_KEY ?? '';
 
-  // For dry run, resolve signer early so we can decide whether to include taker
+  // For paper mode, resolve signer early so we can decide whether to include taker
   let signerPublicKey: string | null = null;
   if (!dryRun) {
     const validWallets = ['trading', 'funding'] as const;
@@ -119,6 +122,48 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+
+    // ── SOL Reserve enforcement ──
+    // Before executing any live trade, verify the signer wallet has enough
+    // SOL to cover both the trade AND the configured reserve floor.
+    // Only counts amountLamports as SOL cost when inputMint is actually SOL.
+    if (signerPublicKey && botSign) {
+      try {
+        const resolvedNetwork = network === 'mainnet' ? 'mainnet' : 'devnet';
+        const conn = getConnectionForNetwork(resolvedNetwork);
+        const balanceLamports = await conn.getBalance(new PublicKey(signerPublicKey));
+        const balanceSol = balanceLamports / LAMPORTS_PER_SOL;
+
+        // Read min_sol_reserve from settings (default 0.05 SOL)
+        const { data: reserveRow } = await supabaseAdmin
+          .from('bot_settings')
+          .select('value')
+          .eq('key', 'min_sol_reserve')
+          .single();
+        const minReserve = reserveRow?.value ? Number(reserveRow.value) : 0.05;
+
+        // Only deduct trade amount from SOL balance when we're spending SOL
+        const isSpendingSol = inputMint === SOL_MINT;
+        const tradeAmountSol = isSpendingSol ? Number(amountLamports) / LAMPORTS_PER_SOL : 0;
+        const requiredSol = tradeAmountSol + minReserve;
+
+        if (balanceSol < requiredSol) {
+          return NextResponse.json({
+            error: isSpendingSol
+              ? `SOL reserve: wallet has ${balanceSol.toFixed(4)} SOL but trade needs ${tradeAmountSol.toFixed(4)} SOL + ${minReserve} SOL reserve = ${requiredSol.toFixed(4)} SOL. Top up or reduce trade size.`
+              : `SOL reserve: wallet has ${balanceSol.toFixed(4)} SOL which is below the ${minReserve} SOL reserve floor. Top up before trading.`,
+          }, { status: 400 });
+        }
+
+        // Warn if balance is getting close to reserve (within 2x)
+        if (balanceSol < tradeAmountSol + minReserve * 2) {
+          console.warn(`[trade/execute] LOW SOL WARNING: ${balanceSol.toFixed(4)} SOL — approaching reserve floor of ${minReserve} SOL`);
+        }
+      } catch (err) {
+        console.warn('[trade/execute] SOL reserve check failed, proceeding:', (err as Error).message);
+        // Don't block the trade on a balance-check failure — it's a safety net, not a gate
+      }
+    }
   }
 
   const orderUrl = new URL('https://api.jup.ag/swap/v2/order');
@@ -130,9 +175,8 @@ export async function POST(req: NextRequest) {
     orderUrl.searchParams.set('taker', signerPublicKey);
   }
   // Only override slippage when user explicitly sets it (otherwise Jupiter uses RTSE)
-  if (slippage !== 50) {
-    orderUrl.searchParams.set('slippageBps', String(slippage));
-  }
+  // Always pass slippage explicitly — Jupiter default is too high for our needs
+  orderUrl.searchParams.set('slippageBps', String(slippage));
 
   const jupHeaders: Record<string, string> = { 'Accept': 'application/json' };
   if (jupiterKey) jupHeaders['x-api-key'] = jupiterKey;
@@ -180,7 +224,7 @@ export async function POST(req: NextRequest) {
     .select('id')
     .single();
 
-  // ── Step 3: If dry run, return quote without executing ──
+  // ── Step 3: If paper mode, return quote without executing ──
   if (dryRun) {
     return NextResponse.json({
       status: 'simulated',
@@ -195,7 +239,7 @@ export async function POST(req: NextRequest) {
         router: order.router,
         slippageBps: order.slippageBps ?? slippage,
       },
-      message: 'DRY RUN — quote fetched, no transaction built',
+      message: 'PAPER — quote fetched, no transaction built',
     });
   }
 

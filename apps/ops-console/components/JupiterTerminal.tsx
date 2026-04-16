@@ -293,7 +293,7 @@ function ServerSwapPanel({
 
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   const [amount, setAmount] = useState('');
-  const [slippage, setSlippage] = useState('50');
+  const [slippage, setSlippage] = useState('10');
   const [executing, setExecuting] = useState(false);
   const [result, setResult] = useState<{
     status: string;
@@ -354,7 +354,7 @@ function ServerSwapPanel({
 
       try {
         const lamports = Math.floor(amt * Math.pow(10, inputInfo.decimals));
-        const url = `/api/jupiter/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${lamports}&slippageBps=${parseInt(slippage) || 50}`;
+        const url = `/api/jupiter/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${lamports}&slippageBps=${parseInt(slippage) || 10}`;
         const res = await fetch(url, { signal: controller.signal });
         const data = await res.json();
 
@@ -399,7 +399,7 @@ function ServerSwapPanel({
           inputMint,
           outputMint,
           amountLamports: String(lamports),
-          slippageBps: parseInt(slippage) || 50,
+          slippageBps: parseInt(slippage) || 10,
           side,
           dryRun: false,
           botSign: true,

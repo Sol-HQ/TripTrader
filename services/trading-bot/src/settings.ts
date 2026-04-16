@@ -56,7 +56,7 @@ export const DEFAULT_SETTINGS: BotSettings = {
   executionMode: 'observe',
   dryRun: true,
   maxTradeSizeSol: 0.1,
-  slippageBps: 50,
+  slippageBps: 10,
   logLevel: 'info',
 };
 
@@ -155,7 +155,7 @@ export function formatSettingsTable(s: BotSettings): string {
     '',
     '  ── Execution ──',
     `    Mode:       ${s.executionMode}`,
-    `    Dry run:    ${s.dryRun}`,
+    `    Paper mode: ${s.dryRun}`,
     `    Max trade:  ${s.maxTradeSizeSol} SOL`,
     `    Slippage:   ${s.slippageBps} bps (${s.slippageBps / 100}%)`,
     '',

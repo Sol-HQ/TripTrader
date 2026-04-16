@@ -542,7 +542,7 @@ export default function TerminalPage() {
               networkMode: networkModeRef.current,
               seqMode: 'sequential',
               strategyName: strat.name,
-              slippageBps: strat.config?.slippage_bps ?? 50,
+              slippageBps: strat.config?.slippage_bps ?? 10,
               priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
               confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
               rules: strat.rules.map((r) => ({
@@ -830,7 +830,7 @@ export default function TerminalPage() {
           </span>
           <span className="status-label">
             <span className={`status-dot ${settings?.execution_mode === 'autopilot' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
-            {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Dry Run' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'ALERTING' : 'OBSERVING'}
+            {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Paper' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'NOTIFY' : 'OBSERVING'}
           </span>
           {liftedStrategies.filter(s => s.armed && s.enabled).length > 0 && (
             <span className="status-label armed-count">
@@ -1178,7 +1178,7 @@ export default function TerminalPage() {
               contextSummary={[
                 `Token: ${activeToken.symbol} (${activeMint})`,
                 `Price: ${fmtPrice(activePrice)}`,
-                `Dry-run: ${settings?.dry_run ?? true}`,
+                `Paper mode: ${settings?.dry_run ?? true}`,
                 `Mode: ${settings?.execution_mode ?? 'manual'}`,
                 `Rules: ${rules.length} loaded, ${rules.filter(r => r.enabled).length} enabled`,
                 `Open positions: ${(positions ?? []).filter(p => p.status === 'open').length}`,

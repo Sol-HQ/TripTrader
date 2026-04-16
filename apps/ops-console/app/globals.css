@@ -5291,6 +5291,16 @@ body.is-resizing {
 .setting-input-sm {
   width: 50px;
 }
+.setting-value-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.setting-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
 
 .wallet-holdings-compact {
   display: flex;

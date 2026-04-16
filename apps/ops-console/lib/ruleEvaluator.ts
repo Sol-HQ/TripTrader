@@ -190,7 +190,7 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
 
 /**
  * Fire an autopilot trade via /api/trade/execute.
- * In dry-run: logs intent, no Jupiter swap.
+ * In paper mode: logs intent with real quote, no Jupiter swap.
  * In live: builds and signs swap transaction.
  */
 async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
@@ -212,7 +212,7 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
 
   const amountLamports = String(Math.floor(amount * 1e9)); // SOL → lamports
 
-  ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[DRY RUN] ' : ''}Executing ${action} ${amount} SOL on ${ctx.tokenSymbol}...`);
+  ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[PAPER] ' : ''}Executing ${action} ${amount} SOL on ${ctx.tokenSymbol}...`);
 
   // Determine input/output mints based on action
   const inputMint = action === 'buy' ? SOL_MINT : rule.token_mint;
@@ -226,7 +226,7 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
         inputMint,
         outputMint,
         amountLamports,
-        slippageBps: 50,
+        slippageBps: 10,
         side: action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
@@ -239,8 +239,8 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
 
     if (res.ok) {
       if (ctx.dryRun) {
-        showToast('success', 'Dry Run Logged', `${action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
-        ctx.addBotLog('trade', 'autopilot', `DRY RUN: ${action} ${amount.toFixed(4)} SOL simulated`);
+        showToast('success', 'Paper Trade Logged', `${action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
+        ctx.addBotLog('trade', 'autopilot', `PAPER: ${action} ${amount.toFixed(4)} SOL simulated`);
       } else {
         const sig = data.signature ?? 'pending';
         showToast('success', 'Trade Executed', `${action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
@@ -324,7 +324,7 @@ export function evaluateLadder(ctx: LadderEvalContext) {
   const detail = `Ladder #${idx + 1}: ${step.action.toUpperCase()} ${amount} SOL of ${ctx.tokenSymbol} @ $${ctx.currentPrice.toFixed(6)} (target: $${triggerPrice})`;
 
   ctx.addLog('ladder', detail);
-  ctx.addBotLog('trade', 'ladder', `${ctx.dryRun ? '[DRY RUN] ' : ''}${detail}`);
+  ctx.addBotLog('trade', 'ladder', `${ctx.dryRun ? '[PAPER] ' : ''}${detail}`);
 
   // Fire trade
   fireLadderTrade(step, amount, ctx, idx);
@@ -349,7 +349,7 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
         inputMint,
         outputMint,
         amountLamports,
-        slippageBps: 50,
+        slippageBps: 10,
         side: step.action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
@@ -362,8 +362,8 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
 
     if (res.ok) {
       if (ctx.dryRun) {
-        showToast('success', 'Ladder Dry Run', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
-        ctx.addBotLog('trade', 'ladder', `DRY RUN step ${stepIdx + 1}: simulated`);
+        showToast('success', 'Ladder Paper Trade', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount.toFixed(4)} SOL — simulated`);
+        ctx.addBotLog('trade', 'ladder', `PAPER step ${stepIdx + 1}: simulated`);
       } else {
         const sig = data.signature ?? 'pending';
         showToast('success', 'Ladder Filled', `Step ${stepIdx + 1}: ${step.action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
@@ -510,7 +510,7 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     const fullDetail = `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amount} SOL — ${detail}`;
 
     ctx.addLog('strategy', fullDetail);
-    ctx.addBotLog('trade', 'strategy', `${ctx.dryRun ? '[DRY RUN] ' : ''}${fullDetail}`);
+    ctx.addBotLog('trade', 'strategy', `${ctx.dryRun ? '[PAPER] ' : ''}${fullDetail}`);
     showToast('alert', 'Strategy Rule Fired', fullDetail);
 
     // Fire trade
@@ -543,8 +543,8 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
   }
 
   if (ctx.dryRun) {
-    ctx.addBotLog('trade', 'strategy', `[DRY RUN] Rule #${idx + 1}: SEND ${amount} SOL ${fromWallet} → ${toWallet}`);
-    showToast('success', 'Strategy Dry Run', `Rule #${idx + 1}: SEND ${amount} SOL — simulated`);
+    ctx.addBotLog('trade', 'strategy', `[PAPER] Rule #${idx + 1}: SEND ${amount} SOL ${fromWallet} → ${toWallet}`);
+    showToast('success', 'Paper Trade', `Rule #${idx + 1}: SEND ${amount} SOL — simulated`);
     ctx.onRuleFilled({ ruleId: rule.id, status: 'simulated' });
     return;
   }
@@ -649,8 +649,8 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
 
     if (res.ok) {
       if (ctx.dryRun) {
-        showToast('success', 'Strategy Dry Run', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — simulated`);
-        ctx.addBotLog('trade', 'strategy', `DRY RUN rule #${idx + 1}: simulated — quote: ${data.quote?.inAmount ?? '?'} → ${data.quote?.outAmount ?? '?'}`);
+        showToast('success', 'Paper Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — simulated`);
+        ctx.addBotLog('trade', 'strategy', `PAPER rule #${idx + 1}: simulated — quote: ${data.quote?.inAmount ?? '?'} → ${data.quote?.outAmount ?? '?'}`);
         ctx.onRuleFilled({
           ruleId: rule.id,
           status: 'simulated',

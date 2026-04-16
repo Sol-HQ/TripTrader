@@ -117,7 +117,7 @@ interface StrategyConfig {
 }
 
 const DEFAULT_CONFIG: StrategyConfig = {
-  slippage_bps: 50,
+  slippage_bps: 10,
   max_trade_sol: 0.1,
   max_positions: 2,
   stop_loss_pct: 0,
@@ -473,8 +473,8 @@ export default function AutopilotPanel({
   // Status
   const statusLabel =
     executionMode === 'autopilot' && !dryRun ? 'AUTOPILOT LIVE' :
-    executionMode === 'autopilot' && dryRun ? 'AUTOPILOT · DRY RUN' :
-    executionMode === 'alert' ? 'ALERTING' : 'OBSERVING';
+    executionMode === 'autopilot' && dryRun ? 'AUTOPILOT · PAPER' :
+    executionMode === 'alert' ? 'NOTIFY ONLY' : 'OBSERVING';
   const statusClass =
     executionMode === 'autopilot' && !dryRun ? 'active' :
     executionMode === 'autopilot' && dryRun ? 'paused' :
@@ -502,12 +502,12 @@ export default function AutopilotPanel({
           )}
         </div>
         <div className="autopilot-controls">
-          <button className={`autopilot-mode-btn ${executionMode === 'observe' ? 'active observe' : ''}`} onClick={() => onModeChange('observe')} title="Track prices silently">Observe</button>
-          <button className={`autopilot-mode-btn ${executionMode === 'alert' ? 'active alert' : ''}`} onClick={() => onModeChange('alert')} title="Track + alert on rule triggers">Alert</button>
-          <button className={`autopilot-mode-btn ${executionMode === 'autopilot' ? 'active autopilot' : ''}`} onClick={() => onModeChange('autopilot')} title="Full auto-trade">Autopilot</button>
+          <button className={`autopilot-mode-btn ${executionMode === 'observe' ? 'active observe' : ''}`} onClick={() => onModeChange('observe')} title="Track prices silently — log only, no notifications">Observe</button>
+          <button className={`autopilot-mode-btn ${executionMode === 'alert' ? 'active alert' : ''}`} onClick={() => onModeChange('alert')} title="Track + toast/browser notifications when rules trigger — no trades">Notify</button>
+          <button className={`autopilot-mode-btn ${executionMode === 'autopilot' ? 'active autopilot' : ''}`} onClick={() => onModeChange('autopilot')} title="Full auto-trade — notify + execute Jupiter swaps">Autopilot</button>
           <div className="autopilot-divider" />
-          <button className={`autopilot-btn ${dryRun ? '' : 'danger'}`} onClick={onDryRunToggle} title={dryRun ? 'Dry Run ON — no real SOL moves' : 'LIVE TRADES — real SOL at risk!'}>
-            {dryRun ? '🧪 Dry Run' : '🔴 LIVE'}
+          <button className={`autopilot-btn ${dryRun ? '' : 'danger'}`} onClick={onDryRunToggle} title={dryRun ? 'Paper Mode — fetches real quotes, logs trades, but never submits on-chain' : 'LIVE TRADES — real SOL at risk!'}>
+            {dryRun ? '📋 Paper' : '🔴 LIVE'}
           </button>
         </div>
       </div>
@@ -518,10 +518,10 @@ export default function AutopilotPanel({
           <span>👁 <strong>Observe</strong> — Prices tracked silently. No alerts, no trades. Rules evaluate but only log.</span>
         )}
         {executionMode === 'alert' && (
-          <span>🔔 <strong>Alert</strong> — Prices tracked + toast/browser notifications when rules trigger. No trades executed.</span>
+          <span>🔔 <strong>Notify</strong> — Prices tracked + toast/browser notifications when rules trigger. No trades executed.</span>
         )}
         {executionMode === 'autopilot' && dryRun && (
-          <span>🤖 <strong>Autopilot · Dry Run</strong> — Rules fire and simulate trades in the log. No real SOL moves.</span>
+          <span>🤖 <strong>Autopilot · Paper</strong> — Rules fire and log simulated fills with real Jupiter quotes. No SOL moves on-chain.</span>
         )}
         {executionMode === 'autopilot' && !dryRun && (
           <span>⚠️ <strong>AUTOPILOT LIVE</strong> — Armed strategies will auto-execute real Jupiter swaps. SOL is at risk.</span>

@@ -10,7 +10,7 @@ import type { RateLimitManager } from '../rate-limits/index.js';
 export async function executeIntent(intent: ExecutionIntent, rateLimits?: RateLimitManager): Promise<void> {
   if (intent.dryRun || intent.mode !== 'auto') {
     console.log(
-      `[jupiter] DRY RUN — would ${intent.side} ${intent.amount} of ${intent.tokenMint} (reason: ${intent.reason})`,
+      `[jupiter] PAPER — would ${intent.side} ${intent.amount} of ${intent.tokenMint} (reason: ${intent.reason})`,
     );
     return;
   }

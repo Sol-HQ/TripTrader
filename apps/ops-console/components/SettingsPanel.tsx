@@ -174,17 +174,23 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
         <div className="setting-row">
           <span className="setting-key">
             Execution Mode
-            <Tip text="OBSERVE = bot only watches and logs. ALERT = bot logs + fires notifications but does not trade. AUTO = bot places real trades through Jupiter when rules fire. Change from the Autopilot panel." />
+            <Tip text="Controls what Autopilot does when rules trigger. OBSERVE = silent logging only. NOTIFY = logs + toast/browser notifications (no trades). AUTOPILOT = notify + auto-execute trades via Jupiter. Change from the Autopilot panel." />
           </span>
-          <span className={`badge ${settings.execution_mode}`}>{settings.execution_mode.toUpperCase()}</span>
+          <span className={`badge ${settings.execution_mode}`}>
+            {settings.execution_mode === 'autopilot'
+              ? 'AUTOPILOT'
+              : settings.execution_mode === 'alert'
+                ? 'NOTIFY ONLY'
+                : 'OBSERVING'}
+          </span>
         </div>
         <div className="setting-row">
           <span className="setting-key">
             Trading
-            <Tip text="DRY RUN = simulated fills only (nothing on-chain). LIVE = real on-chain trades. Flip this from the Autopilot panel where safety checks apply." />
+            <Tip text="PAPER = fetches real Jupiter quotes and logs them but never submits a transaction — nothing on-chain. LIVE = real on-chain swaps with real SOL. Flip this from the Autopilot panel." />
           </span>
           <span className={`badge ${settings.dry_run ? 'alert' : 'autopilot'}`}>
-            {settings.dry_run ? 'DRY RUN' : 'LIVE'}
+            {settings.dry_run ? 'PAPER' : 'LIVE'}
           </span>
         </div>
         {/* Network — single source of truth is `networkMode` in page.tsx
@@ -224,15 +230,26 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
           <span className="setting-value">{settings.max_trade_size_sol} SOL</span>
         </div>
         <div className="setting-row">
-          <span className="setting-key">Slippage</span>
-          <span className="setting-value">{(settings.slippage_bps / 100).toFixed(2)}%</span>
+          <span className="setting-key">
+            Slippage
+            <Tip text="Max slippage tolerance in basis points (1 bps = 0.01%). Applied globally to all Autopilot trades, ladders, and strategy rules. Per-rule overrides in the Autopilot panel take priority." />
+          </span>
+          <span className="setting-value-group">
+            <input className="setting-input setting-input-sm" type="number" min={1} max={500} step={1}
+              title="Slippage tolerance in basis points"
+              value={settings.slippage_bps}
+              onChange={(e) => onSave('slippage_bps', Number(e.target.value))} />
+            <span className="setting-unit">bps ({(settings.slippage_bps / 100).toFixed(2)}%)</span>
+          </span>
         </div>
         {/* Execution Backend — hold-to-confirm. Swapping backends mid-session
-            changes tx routing (Jupiter managed vs Helius staked sender). */}
+            changes tx routing (Jupiter managed vs Helius staked sender).
+            Only affects Autopilot (automated) trades — manual swaps from the
+            ServerSwapPanel always use Jupiter. */}
         <div className={`setting-row ${stagedBackend !== null ? 'staged' : ''}`}>
           <span className="setting-key">
             Execution Backend
-            <span className="setting-tip" title="Jupiter: managed landing via /execute (recommended). Helius: staked connections for direct send.">ⓘ</span>
+            <Tip text="Only affects Autopilot trades. Jupiter: managed landing via /execute (recommended, handles retries). Helius: staked connections for direct send (lower latency, no retry). Manual swaps from the top panel always use Jupiter." />
           </span>
           <select
             className="setting-select setting-select-compact"
@@ -263,8 +280,17 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
           )}
         </div>
         <div className="setting-row">
-          <span className="setting-key">SOL Reserve</span>
-          <span className="setting-value">{settings.min_sol_reserve ?? 0.05} SOL</span>
+          <span className="setting-key">
+            SOL Reserve
+            <Tip text="Minimum SOL that must remain in the trading wallet after any trade. If a trade would drop the balance below this floor, it is BLOCKED and logged. Prevents accidental drain — always keep enough for rent + tx fees." />
+          </span>
+          <span className="setting-value-group">
+            <input className="setting-input setting-input-sm" type="number" min={0} max={100} step={0.01}
+              title="Minimum SOL reserve — trades are blocked if balance would drop below this"
+              value={settings.min_sol_reserve ?? 0.05}
+              onChange={(e) => onSave('min_sol_reserve', Number(e.target.value))} />
+            <span className="setting-unit">SOL floor</span>
+          </span>
         </div>
         <div className="setting-row">
           <span className="setting-key">

@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   const inputMint = searchParams.get('inputMint');
   const outputMint = searchParams.get('outputMint');
   const amount = searchParams.get('amount');
-  const slippageBps = searchParams.get('slippageBps') ?? '50';
+  const slippageBps = searchParams.get('slippageBps') ?? '10';
 
   if (!inputMint || !outputMint || !amount) {
     return NextResponse.json(
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'amount must be a positive number' }, { status: 400 });
   }
 
-  const slippage = Math.min(Math.max(Number(slippageBps) || 50, 1), 5000);
+  const slippage = Math.min(Math.max(Number(slippageBps) || 10, 1), 5000);
 
   const jupiterKey = process.env.JUPITER_API_KEY ?? '';
 

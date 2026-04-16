@@ -105,7 +105,7 @@ async function interactiveMenu(rl: readline.Interface, supabase: ReturnType<type
     console.log('    [2] Set RPS override');
     console.log('    [3] Set polling intervals');
     console.log('    [4] Set execution mode');
-    console.log('    [5] Set dry-run / max trade / slippage');
+    console.log('    [5] Set paper mode / max trade / slippage');
     console.log('    [6] Set credit thresholds');
     console.log('    [7] Set data retention');
     console.log('    [8] Refresh & show dashboard');
@@ -187,7 +187,7 @@ async function interactiveMenu(rl: readline.Interface, supabase: ReturnType<type
       }
 
       case '5': {
-        const dry = (await ask(rl, `    Dry run [true|false] (current: ${settings.dryRun}): `)).trim();
+        const dry = (await ask(rl, `    Paper mode [true|false] (current: ${settings.dryRun}): `)).trim();
         if (dry === 'true' || dry === 'false') {
           settings.dryRun = dry === 'true';
           await updateSetting(supabase, 'dry_run', settings.dryRun);
