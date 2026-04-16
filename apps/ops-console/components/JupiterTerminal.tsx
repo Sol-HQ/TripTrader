@@ -404,6 +404,7 @@ function ServerSwapPanel({
           dryRun: false,
           botSign: true,
           signerWallet: walletRole,
+          network: networkMode,
         }),
       });
 
@@ -414,7 +415,7 @@ function ServerSwapPanel({
     } finally {
       setExecuting(false);
     }
-  }, [amount, keyLoaded, inputMint, outputMint, inputInfo.decimals, slippage, side, walletRole]);
+  }, [amount, keyLoaded, inputMint, outputMint, inputInfo.decimals, slippage, side, walletRole, networkMode]);
 
   // Computed values from live quote
   const estimatedOutput = liveQuote

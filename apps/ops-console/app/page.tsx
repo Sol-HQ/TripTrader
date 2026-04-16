@@ -107,6 +107,8 @@ export default function TerminalPage() {
     setNetworkMode((prev) => {
       const next = prev === 'devnet' ? 'mainnet' : 'devnet';
       localStorage.setItem('kt-network-mode', next);
+      // Notify WalletProviderWrapper (same-tab; storage event only fires cross-tab)
+      window.dispatchEvent(new Event('kt-network-change'));
       return next;
     });
   }, []);

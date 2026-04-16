@@ -17,7 +17,43 @@ import bs58 from 'bs58';
 let _connectionDevnet: Connection | null = null;
 let _connectionMainnet: Connection | null = null;
 
-/** Default connection (uses HELIUS_RPC_URL — typically devnet during development). */
+/**
+ * RPC endpoint resolution — canonical names first, legacy fallbacks for backward compat.
+ *
+ * CANONICAL (set these on Vercel):
+ *   HELIUS_DEVNET_RPC_URL              ← server-side devnet RPC
+ *   HELIUS_MAINNET_RPC_URL             ← server-side mainnet RPC
+ *   NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL  ← browser-side devnet RPC (wallet adapter)
+ *   NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL ← browser-side mainnet RPC (wallet adapter)
+ *
+ * LEGACY ALIASES (accepted but please remove from Vercel after migration):
+ *   HELIUS_RPC_URL           → treated as devnet server
+ *   SOLANA_RPC_URL           → treated as devnet server
+ *   NEXT_PUBLIC_HELIUS_RPC_URL → treated as devnet client
+ *
+ * UNRELATED (keep these):
+ *   HELIUS_API_KEY     → Helius Sender + DAS authentication
+ *   HELIUS_SENDER_URL  → Helius Sender transaction submission endpoint
+ */
+function resolveDevnetRpc(): string {
+  return (
+    process.env.HELIUS_DEVNET_RPC_URL ??
+    process.env.HELIUS_RPC_URL ??
+    process.env.SOLANA_RPC_URL ??
+    process.env.NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL ??
+    'https://api.devnet.solana.com'
+  );
+}
+
+function resolveMainnetRpc(): string {
+  return (
+    process.env.HELIUS_MAINNET_RPC_URL ??
+    process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL ??
+    'https://api.mainnet-beta.solana.com'
+  );
+}
+
+/** Default connection (uses canonical devnet RPC). */
 export function getConnection(): Connection {
   return getConnectionForNetwork(
     (process.env.NEXT_PUBLIC_NETWORK_MODE as 'devnet' | 'mainnet') ?? 'devnet',
@@ -28,22 +64,13 @@ export function getConnection(): Connection {
 export function getConnectionForNetwork(network: 'devnet' | 'mainnet'): Connection {
   if (network === 'mainnet') {
     if (!_connectionMainnet) {
-      const url =
-        process.env.HELIUS_MAINNET_RPC_URL ??
-        process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL ??
-        'https://api.mainnet-beta.solana.com';
-      _connectionMainnet = new Connection(url, 'confirmed');
+      _connectionMainnet = new Connection(resolveMainnetRpc(), 'confirmed');
     }
     return _connectionMainnet;
   }
   // devnet
   if (!_connectionDevnet) {
-    const url =
-      process.env.HELIUS_RPC_URL ??
-      process.env.NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL ??
-      process.env.SOLANA_RPC_URL ??
-      'https://api.devnet.solana.com';
-    _connectionDevnet = new Connection(url, 'confirmed');
+    _connectionDevnet = new Connection(resolveDevnetRpc(), 'confirmed');
   }
   return _connectionDevnet;
 }

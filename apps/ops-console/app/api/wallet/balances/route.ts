@@ -66,7 +66,17 @@ export async function GET(req: NextRequest) {
     fundingKeyEnvSet: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
     fundingAddrEnvSet: !!process.env.FUNDING_WALLET_ADDRESS,
     coldAddrEnvSet: !!process.env.COLD_WALLET_ADDRESS,
-    rpcConfigured: !!(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL),
+    rpcConfigured: !!(
+      process.env.HELIUS_DEVNET_RPC_URL ||
+      process.env.HELIUS_RPC_URL ||
+      process.env.SOLANA_RPC_URL ||
+      process.env.NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL
+    ),
+    mainnetRpcConfigured: !!(
+      process.env.HELIUS_MAINNET_RPC_URL ||
+      process.env.NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL
+    ),
+    activeNetwork: network,
     tradingKeyError: config.tradingKeyError ?? null,
     fundingKeyError: config.fundingKeyError ?? null,
   };

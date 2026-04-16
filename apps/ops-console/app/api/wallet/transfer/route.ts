@@ -81,8 +81,7 @@ export async function POST(req: NextRequest) {
     }
   } else {
     // External address — only allowed on devnet for testing
-    const networkMode = process.env.NEXT_PUBLIC_NETWORK_MODE ?? 'devnet';
-    if (networkMode === 'mainnet') {
+    if (network === 'mainnet') {
       return NextResponse.json(
         { error: 'External address transfers are disabled on mainnet — use cold, funding, or trading' },
         { status: 403 },
