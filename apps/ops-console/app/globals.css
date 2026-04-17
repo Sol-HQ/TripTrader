@@ -7651,3 +7651,133 @@ body.is-resizing {
   background: rgba(255,255,255,0.05);
   border-radius: 3px;
 }
+
+
+/* Sequence Simulator - auto-fit, diagnosis, threshold hints, tick deltas */
+.sim-autofit-btn {
+  background: rgba(0,255,136,0.1);
+  border: 1px solid rgba(0,255,136,0.4);
+  color: var(--neon-green, #00ff88);
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-left: 8px;
+}
+.sim-autofit-btn:hover { background: rgba(0,255,136,0.2); }
+.sim-autofit-btn.inline { margin: 8px 0 0 0; display: inline-block; }
+
+.sim-threshold-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  background: rgba(255,255,255,0.02);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 4px;
+  font-size: 11px;
+}
+.sim-threshold-hint-label {
+  color: var(--text-muted, #7a8899);
+  font-weight: 600;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.sim-threshold-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+.sim-threshold-chip.small { padding: 1px 6px; font-size: 10px; }
+.sim-threshold-chip.above {
+  background: rgba(0,255,136,0.1);
+  border: 1px solid rgba(0,255,136,0.3);
+  color: #00ff88;
+}
+.sim-threshold-chip.below {
+  background: rgba(255,82,82,0.1);
+  border: 1px solid rgba(255,82,82,0.3);
+  color: #ff9a9a;
+}
+.sim-threshold-warn {
+  color: #ffb74d;
+  font-size: 11px;
+  font-style: italic;
+  margin-left: 4px;
+}
+
+.sim-diagnosis {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: rgba(255,183,77,0.08);
+  border: 1px solid rgba(255,183,77,0.4);
+  border-radius: 6px;
+}
+.sim-diagnosis-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffb74d;
+  margin-bottom: 6px;
+}
+.sim-diagnosis-body {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary, #c5d1dd);
+  margin-bottom: 6px;
+}
+.sim-diagnosis-list {
+  margin: 6px 0;
+  padding-left: 6px;
+  list-style: none;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary, #c5d1dd);
+}
+.sim-diagnosis-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sim-tick-arrow { font-size: 13px; font-weight: 700; }
+.sim-tick-arrow.up { color: var(--neon-green, #00ff88); }
+.sim-tick-arrow.down { color: #ff5252; }
+.sim-tick-arrow.flat { color: var(--text-muted, #7a8899); }
+.sim-tick-delta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  margin-left: 4px;
+}
+.sim-tick-delta.up { color: var(--neon-green, #00ff88); }
+.sim-tick-delta.down { color: #ff5252; }
+.sim-tick-delta.flat { color: var(--text-muted, #7a8899); }
+.sim-tick-cross {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 6px;
+}
+.sim-tick-cross.above {
+  background: rgba(0,255,136,0.15);
+  border: 1px solid rgba(0,255,136,0.4);
+  color: #00ff88;
+}
+.sim-tick-cross.below {
+  background: rgba(255,82,82,0.15);
+  border: 1px solid rgba(255,82,82,0.4);
+  color: #ff9a9a;
+}

@@ -86,6 +86,50 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     setRunning(false);
   }, [simRules, startPrice, scenario, strategy.seq_mode]);
 
+  // Derive the price thresholds that matter across all enabled rules, so we
+  // can both (a) auto-fit a scenario that actually exercises them, and
+  // (b) diagnose why a run produced zero fills.
+  const ruleThresholds = useMemo(() => {
+    const pts: { ruleIndex: number; kind: 'above' | 'below'; price: number; label: string }[] = [];
+    strategy.rules.forEach((r, i) => {
+      if (!r.enabled) return;
+      if (r.trigger === 'price_above' || r.trigger === 'price_below') {
+        const v = parseFloat(r.value);
+        if (Number.isFinite(v) && v > 0) {
+          pts.push({
+            ruleIndex: i,
+            kind: r.trigger === 'price_above' ? 'above' : 'below',
+            price: v,
+            label: `Rule #${i + 1}`,
+          });
+        }
+      }
+    });
+    return pts;
+  }, [strategy.rules]);
+
+  // Auto-fit: build a scenario that starts at current price, moves DOWN past
+  // the lowest 'price_below' threshold, back UP past the highest 'price_above'
+  // threshold, then settles back. This is what the user means by "actually
+  // test the rules" — the scenario should cross every threshold in order.
+  const autoFit = useCallback(() => {
+    if (ruleThresholds.length === 0) return;
+    const below = ruleThresholds.filter((p) => p.kind === 'below').map((p) => p.price);
+    const above = ruleThresholds.filter((p) => p.kind === 'above').map((p) => p.price);
+    const lowTarget = below.length > 0 ? Math.min(...below) * 0.98 : startPrice * 0.9;
+    const highTarget = above.length > 0 ? Math.max(...above) * 1.02 : startPrice * 1.1;
+    const base = currentPrice > 0 ? currentPrice : startPrice;
+    setStartPrice(base);
+    const down1 = Math.max(1, ((base - lowTarget) / base) * 100);
+    const up1 = Math.max(1, ((highTarget - lowTarget) / lowTarget) * 100);
+    const down2 = Math.max(1, ((highTarget - base) / highTarget) * 100);
+    setScenario([
+      { direction: 'down', pct: Number(down1.toFixed(2)), ticks: 4 },
+      { direction: 'up', pct: Number(up1.toFixed(2)), ticks: 4 },
+      { direction: 'down', pct: Number(down2.toFixed(2)), ticks: 2 },
+    ]);
+  }, [ruleThresholds, currentPrice, startPrice]);
+
   // Group events by tick for display
   const tickGroups = useMemo(() => {
     if (!result) return [];
@@ -314,7 +358,42 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
               Use live (${currentPrice.toFixed(4)})
             </button>
           )}
+          {ruleThresholds.length > 0 && (
+            <button
+              className="sim-autofit-btn"
+              onClick={autoFit}
+              title="Auto-build a scenario that crosses every rule's trigger price so you can see them fire"
+            >
+              🎯 Auto-fit to rules
+            </button>
+          )}
         </div>
+
+        {ruleThresholds.length > 0 && (
+          <div className="sim-threshold-hint">
+            <span className="sim-threshold-hint-label">Rule thresholds:</span>
+            {ruleThresholds.map((t, i) => (
+              <span key={i} className={`sim-threshold-chip ${t.kind}`}>
+                {t.label} {t.kind === 'above' ? '≥' : '≤'} ${t.price}
+              </span>
+            ))}
+            {previewTicks.length > 0 && (() => {
+              const low = Math.min(...previewTicks);
+              const high = Math.max(...previewTicks);
+              const unreached = ruleThresholds.filter((t) =>
+                (t.kind === 'above' && high < t.price) || (t.kind === 'below' && low > t.price)
+              );
+              if (unreached.length > 0) {
+                return (
+                  <span className="sim-threshold-warn" title="Your scenario's price range never crosses these rules. Click Auto-fit to build a path that does.">
+                    ⚠ scenario range ${low.toFixed(2)}–${high.toFixed(2)} never crosses {unreached.map((u) => u.label).join(', ')}
+                  </span>
+                );
+              }
+              return null;
+            })()}
+          </div>
+        )}
 
         <div className="sim-scenario-steps">
           {scenario.map((step, i) => (
@@ -397,6 +476,43 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
             <span className="sim-results-summary">{result.summary}</span>
           </div>
 
+          {/* Diagnosis banner: if zero fills, explain exactly why */}
+          {result.finalStatuses.every((fs) => fs.status !== 'filled') && (() => {
+            const low = Math.min(...previewTicks);
+            const high = Math.max(...previewTicks);
+            const unreached = ruleThresholds.filter((t) =>
+              (t.kind === 'above' && high < t.price) || (t.kind === 'below' && low > t.price)
+            );
+            return (
+              <div className="sim-diagnosis">
+                <div className="sim-diagnosis-title">⚠ No rules fired — here&apos;s why</div>
+                {unreached.length > 0 ? (
+                  <>
+                    <div className="sim-diagnosis-body">
+                      Your scenario price range <strong>${low.toFixed(2)} – ${high.toFixed(2)}</strong> never crossed:
+                    </div>
+                    <ul className="sim-diagnosis-list">
+                      {unreached.map((t, i) => (
+                        <li key={i}>
+                          <span className="sim-threshold-chip small">{t.label}</span>
+                          needs price {t.kind === 'above' ? '≥' : '≤'} <strong>${t.price}</strong>
+                          {t.kind === 'above' ? ` but max was $${high.toFixed(2)}` : ` but min was $${low.toFixed(2)}`}
+                        </li>
+                      ))}
+                    </ul>
+                    <button className="sim-autofit-btn inline" onClick={autoFit}>
+                      🎯 Auto-fit scenario to actually test these rules
+                    </button>
+                  </>
+                ) : (
+                  <div className="sim-diagnosis-body">
+                    Prices crossed every threshold, but sequential gating or dependencies kept the rules waiting. Check the timeline below and your rule dependencies.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Final statuses */}
           <div className="sim-final-statuses">
             {result.finalStatuses.map((fs) => (
@@ -412,23 +528,46 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
           {/* Tick-by-tick timeline */}
           <div className="sim-timeline">
             <div className="sim-timeline-title">Tick-by-tick timeline</div>
-            {tickGroups.map((group) => (
-              <div key={group.tick} className="sim-tick-group">
-                <div className="sim-tick-header">
-                  <span className="sim-tick-num">Tick {group.tick}</span>
-                  <span className="sim-tick-price">${group.price.toFixed(4)}</span>
-                </div>
-                {group.events.map((ev, j) => (
-                  <div key={j} className={`sim-event sim-event-${ev.status}`}>
-                    <span className="sim-event-rule">Rule #{ev.ruleIndex + 1}</span>
-                    <span className={`sim-event-status ${ev.status}`}>
-                      {ev.status === 'filled' ? '🟢' : ev.status === 'blocked' ? '🟡' : ev.status === 'skipped' ? '⏭' : '⚪'}
-                    </span>
-                    <span className="sim-event-reason">{ev.reason}</span>
+            {tickGroups.map((group, gi) => {
+              const prevPrice = gi > 0 ? tickGroups[gi - 1].price : startPrice;
+              const delta = group.price - prevPrice;
+              const pctDelta = prevPrice > 0 ? (delta / prevPrice) * 100 : 0;
+              const arrow = delta > 0.0001 ? '↑' : delta < -0.0001 ? '↓' : '→';
+              const arrowCls = delta > 0.0001 ? 'up' : delta < -0.0001 ? 'down' : 'flat';
+              // Detect threshold crossings this tick
+              const crossed = ruleThresholds.filter((t) => {
+                if (t.kind === 'above') return prevPrice < t.price && group.price >= t.price;
+                return prevPrice > t.price && group.price <= t.price;
+              });
+              return (
+                <div key={group.tick} className="sim-tick-group">
+                  <div className="sim-tick-header">
+                    <span className="sim-tick-num">Tick {group.tick}</span>
+                    <span className={`sim-tick-arrow ${arrowCls}`}>{arrow}</span>
+                    <span className="sim-tick-price">${group.price.toFixed(4)}</span>
+                    {gi > 0 && (
+                      <span className={`sim-tick-delta ${arrowCls}`}>
+                        ({pctDelta >= 0 ? '+' : ''}{pctDelta.toFixed(2)}%)
+                      </span>
+                    )}
+                    {crossed.map((c, ci) => (
+                      <span key={ci} className={`sim-tick-cross ${c.kind}`} title={`Crossed ${c.label} threshold`}>
+                        ⚑ crossed {c.label}
+                      </span>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ))}
+                  {group.events.map((ev, j) => (
+                    <div key={j} className={`sim-event sim-event-${ev.status}`}>
+                      <span className="sim-event-rule">Rule #{ev.ruleIndex + 1}</span>
+                      <span className={`sim-event-status ${ev.status}`}>
+                        {ev.status === 'filled' ? '🟢' : ev.status === 'blocked' ? '🟡' : ev.status === 'skipped' ? '⏭' : '⚪'}
+                      </span>
+                      <span className="sim-event-reason">{ev.reason}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

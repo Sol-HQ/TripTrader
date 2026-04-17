@@ -180,7 +180,22 @@ export function simulateSequence(
           status: 'pending',
           reason: `Not triggered — ${triggerDetail}`,
         });
-        if (seqMode === 'sequential') break; // blocked, stop evaluating
+        if (seqMode === 'sequential') {
+          // Still log downstream rules as blocked so the timeline shows the
+          // full dependency chain instead of mysteriously vanishing after
+          // the first pending rule.
+          for (let k = i + 1; k < rules.length; k++) {
+            const dr = rules[k];
+            if (!dr.enabled || statuses[k] === 'filled') continue;
+            const dLabel = dr.label || `Rule #${k + 1} (${dr.trigger} ${dr.value})`;
+            events.push({
+              tick: t + 1, price, previousPrice, ruleIndex: k, ruleId: dr.id, label: dLabel,
+              status: 'blocked',
+              reason: `Sequential gate: waiting on Rule #${i + 1} to fill first`,
+            });
+          }
+          break; // blocked, stop evaluating
+        }
       }
     }
   }
