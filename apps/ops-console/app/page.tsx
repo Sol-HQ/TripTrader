@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import SettingsPanel, { type SettingsData } from '@/components/SettingsPanel';
 import AutopilotPanel, { type BotLogEntry, type StrategySlot } from '@/components/AutopilotPanel';
 import PositionsPanel, { type Position } from '@/components/PositionsPanel';
@@ -17,7 +17,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
-import { KNOWN_TOKENS, findToken, shortMint, type TokenInfo } from '@/lib/tokens';
+import { KNOWN_TOKENS, findToken, shortMint, SOL_MINT, type TokenInfo } from '@/lib/tokens';
 import type { Rule, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 /* ─── Types ──────────────────────────────────────── */
@@ -72,11 +72,16 @@ export default function TerminalPage() {
   // Wallet refresh counter — incremented after trades/transfers to trigger WalletPanel refetch
   const [walletRefreshKey, setWalletRefreshKey] = useState(0);
 
-  // Previous price for rule evaluation
-  const prevPriceRef = useRef<number>(0);
-  // Running min/max between ticks — catches wicks that cross thresholds between poll intervals
-  const tickLowRef = useRef<number>(Infinity);
-  const tickHighRef = useRef<number>(-Infinity);
+  // Per-mint SSE state maps — supports parallel streams for active token + SOL + all armed strategy tokens.
+  // Each mint has its own previous-price, wick min/max, and adaptive-fast state
+  // so multiple tokens can be monitored simultaneously without cross-talk.
+  const sseMapRef = useRef<Map<string, EventSource>>(new Map());
+  const prevPriceMapRef = useRef<Map<string, number>>(new Map());
+  const tickLowMapRef = useRef<Map<string, number>>(new Map());
+  const tickHighMapRef = useRef<Map<string, number>>(new Map());
+  const fastModeMapRef = useRef<Map<string, boolean>>(new Map());
+  const fastModeTimerMapRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const sseRetryMapRef = useRef<Map<string, number>>(new Map());
 
   // Strategies from AutopilotPanel (lifted for WalletPanel cross-reference)
   const [liftedStrategies, setLiftedStrategies] = useState<StrategySlot[]>([]);
@@ -362,283 +367,328 @@ export default function TerminalPage() {
     setWalletRefreshKey((k) => k + 1);
   }, []);
 
-  /* ─── SSE live price stream from Jupiter ──────── */
+  /* ─── SSE live price streams from Jupiter (per-mint manager) ──────── */
 
   // Request browser notification permission on mount
   useEffect(() => {
     requestNotificationPermission();
   }, []);
 
-  // Adaptive polling: track whether we're in fast mode
-  const fastModeRef = useRef(false);
-  const fastModeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sseRetryCountRef = useRef(0);
   const MAX_SSE_RETRIES = 10;
 
   /**
-   * Check if current price is within 2% of any armed strategy trigger threshold.
-   * If so, activate fast polling (250ms) for 10 seconds, then recheck.
+   * Compute the set of mints that need live price streams.
+   *
+   * Always includes:
+   *   - SOL (the reference rail — every token price is implicitly "priced in SOL")
+   *   - activeMint (the chart/display token)
+   *   - token_mint of every armed+enabled strategy
+   *   - target_token / trade_token / swap_to of every enabled rule in those strategies
+   *
+   * This means a strategy armed on SOL keeps evaluating even if the chart
+   * is switched to BONK, and swap math in rule cards can always show both
+   * trigger-price and live-price equivalents for every token referenced.
    */
-  const checkAdaptivePoll = useCallback((price: number) => {
-    const strats = strategiesRef.current.filter(
-      (s) => s.armed && s.enabled && s.token_mint === activeMint && s.config?.adaptive_poll !== false
-    );
-    let nearTrigger = false;
-    for (const strat of strats) {
-      for (const rule of strat.rules) {
-        if (!rule.enabled || rule.status === 'filled') continue;
-        const threshold = parseFloat(rule.value);
-        if (!threshold || threshold <= 0) continue;
-        const pctAway = Math.abs(price - threshold) / threshold;
-        if (pctAway <= 0.02) { // within 2%
-          nearTrigger = true;
-          break;
-        }
+  const mintsToStream = useMemo(() => {
+    const set = new Set<string>();
+    set.add(SOL_MINT);
+    if (activeMint) set.add(activeMint);
+    for (const s of liftedStrategies) {
+      if (!s.armed || !s.enabled) continue;
+      if (s.token_mint) set.add(s.token_mint);
+      for (const r of s.rules) {
+        if (!r.enabled) continue;
+        if (r.target_token) set.add(r.target_token);
+        if (r.trade_token) set.add(r.trade_token);
+        if (r.swap_to) set.add(r.swap_to);
       }
-      if (nearTrigger) break;
     }
-    return nearTrigger;
-  }, [activeMint]);
+    return Array.from(set).sort();
+  }, [activeMint, liftedStrategies]);
 
-  useEffect(() => {
-    if (!activeMint) return;
-    setIsLive(false);
+  // Stable string key for the effect dep so arrays-of-different-refs don't thrash
+  const mintsKey = mintsToStream.join(',');
 
-    let currentFast = false;
-    let es = new EventSource(`/api/chart/stream?mint=${encodeURIComponent(activeMint)}`);
-
-    const reconnectFast = (shouldBeFast: boolean) => {
-      if (shouldBeFast === currentFast) return;
-      currentFast = shouldBeFast;
-      fastModeRef.current = shouldBeFast;
-      es.close();
-      const url = `/api/chart/stream?mint=${encodeURIComponent(activeMint)}${shouldBeFast ? '&fast=true' : ''}`;
-      es = new EventSource(url);
-      es.onmessage = handleMessage;
-      es.onerror = handleError;
-      if (shouldBeFast) {
-        addLog('stream', `⚡ Adaptive: fast polling activated (price near trigger)`);
-        // Auto-downgrade after 15 seconds to avoid excessive API calls
-        if (fastModeTimerRef.current) clearTimeout(fastModeTimerRef.current);
-        fastModeTimerRef.current = setTimeout(() => reconnectFast(false), 15_000);
-      } else {
-        addLog('stream', `Normal polling resumed`);
+  /**
+   * Check if price for THIS mint is within 2% of any armed trigger threshold
+   * referencing THIS mint. Per-mint so fast-polling is targeted to the
+   * token actually approaching a fire condition.
+   */
+  const checkAdaptivePollForMint = useCallback((mint: string, price: number): boolean => {
+    for (const s of strategiesRef.current) {
+      if (!s.armed || !s.enabled) continue;
+      if (s.config?.adaptive_poll === false) continue;
+      for (const r of s.rules) {
+        if (!r.enabled || r.status === 'filled' || r.status === 'confirmed') continue;
+        // Only check rules that watch THIS mint (target_token is the price-monitored mint)
+        const watchedMint = r.target_token || s.token_mint;
+        if (watchedMint !== mint) continue;
+        const threshold = parseFloat(r.value);
+        if (!threshold || threshold <= 0) continue;
+        if (Math.abs(price - threshold) / threshold <= 0.02) return true;
       }
-    };
+    }
+    return false;
+  }, []);
 
-    const handleMessage = (ev: MessageEvent) => {
-      try {
-        const tick = JSON.parse(ev.data) as { price: number; change24h: number | null; ts: number };
-        setIsLive(true);
-        sseRetryCountRef.current = 0; // reset on successful message
-        const prevPrice = prevPriceRef.current;
-        // Track running min/max for wick detection, then reset after evaluation
-        tickLowRef.current = Math.min(tickLowRef.current, tick.price);
-        tickHighRef.current = Math.max(tickHighRef.current, tick.price);
-        const tickLow = tickLowRef.current;
-        const tickHigh = tickHighRef.current;
-        prevPriceRef.current = tick.price;
-        // Reset running min/max for next interval
-        tickLowRef.current = tick.price;
-        tickHighRef.current = tick.price;
+  // Single SSE manager effect — syncs sseMapRef to mintsToStream
+  useEffect(() => {
+    const targetSet = new Set(mintsToStream);
+    const openFor = (mint: string, fast: boolean) => {
+      const url = `/api/chart/stream?mint=${encodeURIComponent(mint)}${fast ? '&fast=true' : ''}`;
+      const es = new EventSource(url);
+      const tokenSym = findToken(mint)?.symbol ?? shortMint(mint);
 
-        setPrices((prev) => ({
-          ...prev,
-          [activeMint]: {
-            price: tick.price,
-            change24h: tick.change24h ?? prev[activeMint]?.change24h ?? 0,
-          },
-        }));
+      const reconnectFast = (shouldBeFast: boolean) => {
+        const currentFast = fastModeMapRef.current.get(mint) ?? false;
+        if (shouldBeFast === currentFast) return;
+        fastModeMapRef.current.set(mint, shouldBeFast);
+        // Close current, open new at desired speed
+        sseMapRef.current.get(mint)?.close();
+        sseMapRef.current.delete(mint);
+        openFor(mint, shouldBeFast);
+        if (shouldBeFast) {
+          addLog('stream', `⚡ ${tokenSym}: fast polling (price near trigger)`);
+          const prevTimer = fastModeTimerMapRef.current.get(mint);
+          if (prevTimer) clearTimeout(prevTimer);
+          fastModeTimerMapRef.current.set(mint, setTimeout(() => reconnectFast(false), 15_000));
+        } else {
+          addLog('stream', `${tokenSym}: normal polling resumed`);
+        }
+      };
 
-        // Evaluate rules on each price tick — cheap, no extra API calls
-        // Using refs to always read the latest rules/settings without reconnecting SSE
-        evaluateRules(
-          rulesRef.current.filter((r) => r.token_mint === activeMint) as EvalRule[],
-          {
-            currentPrice: tick.price,
-            previousPrice: prevPrice,
-            tickLow,
-            tickHigh,
-            dryRun: settingsRef.current?.dry_run ?? true,
-            executionMode: settingsRef.current?.execution_mode ?? 'observe',
-            maxTradeSol: settingsRef.current?.max_trade_size_sol ?? undefined,
-            executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
-            networkMode: networkModeRef.current,
-            addLog,
-            addUserAlert: (alert) => {
-              setUserAlerts((prev) => [
-                ...prev.slice(-499),
-                { ...alert, id: Date.now(), ts: Date.now() },
-              ]);
+      es.onmessage = (ev) => {
+        try {
+          const tick = JSON.parse(ev.data) as { price: number; change24h: number | null; ts: number };
+          setIsLive(true);
+          sseRetryMapRef.current.set(mint, 0);
+
+          // Per-mint state: previous price + running wick min/max
+          const prevPrice = prevPriceMapRef.current.get(mint) ?? tick.price;
+          const runLow = Math.min(tickLowMapRef.current.get(mint) ?? tick.price, tick.price);
+          const runHigh = Math.max(tickHighMapRef.current.get(mint) ?? tick.price, tick.price);
+          prevPriceMapRef.current.set(mint, tick.price);
+          // Reset wick window for next tick (keeps wick detection scoped to poll interval)
+          tickLowMapRef.current.set(mint, tick.price);
+          tickHighMapRef.current.set(mint, tick.price);
+
+          setPrices((prev) => ({
+            ...prev,
+            [mint]: {
+              price: tick.price,
+              change24h: tick.change24h ?? prev[mint]?.change24h ?? 0,
             },
-            addBotLog: (level, source, message) => {
-              setBotLogs((prev) => [
-                ...prev.slice(-499),
-                { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
-              ]);
-            },
-            onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
-            tokenSymbol: activeToken.symbol,
-          }
-        );
+          }));
 
-        // Evaluate price ladders for active strategies on this token
-        const globalMode = settingsRef.current?.execution_mode ?? 'observe';
-        if (globalMode === 'autopilot') {
-          const matchingStrats = strategiesRef.current.filter(
-            (s) => s.armed && s.enabled && s.token_mint === activeMint && s.ladder_mode !== 'off' && s.ladder.length > 0
-          );
-          for (const strat of matchingStrats) {
-            evaluateLadder({
+          // ── Evaluate legacy alert rules for THIS mint ──
+          evaluateRules(
+            rulesRef.current.filter((r) => r.token_mint === mint) as EvalRule[],
+            {
               currentPrice: tick.price,
-              tokenMint: activeMint,
-              tokenSymbol: activeToken.symbol,
+              previousPrice: prevPrice,
+              tickLow: runLow,
+              tickHigh: runHigh,
               dryRun: settingsRef.current?.dry_run ?? true,
-              maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
+              executionMode: settingsRef.current?.execution_mode ?? 'observe',
+              maxTradeSol: settingsRef.current?.max_trade_size_sol ?? undefined,
               executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
               networkMode: networkModeRef.current,
-              ladderMode: strat.ladder_mode,
-              activeStep: strat.ladder_active_step,
-              steps: strat.ladder.map((s) => ({
-                id: s.id,
-                action: s.action,
-                price: s.price,
-                amount_sol: s.amount_sol,
-                status: s.status,
-              })),
+              slippageBps: settingsRef.current?.slippage_bps ?? 50,
               addLog,
+              addUserAlert: (alert) => {
+                setUserAlerts((prev) => [
+                  ...prev.slice(-499),
+                  { ...alert, id: Date.now(), ts: Date.now() },
+                ]);
+              },
               addBotLog: (level, source, message) => {
                 setBotLogs((prev) => [
                   ...prev.slice(-499),
                   { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
                 ]);
               },
-              onStepFilled: (stepIdx, looped) => {
-                setLiftedStrategies((prev) => prev.map((s) => {
-                  if (s.id !== strat.id) return s;
-                  if (looped) {
-                    // Reset all steps for loop
+              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+              tokenSymbol: tokenSym,
+            }
+          );
+
+          // ── Evaluate ladders + strategy rules scoped to THIS mint ──
+          const globalMode = settingsRef.current?.execution_mode ?? 'observe';
+          if (globalMode === 'autopilot') {
+            const ladderStrats = strategiesRef.current.filter(
+              (s) => s.armed && s.enabled && s.token_mint === mint && s.ladder_mode !== 'off' && s.ladder.length > 0
+            );
+            for (const strat of ladderStrats) {
+              evaluateLadder({
+                currentPrice: tick.price,
+                tokenMint: mint,
+                tokenSymbol: tokenSym,
+                dryRun: settingsRef.current?.dry_run ?? true,
+                maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
+                executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+                networkMode: networkModeRef.current,
+                slippageBps: strat.config?.slippage_bps ?? settingsRef.current?.slippage_bps ?? 50,
+                ladderMode: strat.ladder_mode,
+                activeStep: strat.ladder_active_step,
+                steps: strat.ladder.map((s) => ({
+                  id: s.id,
+                  action: s.action,
+                  price: s.price,
+                  amount_sol: s.amount_sol,
+                  status: s.status,
+                })),
+                addLog,
+                addBotLog: (level, source, message) => {
+                  setBotLogs((prev) => [
+                    ...prev.slice(-499),
+                    { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+                  ]);
+                },
+                onStepFilled: (stepIdx, looped) => {
+                  setLiftedStrategies((prev) => prev.map((s) => {
+                    if (s.id !== strat.id) return s;
+                    if (looped) {
+                      return {
+                        ...s,
+                        ladder_active_step: 0,
+                        ladder: s.ladder.map((st) => ({ ...st, status: 'pending' as const })),
+                      };
+                    }
+                    const updated = s.ladder.map((st, i) =>
+                      i === stepIdx ? { ...st, status: 'filled' as const } : st
+                    );
+                    return { ...s, ladder_active_step: stepIdx + 1, ladder: updated };
+                  }));
+                },
+                onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+              });
+            }
+
+            const ruleStrats = strategiesRef.current.filter(
+              (s) => s.armed && s.enabled && s.token_mint === mint && s.rules.length > 0
+            );
+            for (const strat of ruleStrats) {
+              evaluateStrategyRules({
+                currentPrice: tick.price,
+                previousPrice: prevPrice,
+                tickLow: runLow,
+                tickHigh: runHigh,
+                tokenMint: mint,
+                tokenSymbol: tokenSym,
+                dryRun: settingsRef.current?.dry_run ?? true,
+                maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
+                executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+                networkMode: networkModeRef.current,
+                seqMode: 'sequential',
+                strategyName: strat.name,
+                slippageBps: strat.config?.slippage_bps ?? settingsRef.current?.slippage_bps ?? 50,
+                priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
+                confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
+                rules: strat.rules.map((r) => ({
+                  id: r.id,
+                  trigger: r.trigger,
+                  action: r.action,
+                  value: r.value,
+                  amount_sol: r.amount_sol,
+                  enabled: r.enabled,
+                  status: r.status ?? 'pending',
+                  slippage_bps: r.slippage_bps ?? 0,
+                  dependency: r.dependency ?? 'none',
+                  wallet_from: r.wallet_from,
+                  wallet_to: r.wallet_to,
+                  trade_token: r.trade_token,
+                  swap_to: r.swap_to,
+                  amount_source: r.amount_source ?? 'fixed',
+                  filled_output: r.filled_output,
+                })),
+                addLog,
+                addBotLog: (level, source, message) => {
+                  setBotLogs((prev) => [
+                    ...prev.slice(-499),
+                    { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+                  ]);
+                },
+                onRuleFilled: (result: RuleFilledResult) => {
+                  setLiftedStrategies((prev) => prev.map((s) => {
+                    if (s.id !== strat.id) return s;
                     return {
                       ...s,
-                      ladder_active_step: 0,
-                      ladder: s.ladder.map((st) => ({ ...st, status: 'pending' as const })),
+                      rules: s.rules.map((r) =>
+                        r.id === result.ruleId ? {
+                          ...r,
+                          // NOTE: In paper mode, /api/trade/execute returns status='simulated'.
+                          // We intentionally map 'simulated' → 'filled' here so chained rules
+                          // (dependency='prev_filled') can evaluate in dry-run. This is by design:
+                          // dry-run should be able to test the full sequence, not stall after Leg A.
+                          status: (result.status === 'simulated' ? 'filled' : result.status === 'failed' ? r.status : result.status) as typeof r.status,
+                          fired_at: Date.now(),
+                          tx_signature: result.tx_signature ?? r.tx_signature,
+                          filled_output: result.quote?.outAmount ?? r.filled_output,
+                        } : r
+                      ),
                     };
-                  }
-                  // Mark step filled, advance active step
-                  const updated = s.ladder.map((st, i) =>
-                    i === stepIdx ? { ...st, status: 'filled' as const } : st
-                  );
-                  return {
-                    ...s,
-                    ladder_active_step: stepIdx + 1,
-                    ladder: updated,
-                  };
-                }));
-              },
-              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
-            });
+                  }));
+                },
+                onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+              });
+            }
           }
 
-          // Evaluate strategy rules (parallel or sequential)
-          const ruleBotStrats = strategiesRef.current.filter(
-            (s) => s.armed && s.enabled && s.token_mint === activeMint && s.rules.length > 0
-          );
-          for (const strat of ruleBotStrats) {
-            evaluateStrategyRules({
-              currentPrice: tick.price,
-              previousPrice: prevPriceRef.current,
-              tickLow,
-              tickHigh,
-              tokenMint: activeMint,
-              tokenSymbol: activeToken.symbol,
-              dryRun: settingsRef.current?.dry_run ?? true,
-              maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
-              executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
-              networkMode: networkModeRef.current,
-              seqMode: 'sequential',
-              strategyName: strat.name,
-              slippageBps: strat.config?.slippage_bps ?? 10,
-              priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
-              confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
-              rules: strat.rules.map((r) => ({
-                id: r.id,
-                trigger: r.trigger,
-                action: r.action,
-                value: r.value,
-                amount_sol: r.amount_sol,
-                enabled: r.enabled,
-                status: r.status ?? 'pending',
-                slippage_bps: r.slippage_bps ?? 0,
-                dependency: r.dependency ?? 'none',
-                wallet_from: r.wallet_from,
-                wallet_to: r.wallet_to,
-                trade_token: r.trade_token,
-                swap_to: r.swap_to,
-                amount_source: r.amount_source ?? 'fixed',
-                filled_output: r.filled_output,
-              })),
-              addLog,
-              addBotLog: (level, source, message) => {
-                setBotLogs((prev) => [
-                  ...prev.slice(-499),
-                  { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
-                ]);
-              },
-              onRuleFilled: (result: RuleFilledResult) => {
-                setLiftedStrategies((prev) => prev.map((s) => {
-                  if (s.id !== strat.id) return s;
-                  return {
-                    ...s,
-                    rules: s.rules.map((r) =>
-                      r.id === result.ruleId ? {
-                        ...r,
-                        status: (result.status === 'simulated' ? 'filled' : result.status === 'failed' ? r.status : result.status) as typeof r.status,
-                        fired_at: Date.now(),
-                        tx_signature: result.tx_signature ?? r.tx_signature,
-                        filled_output: result.quote?.outAmount ?? r.filled_output,
-                      } : r
-                    ),
-                  };
-                }));
-              },
-              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
-            });
+          // ── Adaptive fast-poll check for THIS mint ──
+          if (checkAdaptivePollForMint(mint, tick.price)) {
+            if (!(fastModeMapRef.current.get(mint) ?? false)) reconnectFast(true);
           }
-        }
+        } catch { /* malformed event, skip */ }
+      };
 
-        // ── Adaptive polling: check proximity to trigger thresholds ──
-        const nearTrigger = checkAdaptivePoll(tick.price);
-        if (nearTrigger && !currentFast) {
-          reconnectFast(true);
+      es.onerror = () => {
+        setIsLive(false);
+        const retries = (sseRetryMapRef.current.get(mint) ?? 0) + 1;
+        sseRetryMapRef.current.set(mint, retries);
+        if (retries >= MAX_SSE_RETRIES) {
+          es.close();
+          sseMapRef.current.delete(mint);
+          addLog('stream', `⛔ ${tokenSym}: stream disconnected after ${MAX_SSE_RETRIES} retries`);
+          setBotLogs((prev) => [
+            ...prev.slice(-499),
+            { id: Date.now(), ts: Date.now(), level: 'error' as BotLogEntry['level'], source: 'stream', message: `${tokenSym}: SSE disconnected after ${MAX_SSE_RETRIES} retries` },
+          ]);
         }
-      } catch { /* malformed event, skip */ }
+      };
+
+      sseMapRef.current.set(mint, es);
+      sseRetryMapRef.current.set(mint, 0);
+      addLog('stream', `Jupiter price stream → ${tokenSym}`);
     };
 
-    const handleError = () => {
-      setIsLive(false);
-      sseRetryCountRef.current += 1;
-      if (sseRetryCountRef.current >= MAX_SSE_RETRIES) {
-        es.close();
-        addLog('stream', `⛔ Price stream disconnected after ${MAX_SSE_RETRIES} retries — refresh to reconnect`);
-        setBotLogs((prev) => [
-          ...prev.slice(-499),
-          { id: Date.now(), ts: Date.now(), level: 'error' as BotLogEntry['level'], source: 'stream', message: `SSE disconnected after ${MAX_SSE_RETRIES} retries` },
-        ]);
+    // ── Sync: close streams no longer needed, open new ones ──
+    for (const mint of Array.from(sseMapRef.current.keys())) {
+      if (!targetSet.has(mint)) {
+        sseMapRef.current.get(mint)?.close();
+        sseMapRef.current.delete(mint);
+        const t = fastModeTimerMapRef.current.get(mint);
+        if (t) { clearTimeout(t); fastModeTimerMapRef.current.delete(mint); }
+        fastModeMapRef.current.delete(mint);
+        const tokenSym = findToken(mint)?.symbol ?? shortMint(mint);
+        addLog('stream', `${tokenSym}: stream stopped (no longer needed)`);
       }
-    };
-
-    es.onmessage = handleMessage;
-    es.onerror = handleError;
-
-    addLog('stream', `Jupiter price stream → ${activeToken.symbol}`);
-    sseRetryCountRef.current = 0; // reset on fresh connection
+    }
+    for (const mint of targetSet) {
+      if (!sseMapRef.current.has(mint)) {
+        openFor(mint, false);
+      }
+    }
 
     return () => {
-      es.close();
+      // On unmount (full page close), tear down everything
+      for (const es of sseMapRef.current.values()) es.close();
+      sseMapRef.current.clear();
+      for (const t of fastModeTimerMapRef.current.values()) clearTimeout(t);
+      fastModeTimerMapRef.current.clear();
+      fastModeMapRef.current.clear();
       setIsLive(false);
-      if (fastModeTimerRef.current) clearTimeout(fastModeTimerRef.current);
     };
-  }, [activeMint, addLog, activeToken.symbol, checkAdaptivePoll]);
+  }, [mintsKey, mintsToStream, addLog, checkAdaptivePollForMint]);
 
   /* ─── Realtime subscription for incidents/alerts ──── */
 

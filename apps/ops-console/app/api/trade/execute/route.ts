@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
-import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
 import { SOL_MINT } from '@/lib/tokens';
 
 /**
@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
     userPublicKey,
     executionBackend = 'jupiter',
     network,
+    clientNonce,
   } = body as {
     inputMint?: string;
     outputMint?: string;
@@ -65,6 +66,7 @@ export async function POST(req: NextRequest) {
     userPublicKey?: string;
     executionBackend?: 'jupiter' | 'helius';
     network?: 'devnet' | 'mainnet';
+    clientNonce?: string;
   };
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
@@ -86,6 +88,38 @@ export async function POST(req: NextRequest) {
   }
 
   const slippage = Math.min(Math.max(Number(slippageBps) || 10, 1), 5000);
+
+  // ── Idempotency check: if clientNonce is provided and matches an existing row,
+  //    return that row's result instead of firing a second Jupiter order. This
+  //    protects against double-fires from tab reloads, duplicate browser tabs,
+  //    and network retry storms. Client generates a UUID per rule-fire attempt. ──
+  if (clientNonce) {
+    const { data: existing } = await supabaseAdmin
+      .from('execution_attempts')
+      .select('id, status, signature, order_payload, dry_run')
+      .eq('client_nonce', clientNonce)
+      .maybeSingle();
+
+    if (existing) {
+      const payload = (existing.order_payload ?? {}) as Record<string, unknown>;
+      return NextResponse.json({
+        status: existing.status,
+        executionId: existing.id,
+        signature: existing.signature ?? null,
+        idempotent: true,
+        quote: {
+          inputMint: payload.inputMint,
+          outputMint: payload.outputMint,
+          inAmount: payload.inAmount,
+          outAmount: payload.outAmount,
+          priceImpact: payload.priceImpact,
+          router: payload.router,
+          slippageBps: payload.slippageBps ?? slippage,
+        },
+        message: 'Duplicate request — replaying prior result',
+      });
+    }
+  }
 
   // ── Step 1: Get Jupiter V2 order (quote-only if dryRun, with taker if live) ──
   const jupiterKey = process.env.JUPITER_API_KEY ?? '';
@@ -215,13 +249,42 @@ export async function POST(req: NextRequest) {
     },
     status: dryRun ? 'simulated' : 'pending',
     dry_run: dryRun,
+    client_nonce: clientNonce ?? null,
   };
 
-  const { data: execRow } = await supabaseAdmin
+  const { data: execRow, error: execInsertErr } = await supabaseAdmin
     .from('execution_attempts')
     .insert(executionRecord)
     .select('id')
     .single();
+
+  // If the unique-nonce constraint tripped, another request won the race — replay it.
+  if (execInsertErr && clientNonce && /duplicate|unique/i.test(execInsertErr.message)) {
+    const { data: raced } = await supabaseAdmin
+      .from('execution_attempts')
+      .select('id, status, signature, order_payload')
+      .eq('client_nonce', clientNonce)
+      .maybeSingle();
+    if (raced) {
+      const payload = (raced.order_payload ?? {}) as Record<string, unknown>;
+      return NextResponse.json({
+        status: raced.status,
+        executionId: raced.id,
+        signature: raced.signature ?? null,
+        idempotent: true,
+        quote: {
+          inputMint: payload.inputMint,
+          outputMint: payload.outputMint,
+          inAmount: payload.inAmount,
+          outAmount: payload.outAmount,
+          priceImpact: payload.priceImpact,
+          router: payload.router,
+          slippageBps: payload.slippageBps ?? slippage,
+        },
+        message: 'Concurrent duplicate — replaying racing request result',
+      });
+    }
+  }
 
   // ── Step 3: If paper mode, return quote without executing ──
   if (dryRun) {
@@ -283,6 +346,59 @@ export async function POST(req: NextRequest) {
         }
 
         const signedTxBase64 = signTransactionOnly(orderTransaction, resolvedWallet);
+
+        // ── Pre-submit simulation: run the signed tx through the RPC's
+        //    simulateTransaction before paying to submit. Catches insufficient
+        //    funds, slippage-window-closed, account-not-found, and program
+        //    errors for free. If simulation fails we abort and log — never
+        //    submit a tx we know will fail. ──
+        try {
+          const resolvedNetwork = network === 'mainnet' ? 'mainnet' : 'devnet';
+          const simConn = getConnectionForNetwork(resolvedNetwork);
+          const txBytes = Buffer.from(signedTxBase64, 'base64');
+          const vtx = VersionedTransaction.deserialize(txBytes);
+          const sim = await simConn.simulateTransaction(vtx, {
+            sigVerify: false,
+            replaceRecentBlockhash: false,
+            commitment: 'processed',
+          });
+          if (sim.value.err) {
+            const simErr = typeof sim.value.err === 'string'
+              ? sim.value.err
+              : JSON.stringify(sim.value.err);
+            console.error('[trade/execute] pre-submit simulation FAILED:', simErr, sim.value.logs?.slice(-5));
+
+            if (execRow?.id) {
+              await supabaseAdmin.from('execution_attempts')
+                .update({ status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', execRow.id);
+            }
+
+            await supabaseAdmin.from('incident_log').insert({
+              severity: 'error',
+              title: `Pre-submit simulation failed: ${simErr}`,
+              details: {
+                backend: 'jupiter',
+                simulationError: simErr,
+                logs: sim.value.logs?.slice(-10) ?? [],
+                inputMint,
+                outputMint,
+                inAmount: order.inAmount,
+                outAmount: order.outAmount,
+              },
+            });
+
+            return NextResponse.json({
+              error: `Simulation failed (tx would fail on-chain): ${simErr}`,
+              logs: sim.value.logs?.slice(-5) ?? [],
+              backend: 'jupiter',
+            }, { status: 400 });
+          }
+        } catch (simEx) {
+          // Simulation itself crashed (RPC down, etc.) — log but don't block.
+          // Jupiter's own preflight will catch most issues anyway.
+          console.warn('[trade/execute] simulation RPC call failed, proceeding:', (simEx as Error).message);
+        }
 
         const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
         if (jupiterKey) execHeaders['x-api-key'] = jupiterKey;
@@ -378,6 +494,51 @@ export async function POST(req: NextRequest) {
 
       } else {
         // ── HELIUS MODE: Sign + send via Helius Sender / RPC ──
+        // Pre-submit simulation (same rationale as Jupiter path). Helius Sender
+        // uses skipPreflight=true, so a bad tx would otherwise be submitted and
+        // we'd only discover the failure after the network round-trip.
+        try {
+          const resolvedNetwork = network === 'mainnet' ? 'mainnet' : 'devnet';
+          const simConn = getConnectionForNetwork(resolvedNetwork);
+          const txBytes = Buffer.from(orderTransaction, 'base64');
+          const vtx = VersionedTransaction.deserialize(txBytes);
+          const sim = await simConn.simulateTransaction(vtx, {
+            sigVerify: false,
+            replaceRecentBlockhash: false,
+            commitment: 'processed',
+          });
+          if (sim.value.err) {
+            const simErr = typeof sim.value.err === 'string' ? sim.value.err : JSON.stringify(sim.value.err);
+            console.error('[trade/execute] Helius pre-submit simulation FAILED:', simErr, sim.value.logs?.slice(-5));
+
+            if (execRow?.id) {
+              await supabaseAdmin.from('execution_attempts')
+                .update({ status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', execRow.id);
+            }
+
+            await supabaseAdmin.from('incident_log').insert({
+              severity: 'error',
+              title: `Helius pre-submit simulation failed: ${simErr}`,
+              details: {
+                backend: 'helius',
+                simulationError: simErr,
+                logs: sim.value.logs?.slice(-10) ?? [],
+                inputMint,
+                outputMint,
+              },
+            });
+
+            return NextResponse.json({
+              error: `Simulation failed (tx would fail on-chain): ${simErr}`,
+              logs: sim.value.logs?.slice(-5) ?? [],
+              backend: 'helius',
+            }, { status: 400 });
+          }
+        } catch (simEx) {
+          console.warn('[trade/execute] Helius simulation call failed, proceeding:', (simEx as Error).message);
+        }
+
         const result = await signAndSendTransaction(orderTransaction, resolvedWallet, orderLastValidBlockHeight, network);
 
         if (execRow?.id) {

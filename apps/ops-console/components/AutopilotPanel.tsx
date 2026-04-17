@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
 import { solscanTx } from '@/lib/solscan';
+import { showToast } from '@/lib/toast';
 import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
 
@@ -170,6 +171,9 @@ const STABLE_MINTS = new Set([
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',  // USDT
 ]);
 
+/** Wrapped SOL mint — price of SOL is the reference rail for SOL-equivalent display */
+const SOL_MINT_LOCAL = 'So11111111111111111111111111111111111111112';
+
 interface SwapEstimate {
   in_amount: number;    // input amount (from field or prev rule output)
   out_amount: number;   // estimated output at trigger price
@@ -180,6 +184,10 @@ interface SwapEstimate {
   live_out: number;     // estimated output at live (non-trigger) price
   has_trigger: boolean; // trigger price is set and non-zero
   has_live: boolean;    // live prices available for both tokens
+  // Dual denomination (always computed at trigger price when available)
+  out_usd: number;      // output value in USD
+  out_sol: number;      // output value in SOL (0 if SOL price unknown)
+  has_dual: boolean;    // both USD and SOL equivalents available
 }
 
 /** Format a token amount with smart precision based on magnitude and token type */
@@ -250,6 +258,14 @@ function computeSwapEstimate(
   const liveOut = (fromPL > 0 && toPL > 0 && amtMode === 'spend')
     ? inAmt * fromPL / toPL : 0;
 
+  // ── Dual-denomination display: USD + SOL equivalents of the OUTPUT ──
+  // USD = out_amount × to_token_usd_price (toP)
+  // SOL = USD / sol_usd_price  (live SOL price from the always-on SOL stream)
+  const solPrice = prices[SOL_MINT_LOCAL]?.price ?? 0;
+  const outUsd = outAmt * toP;
+  const outSol = solPrice > 0 ? outUsd / solPrice : 0;
+  const hasDual = outUsd > 0 && solPrice > 0;
+
   return {
     in_amount: inAmt,
     out_amount: outAmt,
@@ -260,6 +276,9 @@ function computeSwapEstimate(
     live_out: liveOut,
     has_trigger: triggerPrice > 0,
     has_live: liveWatchPrice > 0 && fromPL > 0 && toPL > 0,
+    out_usd: outUsd,
+    out_sol: outSol,
+    has_dual: hasDual,
   };
 }
 
@@ -366,6 +385,36 @@ export default function AutopilotPanel({
     try { localStorage.setItem('knightrader_strategies', JSON.stringify(strategies)); } catch { /* ignore */ }
     onStrategiesChange?.(strategies);
   }, [strategies, onStrategiesChange]);
+
+  // Token-registry drift check: if a stored strategy references a mint we no longer
+  // know about (token removed from KNOWN_TOKENS between sessions), warn once. The
+  // rule engine will still try to fire it using a hard-coded 9-decimal fallback,
+  // which sends 1000x the intended amount for 6-decimal tokens like USDC. Much
+  // better to surface the drift immediately than let an armed trade misfire.
+  const driftWarnedRef = useRef(false);
+  useEffect(() => {
+    if (driftWarnedRef.current) return;
+    const unknownMints = new Set<string>();
+    for (const s of strategies) {
+      if (s.token_mint && !findToken(s.token_mint)) unknownMints.add(s.token_mint);
+      for (const r of s.rules) {
+        for (const m of [r.trade_token, r.swap_to, r.target_token]) {
+          if (m && !findToken(m)) unknownMints.add(m);
+        }
+      }
+    }
+    if (unknownMints.size > 0) {
+      driftWarnedRef.current = true;
+      const list = Array.from(unknownMints).map((m) => m.slice(0, 8) + '…').join(', ');
+      showToast(
+        'warning',
+        'Token registry drift detected',
+        `${unknownMints.size} mint(s) not in registry: ${list}. Decimals will fall back to 9 — verify before arming.`,
+      );
+      // eslint-disable-next-line no-console
+      console.warn('[AutopilotPanel] Token registry drift:', Array.from(unknownMints));
+    }
+  }, [strategies]);
 
   useEffect(() => {
     if (subView === 'botlog') bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1214,6 +1263,12 @@ export default function AutopilotPanel({
                                                   ({pctDelta > 0 ? '+' : ''}{pctDelta.toFixed(1)}%)
                                                 </span>
                                               )}
+                                            </span>
+                                          )}
+                                          {est.has_dual && !isReceive && (
+                                            <span className="sr-est-dual" title={`Output value in both USD and SOL at trigger price`}>
+                                              · ≈ ${est.out_usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                              {' · ≈ '}{est.out_sol.toFixed(est.out_sol >= 1 ? 3 : 4)} SOL
                                             </span>
                                           )}
                                         </div>

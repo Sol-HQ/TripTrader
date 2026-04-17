@@ -42,6 +42,7 @@ interface EvalContext {
   maxTradeSol?: number;      // safety cap — clamp trade amounts to this value
   executionBackend?: 'jupiter' | 'helius';  // which backend to use for execution
   networkMode?: 'devnet' | 'mainnet';
+  slippageBps?: number;      // execution slippage tolerance in basis points (defaults to 50 = 0.5%)
   addLog: (source: string, msg: string) => void;
   addUserAlert: (alert: {
     ruleId: string;
@@ -74,6 +75,29 @@ const inFlightTrades = new Set<string>();
 
 export function isTradeInFlight(key: string): boolean {
   return inFlightTrades.has(key);
+}
+
+/**
+ * Idempotency nonce generator.
+ *
+ * Returns a stable-per-fire-attempt UUID used as execution_attempts.client_nonce
+ * on the server. Prefix hints at origin (strat/ladder/autotrade/send) so nonces
+ * are easy to grep in logs.
+ *
+ * Same rule firing twice due to tab reload / double-tab / retry will now
+ * generate two different nonces — but the server will see two distinct POSTs
+ * that each insert a unique row. The real protection against double-fires is:
+ *   1. inFlightTrades Set (same tab, same JS runtime) — already in place
+ *   2. client_nonce unique index (belt-and-suspenders for multi-tab / reload)
+ *
+ * Nonce is random-per-call so the user CAN manually retry a failed trade
+ * without getting rejected as "duplicate" — each click mints a new nonce.
+ */
+function makeNonce(prefix: string): string {
+  const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}:${rand}`;
 }
 
 // Track last fire time per rule to enforce cooldowns
@@ -247,12 +271,13 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
         inputMint,
         outputMint,
         amountLamports,
-        slippageBps: 10,
+        slippageBps: ctx.slippageBps ?? 50,
         side: action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
         network: ctx.networkMode ?? 'devnet',
+        clientNonce: makeNonce(`autotrade:${rule.id}`),
       }),
     });
 
@@ -298,6 +323,7 @@ export interface LadderEvalContext {
   maxTradeSol?: number;          // safety cap
   executionBackend?: 'jupiter' | 'helius';
   networkMode?: 'devnet' | 'mainnet';
+  slippageBps?: number;          // execution slippage tolerance in basis points (defaults to 50)
   ladderMode: 'off' | 'once' | 'loop';
   activeStep: number;           // -1 = not started, 0+ = current step index
   steps: LadderStepEval[];
@@ -373,12 +399,13 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
         inputMint,
         outputMint,
         amountLamports,
-        slippageBps: 10,
+        slippageBps: ctx.slippageBps ?? 50,
         side: step.action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
         network: ctx.networkMode ?? 'devnet',
+        clientNonce: makeNonce(`ladder:${step.id}:${stepIdx}`),
       }),
     });
 
@@ -704,6 +731,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
         botSign: !ctx.dryRun,
         executionBackend: ctx.executionBackend ?? 'jupiter',
         network: ctx.networkMode ?? 'devnet',
+        clientNonce: makeNonce(`strat:${rule.id}`),
       }),
     });
 

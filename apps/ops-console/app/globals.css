@@ -2536,6 +2536,14 @@ body.is-resizing {
 .sr-est-pct.pos { color: var(--accent-green); }
 .sr-est-pct.neg { color: #ff5555; }
 
+/* ── Dual denomination (USD + SOL equivalent of output) ── */
+.sr-est-dual {
+  color: var(--text-dim);
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: 2px;
+}
+
 /* ── SEND Card: In-Order Badge ── */
 .sr-send-order-badge {
   padding: 3px 8px;
