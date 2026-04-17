@@ -89,7 +89,7 @@ pnpm build
 - Private keys server-side only (never in client bundle)
 - Browser wallet handled by Jupiter widget (no key exposure)
 - External sends restricted to devnet
-- All env secrets in Vercel dashboard (never committed)
+- All env secrets in locked secret dashboard (never committed)
 
 ## Design Rules
 
