@@ -2006,6 +2006,35 @@ export default function AutopilotPanel({
             <span className="launchpad-desc">Review and arm strategies here. This is the only place to arm/disarm. Each armed strategy runs independently.</span>
           </div>
 
+          {/* ── Effective-mode banner: "armed" alone doesn't fire trades. What actually fires depends on the global execution mode. ── */}
+          <div className={`launchpad-effective launchpad-effective-${executionMode}${executionMode === 'autopilot' && !dryRun ? ' live' : ''}`}>
+            {executionMode === 'observe' && (
+              <>
+                <strong>👁 Observe mode active</strong> — armed strategies track prices and log rule hits only.
+                <em> No alerts will fire. No trades will execute — not even paper trades.</em>
+                {' '}To see paper fills, switch to <strong>Autopilot</strong> with <strong>Paper</strong> on.
+              </>
+            )}
+            {executionMode === 'alert' && (
+              <>
+                <strong>🔔 Notify mode active</strong> — armed strategies track prices and push toast/browser notifications when rules trigger.
+                <em> No trades will execute.</em>
+                {' '}Switch to <strong>Autopilot</strong> to actually fire trades.
+              </>
+            )}
+            {executionMode === 'autopilot' && dryRun && (
+              <>
+                <strong>🧪 Autopilot · Paper</strong> — armed strategies fetch real Jupiter quotes and log simulated fills.
+                <em> No SOL leaves your wallet.</em>
+              </>
+            )}
+            {executionMode === 'autopilot' && !dryRun && (
+              <>
+                <strong>🔴 AUTOPILOT LIVE</strong> — armed strategies will <em>actually swap real SOL</em> via Jupiter when rules trigger. This is live trading.
+              </>
+            )}
+          </div>
+
           {/* Arm confirmation dialog */}
           {confirmArm && (() => {
             const cs = strategies.find((s) => s.id === confirmArm.id);
@@ -2277,7 +2306,10 @@ export default function AutopilotPanel({
                     )}
                     {ready && s.armed && (
                       <span className="launchpad-status armed-live">
-                        <span className="status-dot green pulse" /> {dryRun ? 'Armed · Dry Run' : 'Armed · LIVE'}
+                        <span className="status-dot green pulse" />
+                        {executionMode === 'observe' ? 'Armed · OBSERVE only (no fire)' :
+                         executionMode === 'alert'   ? 'Armed · NOTIFY only (no trades)' :
+                         dryRun ? 'Armed · Paper' : 'Armed · LIVE'}
                       </span>
                     )}
                     <button

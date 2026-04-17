@@ -905,12 +905,29 @@ export default function TerminalPage() {
           <span className="status-label">
             <span className="status-dot green" /> Bot
           </span>
-          <span className="status-label">
+          <span className="status-label" title={
+            settings?.execution_mode === 'autopilot'
+              ? (settings?.dry_run ? 'Paper mode: rules fire, fetch real quotes, log simulated fills. No SOL moves.' : 'AUTOPILOT LIVE: armed strategies will swap real SOL via Jupiter when triggered.')
+              : settings?.execution_mode === 'alert'
+              ? 'Notify mode: armed rules push toast/browser notifications. No trades execute.'
+              : 'Observe mode: armed rules only log hits silently. No alerts, no trades, not even paper fills.'
+          }>
             <span className={`status-dot ${settings?.execution_mode === 'autopilot' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
             {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Paper' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'NOTIFY' : 'OBSERVING'}
           </span>
           {liftedStrategies.filter(s => s.armed && s.enabled).length > 0 && (
-            <span className="status-label armed-count">
+            <span
+              className="status-label armed-count"
+              title={
+                settings?.execution_mode === 'observe'
+                  ? 'Strategies are armed but Observe mode prevents any firing. Switch to Autopilot to fire (Paper logs simulated fills, LIVE swaps real SOL).'
+                  : settings?.execution_mode === 'alert'
+                  ? 'Strategies are armed and will push notifications when triggered. They will NOT trade. Switch to Autopilot to fire trades.'
+                  : settings?.dry_run
+                  ? 'Strategies are armed and will fire Paper trades (simulated, no SOL moves) when triggered.'
+                  : 'Strategies are armed and WILL SWAP REAL SOL via Jupiter when triggered.'
+              }
+            >
               <span className="status-dot yellow" />
               {liftedStrategies.filter(s => s.armed && s.enabled).length} armed
             </span>
