@@ -1,10 +1,13 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
 import { solscanTx } from '@/lib/solscan';
 import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
+
+const SequenceSimulator = dynamic(() => import('./SequenceSimulator'), { ssr: false });
 
 /* ─── Inline Tooltip ─────────────────────────────── */
 function Tip({ text }: { text: string }) {
@@ -37,6 +40,7 @@ export interface StrategySlot {
   ladder_mode: 'off' | 'once' | 'loop'; // off = use rules, once = run ladder once, loop = repeat
   ladder_active_step: number; // index of current step (0-based, -1 = not started)
   locked: boolean;            // locked = no edits allowed, must unlock to modify
+  locked_network?: 'devnet' | 'mainnet'; // snapshot of network mode when strategy was armed
   config: StrategyConfig;
 }
 
@@ -57,6 +61,8 @@ export interface StrategyRule {
   swap_to: string;       // mint of token to SWAP TO (empty = hold as-is)
   target_token: string;  // mint of token being price-monitored (for price_above/price_below triggers)
   amount_mode: 'spend' | 'receive'; // spend = amount is in FROM token, receive = amount is in TO token
+  amount_source: 'fixed' | 'prev_output'; // fixed = manual entry, prev_output = use output from previous filled rule
+  filled_output?: string; // outAmount from filled trade (smallest units) — set by evaluator on fill
   // Per-rule wallet selection
   wallet_from: string;   // wallet to execute FROM (empty = strategy default wallet)
   wallet_to: string;     // wallet to SEND TO (for send action — address or 'funding'/'cold')
@@ -76,6 +82,11 @@ export interface StrategyRule {
   notify_user: boolean;      // send toast/push notification when this rule fires, fills, or confirms
   // Independent trigger lock — lock the watched token + price before locking the whole rule
   target_locked: boolean;    // lock the price trigger settings (token, direction, price) independently
+  // Independent quote token lock — lock FROM/TO token pair before locking the whole rule
+  tokens_locked: boolean;    // lock the FROM/TO token pair (trade_token + swap_to) independently
+  // Chain swap grouping — rules with the same chain_group ID form one "Chain Swap" unit
+  chain_group?: string;      // shared ID linking paired rules (e.g., USDC→SOL + SOL→USDC)
+  chain_leg?: 'A' | 'B';    // which leg of the chain this rule is (A = first, B = return)
 }
 
 /** Swap action inserted between rules — converts holdings between trades */
@@ -169,7 +180,7 @@ interface Props {
   onStrategiesChange?: (strategies: StrategySlot[]) => void;
 }
 
-type SubView = 'slots' | 'botlog' | 'launchpad';
+type SubView = 'slots' | 'botlog' | 'launchpad' | 'simulator';
 
 const LEVEL_LABELS: Record<string, string> = {
   info: 'INFO', warn: 'WARN', error: 'ERR', trade: 'TRADE', system: 'SYS',
@@ -232,6 +243,9 @@ export default function AutopilotPanel({
             alert_event_count: r.alert_event_count ?? 0,
             notify_user: r.notify_user ?? false,
             target_locked: r.target_locked ?? false,
+            tokens_locked: r.tokens_locked ?? false,
+            chain_group: r.chain_group,
+            chain_leg: r.chain_leg,
           } as StrategyRule;
           }) : [],
           inter_actions: Array.isArray(s.inter_actions) ? s.inter_actions : [],
@@ -295,6 +309,7 @@ export default function AutopilotPanel({
       swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // SOL default
       target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // monitor SOL price by default
       amount_mode: 'spend',
+      amount_source: 'fixed',
       wallet_from: '',
       wallet_to: '',
       dependency: strat && strat.rules.length > 0 ? 'prev_filled' : 'none',
@@ -307,6 +322,7 @@ export default function AutopilotPanel({
       alert_event_count: 0,
       notify_user: false,
       target_locked: false,
+      tokens_locked: false,
     };
     setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, rules: [...s.rules, newRule] } : s));
   }, [strategies]);
@@ -327,6 +343,7 @@ export default function AutopilotPanel({
       swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
       target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
       amount_mode: 'spend',
+      amount_source: 'fixed',
       wallet_from: '',
       wallet_to: '',
       dependency: 'prev_filled',
@@ -339,6 +356,7 @@ export default function AutopilotPanel({
       alert_event_count: 0,
       notify_user: false,
       target_locked: false,
+      tokens_locked: false,
     };
     setStrategies((prev) => prev.map((s) => {
       if (s.id !== stratId) return s;
@@ -347,6 +365,62 @@ export default function AutopilotPanel({
       return { ...s, rules: next };
     }));
   }, []);
+
+  /** Add a CHAIN SWAP — a paired unit: Leg A (FROM→TO) + Leg B (TO→FROM with prev_output) */
+  const addChainSwap = useCallback((stratId: number) => {
+    const strat = strategies.find((s) => s.id === stratId);
+    const chainId = `chain-${Date.now()}`;
+    const baseRule: Omit<StrategyRule, 'id' | 'trigger' | 'value' | 'trade_token' | 'swap_to' | 'target_token' | 'dependency' | 'amount_source' | 'chain_group' | 'chain_leg'> = {
+      action: 'swap',
+      amount_sol: '0.05',
+      enabled: false,
+      locked: false,
+      status: 'pending',
+      denomination: 'SOL',
+      amount_mode: 'spend',
+      wallet_from: '',
+      wallet_to: '',
+      slippage_bps: 0,
+      rule_type: 'user',
+      alert_mode: 'linear',
+      alert_max_fires: 2,
+      alert_cooldown_ms: 10_000,
+      alert_fire_count: 0,
+      alert_event_count: 0,
+      notify_user: false,
+      target_locked: false,
+      tokens_locked: false,
+    };
+    // Leg A: USDC → SOL (buy), trigger: price_below
+    const legA: StrategyRule = {
+      ...baseRule,
+      id: `sr-${Date.now()}-a`,
+      trigger: 'price_below',
+      value: '',
+      trade_token: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+      swap_to: 'So11111111111111111111111111111111111111112',         // SOL
+      target_token: 'So11111111111111111111111111111111111111112',     // watch SOL price
+      dependency: strat && strat.rules.length > 0 ? 'prev_filled' : 'none',
+      amount_source: 'fixed',
+      chain_group: chainId,
+      chain_leg: 'A',
+    };
+    // Leg B: SOL → USDC (sell), trigger: price_above, chains from Leg A output
+    const legB: StrategyRule = {
+      ...baseRule,
+      id: `sr-${Date.now()}-b`,
+      trigger: 'price_above',
+      value: '',
+      trade_token: 'So11111111111111111111111111111111111111112',       // SOL
+      swap_to: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',       // USDC
+      target_token: 'So11111111111111111111111111111111111111112',       // watch SOL price
+      dependency: 'prev_filled',
+      amount_source: 'prev_output',
+      chain_group: chainId,
+      chain_leg: 'B',
+    };
+    setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, rules: [...s.rules, legA, legB] } : s));
+  }, [strategies]);
 
   const updateRule = useCallback((stratId: number, ruleId: string, patch: Partial<StrategyRule>) => {
     setStrategies((prev) => prev.map((s) => s.id === stratId
@@ -377,7 +451,7 @@ export default function AutopilotPanel({
 
   const resetRules = useCallback((stratId: number) => {
     setStrategies((prev) => prev.map((s) => s.id === stratId
-      ? { ...s, rules: s.rules.map((r) => ({ ...r, status: 'pending' as const, fired_at: undefined })) }
+      ? { ...s, rules: s.rules.map((r) => ({ ...r, status: 'pending' as const, fired_at: undefined, filled_output: undefined })) }
       : s
     ));
   }, []);
@@ -416,9 +490,54 @@ export default function AutopilotPanel({
   }, []);
 
   /* ─── Strategy Lock ────────────────────────── */
+  const [lockError, setLockError] = useState<string | null>(null);
   const toggleLock = useCallback((stratId: number) => {
-    setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, locked: !s.locked } : s));
+    setStrategies((prev) => prev.map((s) => {
+      if (s.id !== stratId) return s;
+      // Unlocking is always allowed
+      if (s.locked) return { ...s, locked: false };
+      // Locking requires progressive validation
+      const enabledRules = s.rules.filter((r) => r.enabled);
+      if (enabledRules.length === 0) {
+        setLockError('No enabled rules — add and enable at least one rule');
+        return s;
+      }
+      const unlockedTokens = enabledRules.filter((r) => r.action === 'swap' && !r.tokens_locked);
+      if (unlockedTokens.length > 0) {
+        setLockError(`${unlockedTokens.length} rule(s) have unlocked quote tokens 🪙🔓 — lock all token pairs first`);
+        return s;
+      }
+      const unlockedTriggers = enabledRules.filter((r) => r.trigger !== 'immediate' && !r.target_locked);
+      if (unlockedTriggers.length > 0) {
+        setLockError(`${unlockedTriggers.length} rule(s) have unlocked triggers 🎯🔓 — lock all price triggers first`);
+        return s;
+      }
+      const unlockedRules = enabledRules.filter((r) => !r.locked);
+      if (unlockedRules.length > 0) {
+        setLockError(`${unlockedRules.length} rule(s) are unlocked 🔓 — lock all enabled rules first`);
+        return s;
+      }
+      const incomplete = enabledRules.filter((r) => {
+        if (r.action === 'swap' && (!r.trade_token || !r.swap_to)) return true;
+        if (r.action === 'send' && (!r.trade_token || !r.wallet_to)) return true;
+        if (r.action === 'swap' && r.trigger !== 'immediate' && !r.value) return true;
+        return false;
+      });
+      if (incomplete.length > 0) {
+        setLockError(`${incomplete.length} rule(s) have incomplete config — fill in all fields`);
+        return s;
+      }
+      setLockError(null);
+      return { ...s, locked: true };
+    }));
   }, []);
+
+  // Auto-clear lock error after 5 seconds
+  useEffect(() => {
+    if (!lockError) return;
+    const t = setTimeout(() => setLockError(null), 5000);
+    return () => clearTimeout(t);
+  }, [lockError]);
 
   /* ─── Ladder CRUD ──────────────────────────── */
   const addLadderStep = useCallback((stratId: number) => {
@@ -541,6 +660,9 @@ export default function AutopilotPanel({
         <button className={`autopilot-subtab ${subView === 'launchpad' ? 'active' : ''}`} onClick={() => setSubView('launchpad')}>
           Launchpad
         </button>
+        <button className={`autopilot-subtab ${subView === 'simulator' ? 'active' : ''}`} onClick={() => setSubView('simulator')}>
+          Simulator
+        </button>
       </div>
 
       {/* ════════════════════════════════════════ */}
@@ -602,6 +724,43 @@ export default function AutopilotPanel({
                 </div>
               </div>
 
+              {/* Lock error message */}
+              {lockError && (
+                <div className="strategy-lock-error">
+                  ⚠ {lockError}
+                </div>
+              )}
+
+              {/* Progressive readiness checklist — shows lock progression */}
+              {!activeStrategy.locked && activeStrategy.rules.length > 0 && (() => {
+                const enabled = activeStrategy.rules.filter((r) => r.enabled);
+                const swapRules = enabled.filter((r) => r.action === 'swap');
+                const priceRules = enabled.filter((r) => r.trigger !== 'immediate');
+                const tokensLocked = swapRules.length > 0 ? swapRules.filter((r) => r.tokens_locked).length : -1;
+                const triggersLocked = priceRules.length > 0 ? priceRules.filter((r) => r.target_locked).length : -1;
+                const rulesLocked = enabled.filter((r) => r.locked).length;
+                const steps = [
+                  { label: 'Quote Tokens', icon: '🪙', done: tokensLocked === -1 || tokensLocked === swapRules.length, count: tokensLocked === -1 ? undefined : `${tokensLocked}/${swapRules.length}` },
+                  { label: 'Triggers', icon: '🎯', done: triggersLocked === -1 || triggersLocked === priceRules.length, count: triggersLocked === -1 ? undefined : `${triggersLocked}/${priceRules.length}` },
+                  { label: 'Rules', icon: '🔒', done: rulesLocked === enabled.length, count: `${rulesLocked}/${enabled.length}` },
+                  { label: 'Strategy', icon: '🛡️', done: activeStrategy.locked },
+                ];
+                const completedSteps = steps.filter((s) => s.done).length;
+                const allDone = completedSteps === steps.length;
+                return (
+                  <div className={`strategy-readiness ${allDone ? 'all-clear' : ''}`}>
+                    <span className="readiness-label">{allDone ? '✓ Ready to Lock' : 'Lock Progress'}</span>
+                    <div className="readiness-steps">
+                      {steps.map((s, i) => (
+                        <span key={i} className={`readiness-step ${s.done ? 'done' : 'pending'}`} title={`${s.label}: ${s.done ? 'Done' : 'Pending'}`}>
+                          {s.icon} {s.done ? '✓' : s.count ?? '…'}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Sub-tabs within strategy */}
               <div className="strategy-subtabs">
                 <button className={`strategy-subtab ${slotSubTab === 'rules' ? 'active' : ''}`} onClick={() => setSlotSubTab('rules')}>
@@ -641,8 +800,32 @@ export default function AutopilotPanel({
                         )}
                       </div>
 
-                      {/* Rules list — enhanced cards with per-rule settings */}
-                      <div className="strategy-rule-list">
+                      {/* Rules list — enhanced cards with firing-pin rail */}
+                      <div className="strategy-rule-list firing-pin-container">
+                        {/* Firing Pin Rail — vertical left-side indicator */}
+                        <div className="firing-pin-rail" aria-hidden="true">
+                          {activeStrategy.rules.map((r, idx) => {
+                            const dep = r.dependency ?? 'none';
+                            const hasDep = dep !== 'none';
+                            const isChainA = r.chain_leg === 'A';
+                            const isChainB = r.chain_leg === 'B';
+                            const pinColor = r.status === 'confirmed' ? 'pin-green'
+                              : r.status === 'filled' ? 'pin-green'
+                              : r.status === 'active' ? 'pin-amber'
+                              : hasDep ? 'pin-red' : 'pin-dim';
+                            return (
+                              <div key={r.id} className={`firing-pin-dot ${pinColor} ${isChainA ? 'chain-start' : ''} ${isChainB ? 'chain-end' : ''}`}>
+                                <span className="pin-light" />
+                                {/* Chain bracket connector — vertical line between chain-start and chain-end */}
+                                {isChainA && <span className="chain-bracket-line" />}
+                                {/* Dependency connector line to rule above */}
+                                {idx > 0 && hasDep && <span className="dep-connector-line" />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {/* Rule Cards Column */}
+                        <div className="firing-pin-cards">
                         {activeStrategy.rules.map((r, idx) => {
                           // Sequential gating: previous rule must be CONFIRMED (tx landed) before next fires
                           const prevRule = idx > 0 ? activeStrategy.rules[idx - 1] : null;
@@ -664,14 +847,22 @@ export default function AutopilotPanel({
                           const ruleDep = r.dependency ?? 'none';
                           const isSwap = r.action === 'swap';
                           const isSend = r.action === 'send';
+                          const isChain = !!r.chain_group;
                           const ruleActive = r.enabled && r.locked;
                           // Inter-actions that fire AFTER this rule
                           const interActionsAfter = activeStrategy.inter_actions.filter((ia) => ia.after_rule_id === r.id);
                           return (
-                            <div key={r.id}>
+                            <div key={r.id} className={isChain ? `chain-group-wrapper chain-leg-${r.chain_leg ?? 'A'}` : ''}>
+                              {/* Chain Swap group header — only on Leg A */}
+                              {isChain && r.chain_leg === 'A' && (
+                                <div className="chain-group-header">
+                                  <span className="chain-group-badge">⛓ CHAIN SWAP</span>
+                                  <span className="chain-group-id">Ruleset {activeStrategy.rules.filter((x, xi) => x.chain_leg === 'A' && x.chain_group && xi <= idx).length}</span>
+                                </div>
+                              )}
                               {/* ── Rule Card ── */}
-                              <div className={`strategy-rule-card type-${ruleType} ${ruleActive ? 'armed' : r.enabled ? 'enabled' : 'disabled'} ${r.locked ? 'rule-locked' : ''} seq-${r.status} ${seqActive && r.status === 'pending' ? 'seq-next' : ''}`}
-                                data-action={isSend ? 'send' : 'swap'}>
+                              <div className={`strategy-rule-card type-${ruleType} ${ruleActive ? 'armed' : r.enabled ? 'enabled' : 'disabled'} ${r.locked ? 'rule-locked' : ''} seq-${r.status} ${seqActive && r.status === 'pending' ? 'seq-next' : ''} ${isChain ? `chain-card chain-leg-${r.chain_leg ?? 'A'}` : ''}`}
+                                data-action={isSend ? 'send' : isChain ? 'chain' : 'swap'}>
                                 {/* Card header: reorder + action badge + ON/OFF + LOCK + delete */}
                                 <div className="sr-card-header">
                                   <div className="sr-card-left">
@@ -689,7 +880,9 @@ export default function AutopilotPanel({
                                     }>
                                       {r.status === 'confirmed' ? '✓✓' : r.status === 'filled' ? '✓' : seqActive && r.status === 'pending' ? '●' : '○'}
                                     </span>
-                                    <span className={`sr-action-badge ${isSend ? 'send' : 'swap'}`}>{isSend ? 'SEND' : 'SWAP'}</span>
+                                    <span className={`sr-action-badge ${isSend ? 'send' : isChain ? 'chain' : 'swap'}`}>
+                                      {isSend ? 'SEND' : isChain ? `CHAIN ${r.chain_leg ?? ''}` : 'SWAP'}
+                                    </span>
                                     <span className={`sr-type-badge ${ruleType}`}>{ruleType === 'autopilot' ? 'AUTO' : 'USER'}</span>
                                     {ruleActive && <span className="sr-armed-pill">● ARMED</span>}
                                     {r.enabled && !r.locked && <span className="sr-disarmed-pill">○ UNARMED</span>}
@@ -701,8 +894,10 @@ export default function AutopilotPanel({
                                       title={r.enabled ? 'Turn OFF (disarms)' : 'Turn ON'}>{r.enabled ? 'ON' : 'OFF'}</button>
                                     <button className={`sr-lock-btn ${r.locked ? 'locked' : ''}`}
                                       onClick={() => updateRule(activeStrategy.id, r.id, { locked: !r.locked })}
-                                      disabled={activeStrategy.locked || !r.enabled}
-                                      title={r.locked ? 'Unlock — rule will not fire while unlocked' : 'Lock — rule must be ON + LOCKED to fire'}>
+                                      disabled={activeStrategy.locked || !r.enabled || (r.action === 'swap' && !r.tokens_locked && !r.locked)}
+                                      title={r.locked ? 'Unlock — rule will not fire while unlocked'
+                                        : (r.action === 'swap' && !r.tokens_locked) ? 'Lock quote tokens first 🪙🔓 before locking rule'
+                                        : 'Lock — rule must be ON + LOCKED to fire'}>
                                       {r.locked ? '🔒' : '🔓'}</button>
                                     <button className="sr-delete" onClick={() => deleteRule(activeStrategy.id, r.id)}
                                       disabled={activeStrategy.locked || r.locked} title="Delete rule">×</button>
@@ -757,7 +952,7 @@ export default function AutopilotPanel({
                                       <div className="sr-setting-group">
                                         <span className="sr-setting-label">From</span>
                                         <select className="sr-token-select" value={r.trade_token}
-                                          disabled={isLocked} title="Spending this token"
+                                          disabled={isLocked || r.tokens_locked} title="Spending this token"
                                           onChange={(e) => {
                                             const val = e.target.value;
                                             const patch: Partial<StrategyRule> = { trade_token: val };
@@ -773,7 +968,7 @@ export default function AutopilotPanel({
                                       <div className="sr-setting-group">
                                         <span className="sr-setting-label">To</span>
                                         <select className="sr-token-select" value={r.swap_to}
-                                          disabled={isLocked} title="Receiving this token"
+                                          disabled={isLocked || r.tokens_locked} title="Receiving this token"
                                           onChange={(e) => {
                                             const val = e.target.value;
                                             const patch: Partial<StrategyRule> = { swap_to: val };
@@ -787,25 +982,59 @@ export default function AutopilotPanel({
                                           ))}
                                         </select>
                                       </div>
+                                      <button className={`sr-tokens-lock-btn ${r.tokens_locked ? 'locked' : ''}`}
+                                        onClick={() => updateRule(activeStrategy.id, r.id, { tokens_locked: !r.tokens_locked })}
+                                        disabled={activeStrategy.locked || r.locked || (!r.trade_token && !r.tokens_locked) || (!r.swap_to && !r.tokens_locked)}
+                                        title={r.tokens_locked ? 'Unlock quote tokens — allow changing FROM/TO pair' : 'Lock quote tokens — freeze FROM/TO pair, then set amounts & lock rule'}>
+                                        {r.tokens_locked ? '🪙🔒' : '🪙🔓'}
+                                      </button>
                                     </div>
 
-                                    {/* Row 3: Amount — spend FROM or receive TO */}
+                                    {/* Row 3: Amount — spend FROM, receive TO, or chain from prev rule */}
                                     <div className="sr-card-amount-row">
-                                      <select className="sr-amount-mode" value={amtMode}
+                                      <select className="sr-amount-mode"
+                                        value={r.amount_source === 'prev_output' ? 'prev_output' : amtMode}
                                         disabled={isLocked}
-                                        title="Spend = how much FROM token to use. Receive = how much TO token you want."
-                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_mode: e.target.value as 'spend' | 'receive' })}>
+                                        title="Spend = manual FROM amount. Receive = manual TO amount. ← Prev = use output from previous rule."
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val === 'prev_output') {
+                                            updateRule(activeStrategy.id, r.id, { amount_source: 'prev_output', amount_mode: 'spend' });
+                                          } else {
+                                            updateRule(activeStrategy.id, r.id, { amount_source: 'fixed', amount_mode: val as 'spend' | 'receive' });
+                                          }
+                                        }}>
                                         <option value="spend">Spend</option>
                                         <option value="receive">Receive</option>
+                                        {idx > 0 && <option value="prev_output">← Prev Output</option>}
                                       </select>
-                                      <input className="sr-amount" type="number" step="0.01" min="0"
-                                        placeholder="0.00"
-                                        value={r.amount_sol} disabled={isLocked}
-                                        title={amtMode === 'spend'
-                                          ? `Amount of ${fromTok?.symbol ?? 'FROM token'} to spend`
-                                          : `Amount of ${toTok?.symbol ?? 'TO token'} you want to receive`}
-                                        onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_sol: e.target.value })} />
-                                      <span className="sr-amount-denom">{amtTokenSym}</span>
+                                      {r.amount_source === 'prev_output' ? (
+                                        <>
+                                          <span className="sr-chain-label" title="This rule will spend whatever the previous rule produced">
+                                            ← Rule {idx} output → {toTok?.symbol ?? '???'}
+                                          </span>
+                                          {/* Warn if prev rule's output token doesn't match this rule's input token */}
+                                          {idx > 0 && (() => {
+                                            const prevRule = activeStrategy.rules[idx - 1];
+                                            if (prevRule && prevRule.swap_to && r.trade_token && prevRule.swap_to !== r.trade_token) {
+                                              const prevOut = findToken(prevRule.swap_to)?.symbol ?? '???';
+                                              return <span className="sr-chain-warn" title={`Previous rule outputs ${prevOut} but this rule spends ${fromTok?.symbol ?? '???'}`}>⚠ token mismatch</span>;
+                                            }
+                                            return null;
+                                          })()}
+                                        </>
+                                      ) : (
+                                        <>
+                                          <input className="sr-amount" type="number" step="0.01" min="0"
+                                            placeholder="0.00"
+                                            value={r.amount_sol} disabled={isLocked}
+                                            title={amtMode === 'spend'
+                                              ? `Amount of ${fromTok?.symbol ?? 'FROM token'} to spend`
+                                              : `Amount of ${toTok?.symbol ?? 'TO token'} you want to receive`}
+                                            onChange={(e) => updateRule(activeStrategy.id, r.id, { amount_sol: e.target.value })} />
+                                          <span className="sr-amount-denom">{amtTokenSym}</span>
+                                        </>
+                                      )}
                                     </div>
 
                                     {/* Swap summary line */}
@@ -815,10 +1044,15 @@ export default function AutopilotPanel({
                                       )}
                                       {fromTok && toTok && (
                                         <span className="sr-summary-pair">
-                                          {amtMode === 'spend'
-                                            ? `${r.amount_sol || '?'} ${fromTok.symbol} → ${toTok.symbol}`
-                                            : `${fromTok.symbol} → ${r.amount_sol || '?'} ${toTok.symbol}`}
+                                          {r.amount_source === 'prev_output'
+                                            ? `← Rule ${idx} output ${fromTok.symbol} → ${toTok.symbol}`
+                                            : amtMode === 'spend'
+                                              ? `${r.amount_sol || '?'} ${fromTok.symbol} → ${toTok.symbol}`
+                                              : `${fromTok.symbol} → ${r.amount_sol || '?'} ${toTok.symbol}`}
                                         </span>
+                                      )}
+                                      {r.amount_source === 'prev_output' && r.filled_output && fromTok && (
+                                        <span className="sr-chain-filled">✓ received: {r.filled_output}</span>
                                       )}
                                     </div>
                                   </>
@@ -1123,14 +1357,18 @@ export default function AutopilotPanel({
                             </div>
                           );
                         })}
+                        </div>{/* end firing-pin-cards */}
                       </div>
                       {!activeStrategy.locked && (
                         <div className="strategy-add-rule-bar">
+                          <button className="strategy-add-rule-btn chain" onClick={() => addChainSwap(activeStrategy.id)}>
+                            + Chain Swap
+                          </button>
                           <button className="strategy-add-rule-btn swap" onClick={() => addRule(activeStrategy.id, 'swap')}>
-                            + Insert Swap
+                            + Swap
                           </button>
                           <button className="strategy-add-rule-btn send" onClick={() => addRule(activeStrategy.id, 'send')}>
-                            + Insert Send
+                            + Send
                           </button>
                         </div>
                       )}
@@ -1146,18 +1384,22 @@ export default function AutopilotPanel({
                             const toTok = r.swap_to ? findToken(r.swap_to)?.symbol : null;
                             const watchTok = r.target_token ? findToken(r.target_token)?.symbol : null;
                             const isSend = r.action === 'send';
+                            const isChainRule = !!r.chain_group;
                             const dep = r.dependency ?? 'none';
                             const walletLabel = r.wallet_from === 'funding' ? 'Funding' : r.wallet_from === 'cold' ? 'Cold' : r.wallet_from === 'treasury' ? 'Treasury' : null;
                             const armed = r.enabled && r.locked;
                             const slipBps = r.slippage_bps || activeStrategy.config.slippage_bps;
-                            // Format amount: "$5.00" for USD, "0.05 SOL" for SOL, "100 JUP" for token
+                            // Format amount: "$5.00" for USD, "0.05 SOL" for SOL, "100 JUP" for token, or "← prev" for chained
                             const amtMode = r.amount_mode ?? 'spend';
                             const amtSym = amtMode === 'spend' ? (fromTok ?? '???') : (toTok ?? '???');
                             const amtVal = r.amount_sol || '0';
-                            const amtDisplay = fromTok === 'USDC' || fromTok === 'USDT'
-                              ? `$${parseFloat(amtVal).toFixed(2)}`
-                              : `${amtVal} ${amtSym}`;
-                            const modeLabel = amtMode === 'spend' ? 'spend' : 'receive';
+                            const isChained = r.amount_source === 'prev_output';
+                            const amtDisplay = isChained
+                              ? `← prev → ${toTok ?? '???'}`
+                              : fromTok === 'USDC' || fromTok === 'USDT'
+                                ? `$${parseFloat(amtVal).toFixed(2)}`
+                                : `${amtVal} ${amtSym}`;
+                            const modeLabel = isChained ? '' : amtMode === 'spend' ? 'spend' : 'receive';
                             // Trigger text: what we're WATCHING (target_token), not necessarily what we're swapping
                             const triggerText = r.trigger === 'immediate' ? 'IMMEDIATE'
                               : r.trigger === 'price_above' ? `${watchTok ?? '???'} ≥ $${parseFloat(r.value || '0').toFixed(2)}`
@@ -1172,7 +1414,14 @@ export default function AutopilotPanel({
                             const iasAfter = activeStrategy.inter_actions.filter((ia) => ia.after_rule_id === r.id && ia.enabled);
                             return (
                               <div key={r.id}>
-                                <div className={`rule-script-line ${r.status === 'confirmed' ? 'confirmed' : r.status === 'filled' ? 'filled' : ''} ${armed ? 'armed' : 'unarmed'}`}>
+                                {/* Chain group start marker */}
+                                {isChainRule && r.chain_leg === 'A' && (
+                                  <div className="rule-script-line chain-group-start">
+                                    <span className="script-chain-badge">⛓ CHAIN SWAP</span>
+                                  </div>
+                                )}
+                                <div className={`rule-script-line ${r.status === 'confirmed' ? 'confirmed' : r.status === 'filled' ? 'filled' : ''} ${armed ? 'armed' : 'unarmed'} ${isChainRule ? 'chain-member' : ''}`}>
+                                  <span className={`script-pin-dot ${r.status === 'confirmed' || r.status === 'filled' ? 'pin-green' : r.status === 'active' ? 'pin-amber' : dep !== 'none' ? 'pin-red' : 'pin-dim'}`} />
                                   <span className="script-step-num">{idx + 1}.</span>
                                   {armed ? <span className="script-armed-dot">●</span> : <span className="script-unarmed-dot">○</span>}
                                   {r.notify_user && <span className="script-notify" title="Notifications ON for this rule">🔔</span>}
@@ -1185,7 +1434,7 @@ export default function AutopilotPanel({
                                     </>
                                   ) : (
                                     <>
-                                      <span className="script-swap-label">SWAP</span>
+                                      <span className={isChainRule ? 'script-chain-label' : 'script-swap-label'}>{isChainRule ? `CHAIN ${r.chain_leg ?? ''}` : 'SWAP'}</span>
                                       <span className="script-amount">{modeLabel} {amtDisplay}</span>
                                       <span className="script-pair">{fromTok ?? '???'} → {toTok ?? '???'}</span>
                                     </>
@@ -1577,7 +1826,11 @@ export default function AutopilotPanel({
                     <button className="launchpad-confirm-cancel" onClick={() => setConfirmArm(null)}>Cancel</button>
                     <button className={`launchpad-confirm-ok ${confirmArm.action === 'arm' && !dryRun ? 'danger' : ''}`}
                       onClick={() => {
-                        updateStrategy(confirmArm.id, { armed: confirmArm.action === 'arm' });
+                        if (confirmArm.action === 'arm') {
+                          updateStrategy(confirmArm.id, { armed: true, locked_network: networkMode });
+                        } else {
+                          updateStrategy(confirmArm.id, { armed: false, locked_network: undefined });
+                        }
                         setConfirmArm(null);
                       }}>
                       {confirmArm.action === 'arm' ? (dryRun ? 'ARM (Dry Run)' : 'ARM — CONFIRM') : 'DISARM'}
@@ -1594,6 +1847,21 @@ export default function AutopilotPanel({
               const armedRules = s.rules.filter((r) => r.enabled && r.locked);
               const ready = armedRules.length > 0 && s.locked;
               const ladderActive = s.ladder_mode !== 'off' && s.ladder.length > 0;
+
+              // "Clear for Launch" checklist stages
+              const swapRules = enabledRules.filter((r) => r.action === 'swap');
+              const priceRules = enabledRules.filter((r) => r.trigger !== 'immediate');
+              const tokensLockedCount = swapRules.filter((r) => r.tokens_locked).length;
+              const triggersLockedCount = priceRules.filter((r) => r.target_locked).length;
+              const rulesLockedCount = enabledRules.filter((r) => r.locked).length;
+              const launchChecklist = [
+                { key: 'rules-on', label: 'Rules Enabled', pass: enabledRules.length > 0, info: `${enabledRules.length} / ${s.rules.length}` },
+                { key: 'tokens', label: 'Quote Tokens Locked', pass: swapRules.length === 0 || tokensLockedCount === swapRules.length, info: swapRules.length > 0 ? `${tokensLockedCount}/${swapRules.length}` : 'n/a' },
+                { key: 'triggers', label: 'Triggers Locked', pass: priceRules.length === 0 || triggersLockedCount === priceRules.length, info: priceRules.length > 0 ? `${triggersLockedCount}/${priceRules.length}` : 'n/a' },
+                { key: 'rules-lock', label: 'Rules Locked', pass: enabledRules.length > 0 && rulesLockedCount === enabledRules.length, info: `${rulesLockedCount}/${enabledRules.length}` },
+                { key: 'strat-lock', label: 'Strategy Locked', pass: s.locked, info: s.locked ? '🔒' : '🔓' },
+              ];
+              const allClear = launchChecklist.every((c) => c.pass);
 
               // Wallet balance warnings: check if armed rules' amounts exceed known balances
               const balanceWarnings: string[] = [];
@@ -1640,10 +1908,18 @@ export default function AutopilotPanel({
                       </span>
                     </div>
 
+                    {/* Network confirmation row */}
+                    <div className="launchpad-row">
+                      <span className="launchpad-label">Network</span>
+                      <span className={`launchpad-value ${s.armed && s.locked_network && s.locked_network !== networkMode ? 'risk-red' : ''}`}>
+                        {s.armed && s.locked_network
+                          ? `🔒 ${s.locked_network.toUpperCase()}${s.locked_network !== networkMode ? ' ⚠ MISMATCH' : ''}`
+                          : networkMode.toUpperCase()}
+                      </span>
+                    </div>
+
                     {/* Separator */}
                     <div className="launchpad-divider" />
-
-                    {/* Rules breakdown */}
                     <div className="launchpad-row">
                       <span className="launchpad-label">Mode</span>
                       <span className="launchpad-value">Sequential →</span>
@@ -1739,7 +2015,24 @@ export default function AutopilotPanel({
                     )}
                   </div>
                   <div className="launchpad-card-footer">
-                    {/* Balance warnings */}
+                    {/* "Clear for Launch" staged readiness checklist */}
+                    {!s.armed && (
+                      <div className={`launch-checklist ${allClear ? 'all-clear' : ''}`}>
+                        <div className="launch-checklist-title">{allClear ? '✓ CLEAR FOR LAUNCH' : 'LAUNCH CHECKLIST'}</div>
+                        <div className="launch-checklist-items">
+                          {launchChecklist.map((c) => (
+                            <div className={`launch-check-item ${c.pass ? 'pass' : 'fail'}`} key={c.key}>
+                              <span className="launch-check-icon">{c.pass ? '✅' : '⬜'}</span>
+                              <span className="launch-check-label">{c.label}</span>
+                              <span className="launch-check-info">{c.info}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="launch-checklist-bar">
+                          <div className="launch-checklist-fill" style={{ width: `${(launchChecklist.filter(c => c.pass).length / launchChecklist.length) * 100}%` }} />
+                        </div>
+                      </div>
+                    )}
                     {balanceWarnings.length > 0 && (
                       <div className="launchpad-warnings">
                         {balanceWarnings.map((w, wi) => (
@@ -1787,6 +2080,30 @@ export default function AutopilotPanel({
               Mode: <strong>{executionMode}</strong> ·
               {dryRun ? ' 🧪 Dry Run' : ' 🔴 LIVE TRADES'}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════ */}
+      {/* ── SIMULATOR VIEW ───────────────────── */}
+      {/* ════════════════════════════════════════ */}
+      {subView === 'simulator' && activeStrategy && (() => {
+        const tok = activeStrategy.token_mint ? findToken(activeStrategy.token_mint) : null;
+        const sym = tok?.symbol ?? 'TOKEN';
+        const livePrice = tok?.mint ? (prices[tok.mint]?.price ?? 0) : 0;
+        return (
+          <SequenceSimulator
+            strategy={activeStrategy}
+            currentPrice={livePrice}
+            tokenSymbol={sym}
+          />
+        );
+      })()}
+      {subView === 'simulator' && !activeStrategy && (
+        <div className="sim-panel">
+          <div className="sim-header">
+            <span className="sim-title">Sequence Simulator</span>
+            <span className="sim-subtitle">Select a strategy slot first</span>
           </div>
         </div>
       )}

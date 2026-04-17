@@ -117,7 +117,15 @@ export default function TerminalPage() {
     }
     return (process.env.NEXT_PUBLIC_NETWORK_MODE === 'mainnet' ? 'mainnet' : 'devnet');
   });
+  const [networkGuardMsg, setNetworkGuardMsg] = useState<string | null>(null);
   const toggleNetwork = useCallback(() => {
+    // Block network toggle if any strategy is armed — prevents killing live trades
+    const armedStrategies = liftedStrategies.filter((s) => s.armed && s.enabled);
+    if (armedStrategies.length > 0) {
+      setNetworkGuardMsg(`Cannot switch networks — ${armedStrategies.length} strategy(s) armed. Disarm all strategies first.`);
+      return;
+    }
+    setNetworkGuardMsg(null);
     setNetworkMode((prev) => {
       const next = prev === 'devnet' ? 'mainnet' : 'devnet';
       localStorage.setItem('kt-network-mode', next);
@@ -125,7 +133,14 @@ export default function TerminalPage() {
       window.dispatchEvent(new Event('kt-network-change'));
       return next;
     });
-  }, []);
+  }, [liftedStrategies]);
+
+  // Auto-clear network guard message
+  useEffect(() => {
+    if (!networkGuardMsg) return;
+    const t = setTimeout(() => setNetworkGuardMsg(null), 4000);
+    return () => clearTimeout(t);
+  }, [networkGuardMsg]);
 
   // Resizable bottom panel — smooth, throttled, iframe-safe, touch-enabled
   const [bottomHeight, setBottomHeight] = useState(() => {
@@ -559,6 +574,8 @@ export default function TerminalPage() {
                 wallet_to: r.wallet_to,
                 trade_token: r.trade_token,
                 swap_to: r.swap_to,
+                amount_source: r.amount_source ?? 'fixed',
+                filled_output: r.filled_output,
               })),
               addLog,
               addBotLog: (level, source, message) => {
@@ -578,6 +595,7 @@ export default function TerminalPage() {
                         status: (result.status === 'simulated' ? 'filled' : result.status === 'failed' ? r.status : result.status) as typeof r.status,
                         fired_at: Date.now(),
                         tx_signature: result.tx_signature ?? r.tx_signature,
+                        filled_output: result.quote?.outAmount ?? r.filled_output,
                       } : r
                     ),
                   };
@@ -811,15 +829,22 @@ export default function TerminalPage() {
         </div>
 
         <div className="header-status">
-          <button
-            className={`network-toggle ${networkMode}`}
-            onClick={toggleNetwork}
-            title={`Click to switch to ${networkMode === 'devnet' ? 'Mainnet' : 'Devnet'}`}
-          >
-            <span className={`network-toggle-dot ${networkMode}`} />
-            {networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}
-            <span className="network-toggle-arrow">⇄</span>
-          </button>
+          <div className="network-toggle-container">
+            <button
+              className={`network-toggle ${networkMode} ${liftedStrategies.some((s) => s.armed && s.enabled) ? 'guard-locked' : ''}`}
+              onClick={toggleNetwork}
+              title={liftedStrategies.some((s) => s.armed && s.enabled)
+                ? 'Network locked — armed strategies must be disarmed first'
+                : `Click to switch to ${networkMode === 'devnet' ? 'Mainnet' : 'Devnet'}`}
+            >
+              <span className={`network-toggle-dot ${networkMode}`} />
+              {networkMode === 'mainnet' ? 'MAINNET' : 'DEVNET'}
+              {liftedStrategies.some((s) => s.armed && s.enabled) ? <span className="network-toggle-lock">🔒</span> : <span className="network-toggle-arrow">⇄</span>}
+            </button>
+            {networkGuardMsg && (
+              <div className="network-guard-toast">{networkGuardMsg}</div>
+            )}
+          </div>
           {isLive && (
             <span className="status-label live-indicator">
               <span className="status-dot live-pulse" /> LIVE

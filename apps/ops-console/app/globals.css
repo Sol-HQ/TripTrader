@@ -2443,6 +2443,33 @@ body.is-resizing {
   letter-spacing: 0.3px;
 }
 
+/* ── Chain Label (← Prev Output) ── */
+.sr-chain-label {
+  flex: 1;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-amber);
+  background: rgba(255,183,77,0.08);
+  border: 1px dashed rgba(255,183,77,0.3);
+  border-radius: var(--radius-sm);
+  padding: 3px 8px;
+  letter-spacing: 0.3px;
+  font-family: var(--font-mono);
+}
+.sr-chain-filled {
+  font-size: 9px;
+  color: var(--accent-green);
+  font-family: var(--font-mono);
+}
+.sr-chain-warn {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--accent-amber);
+  background: rgba(255,183,77,0.12);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
 /* ── Swap Summary Line ── */
 .sr-swap-summary {
   display: flex;
@@ -2727,6 +2754,154 @@ body.is-resizing {
 }
 .sr-target-lock-btn:hover:not(:disabled) { opacity: 1; transform: scale(1.05); }
 .sr-target-lock-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ── Quote Token Lock Button (FROM/TO pair lock) ── */
+.sr-tokens-lock-btn {
+  font-size: 14px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  line-height: 1;
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+.sr-tokens-lock-btn.locked {
+  border-color: var(--accent-cyan);
+  background: rgba(0, 200, 255, 0.08);
+  box-shadow: 0 0 6px rgba(0, 200, 255, 0.3);
+}
+.sr-tokens-lock-btn:not(.locked) {
+  border-color: var(--neon-amber);
+  opacity: 0.7;
+}
+.sr-tokens-lock-btn:hover:not(:disabled) { opacity: 1; transform: scale(1.05); }
+.sr-tokens-lock-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ── Strategy Lock Error Message ── */
+.strategy-lock-error {
+  background: rgba(255, 80, 80, 0.1);
+  border: 1px solid rgba(255, 80, 80, 0.3);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--neon-red);
+  margin: 6px 0 0;
+  animation: lockErrorFade 0.3s ease-out;
+}
+@keyframes lockErrorFade {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Strategy Readiness Progress (inline below identity) ── */
+.strategy-readiness {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.strategy-readiness.all-clear {
+  border-color: var(--neon-green);
+  background: var(--neon-green-dim);
+}
+.readiness-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.strategy-readiness.all-clear .readiness-label { color: var(--neon-green); }
+.readiness-steps {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.readiness-step { transition: color 0.2s; }
+.readiness-step.done { color: var(--neon-green); }
+.readiness-step.pending { color: var(--neon-amber); opacity: 0.7; }
+
+/* ── Network Guard Toast ── */
+.network-toggle-container { position: relative; }
+.network-guard-toast {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  background: rgba(255, 50, 50, 0.95);
+  color: #fff;
+  font-size: 11px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  z-index: 100;
+  animation: lockErrorFade 0.25s ease-out;
+  pointer-events: none;
+}
+.network-toggle.guard-locked {
+  opacity: 0.6;
+  cursor: not-allowed;
+  position: relative;
+}
+.network-toggle-lock { margin-left: 4px; font-size: 12px; }
+
+/* ── Launchpad "Clear for Launch" Checklist ── */
+.launch-checklist {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.launch-checklist.all-clear {
+  border-color: var(--neon-green);
+  background: rgba(0, 255, 136, 0.04);
+}
+.launch-checklist-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.launch-checklist.all-clear .launch-checklist-title {
+  color: var(--neon-green);
+}
+.launch-checklist-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.launch-check-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.launch-check-item.pass { color: var(--neon-green); }
+.launch-check-item.fail { color: var(--text-dim); opacity: 0.7; }
+.launch-check-icon { font-size: 12px; flex-shrink: 0; }
+.launch-check-label { flex: 1; }
+.launch-check-info { font-family: var(--font-mono); font-size: 10px; opacity: 0.8; }
+.launch-checklist-bar {
+  margin-top: 6px;
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.launch-checklist-fill {
+  height: 100%;
+  background: var(--neon-green);
+  border-radius: 2px;
+  transition: width 0.4s ease;
+}
 
 /* ── Per-rule Notification Toggle ── */
 .sr-notify-btn {
@@ -6240,4 +6415,580 @@ body.is-resizing {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+/* ═══════════════════════════════════════════════════
+   SEQUENCE SIMULATOR
+   ═══════════════════════════════════════════════════ */
+
+.sim-panel {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sim-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sim-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary, #e0e0e0);
+}
+.sim-subtitle {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+}
+.sim-section {
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #2a2a4a);
+  border-radius: 8px;
+  padding: 10px;
+}
+.sim-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #b0b0c0);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Rule summary rows */
+.sim-rules-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sim-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: var(--bg-hover, #222244);
+}
+.sim-rule-row.disabled {
+  opacity: 0.4;
+}
+.sim-rule-num {
+  font-weight: 700;
+  color: var(--accent, #64ffda);
+  min-width: 24px;
+}
+.sim-rule-trigger {
+  color: var(--text-primary, #e0e0e0);
+}
+.sim-rule-action {
+  color: var(--text-secondary, #b0b0c0);
+  margin-left: auto;
+}
+.sim-rule-dep {
+  font-size: 10px;
+  color: var(--accent-yellow, #ffd54f);
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 213, 79, 0.1);
+}
+.sim-rule-off {
+  font-size: 10px;
+  color: var(--text-muted, #666);
+}
+
+/* Price scenario */
+.sim-start-price {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sim-start-price label {
+  font-size: 12px;
+  color: var(--text-secondary, #b0b0c0);
+}
+.sim-input {
+  background: var(--bg-input, #0f0f23);
+  border: 1px solid var(--border, #2a2a4a);
+  border-radius: 4px;
+  color: var(--text-primary, #e0e0e0);
+  padding: 4px 8px;
+  font-size: 12px;
+  width: 100px;
+}
+.sim-input-sm {
+  width: 56px;
+}
+.sim-select {
+  background: var(--bg-input, #0f0f23);
+  border: 1px solid var(--border, #2a2a4a);
+  border-radius: 4px;
+  color: var(--text-primary, #e0e0e0);
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.sim-use-live-btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--accent, #64ffda);
+  background: transparent;
+  color: var(--accent, #64ffda);
+  cursor: pointer;
+}
+.sim-use-live-btn:hover {
+  background: rgba(100, 255, 218, 0.1);
+}
+
+.sim-scenario-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sim-scenario-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.sim-step-num {
+  font-weight: 600;
+  color: var(--text-muted, #888);
+  min-width: 18px;
+}
+.sim-unit, .sim-word {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+}
+.sim-remove-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #666);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 4px;
+}
+.sim-remove-btn:hover {
+  color: #ff5555;
+}
+.sim-add-step-btn {
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px dashed var(--border, #2a2a4a);
+  background: transparent;
+  color: var(--text-muted, #888);
+  cursor: pointer;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.sim-add-step-btn:hover {
+  border-color: var(--accent, #64ffda);
+  color: var(--accent, #64ffda);
+}
+
+/* Price preview */
+.sim-price-preview {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sim-preview-label {
+  color: var(--text-secondary, #b0b0c0);
+}
+.sim-preview-range {
+  color: var(--text-muted, #666);
+}
+
+/* Run button */
+.sim-run-btn {
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent, #64ffda);
+  color: #0a0a1a;
+  transition: background 0.15s;
+}
+.sim-run-btn:hover:not(:disabled) {
+  background: #4fd1c5;
+}
+.sim-run-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.sim-run-btn.running {
+  background: var(--accent-yellow, #ffd54f);
+}
+
+/* Results */
+.sim-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sim-results-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.sim-results-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary, #e0e0e0);
+}
+.sim-results-summary {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+}
+
+/* Final statuses */
+.sim-final-statuses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sim-final-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #2a2a4a);
+}
+.sim-final-row.sim-status-filled {
+  border-color: #4caf50;
+  background: rgba(76, 175, 80, 0.08);
+}
+.sim-final-row.sim-status-skipped {
+  border-color: #ff9800;
+  background: rgba(255, 152, 0, 0.08);
+}
+.sim-final-label {
+  color: var(--text-primary, #e0e0e0);
+}
+.sim-final-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.sim-final-badge.filled {
+  background: rgba(76, 175, 80, 0.2);
+  color: #66bb6a;
+}
+.sim-final-badge.skipped {
+  background: rgba(255, 152, 0, 0.2);
+  color: #ffa726;
+}
+.sim-final-badge.pending {
+  background: rgba(158, 158, 158, 0.15);
+  color: #9e9e9e;
+}
+
+/* Timeline */
+.sim-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sim-timeline-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #b0b0c0);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.sim-tick-group {
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #2a2a4a);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.sim-tick-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border, #2a2a4a);
+}
+.sim-tick-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary, #b0b0c0);
+}
+.sim-tick-price {
+  font-size: 11px;
+  font-family: monospace;
+  color: var(--text-primary, #e0e0e0);
+}
+.sim-event {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 11px;
+}
+.sim-event-rule {
+  font-weight: 600;
+  color: var(--text-secondary, #b0b0c0);
+  min-width: 52px;
+}
+.sim-event-status {
+  min-width: 16px;
+  text-align: center;
+}
+.sim-event-reason {
+  color: var(--text-muted, #999);
+}
+.sim-event.sim-event-filled .sim-event-reason {
+  color: #66bb6a;
+  font-weight: 600;
+}
+.sim-event.sim-event-blocked .sim-event-reason {
+  color: #ffa726;
+}
+.sim-event.sim-event-skipped .sim-event-reason {
+  color: #ff7043;
+}
+
+/* ═══════════════════════════════════════════════════ */
+/* ── Firing Pin Rail + Chain Swap Grouping ───────── */
+/* ═══════════════════════════════════════════════════ */
+
+/* Container: rule list becomes a 2-column layout (rail | cards) */
+.firing-pin-container {
+  display: flex;
+  gap: 0;
+  position: relative;
+}
+
+/* Left rail — vertical column of colored dots */
+.firing-pin-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 20px;
+  min-width: 20px;
+  padding-top: 2px;
+  position: relative;
+}
+
+/* Vertical line running through the rail */
+.firing-pin-rail::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--border);
+  z-index: 0;
+}
+
+/* Each dot in the rail */
+.firing-pin-dot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Each dot should align vertically with its corresponding card */
+  margin-bottom: 2px;
+  min-height: 48px; /* approximate card height — will flex with CSS */
+  flex: 1;
+  z-index: 1;
+}
+
+.pin-light {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  transition: all 0.25s;
+  z-index: 2;
+}
+
+/* Pin colors */
+.firing-pin-dot.pin-green .pin-light {
+  background: var(--neon-green);
+  box-shadow: 0 0 6px var(--neon-green), 0 0 12px rgba(0,255,136,0.3);
+  border-color: var(--neon-green);
+}
+.firing-pin-dot.pin-amber .pin-light {
+  background: var(--neon-amber, #ffb74d);
+  box-shadow: 0 0 6px var(--neon-amber, #ffb74d), 0 0 12px rgba(255,183,77,0.3);
+  border-color: var(--neon-amber, #ffb74d);
+  animation: neon-pulse-amber 1.5s ease-in-out infinite;
+}
+.firing-pin-dot.pin-red .pin-light {
+  background: var(--neon-red, #ff5252);
+  box-shadow: 0 0 6px var(--neon-red, #ff5252), 0 0 12px rgba(255,82,82,0.25);
+  border-color: var(--neon-red, #ff5252);
+}
+.firing-pin-dot.pin-dim .pin-light {
+  background: var(--text-dim, #555);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+/* Chain bracket — vertical connector between chain-start and chain-end */
+.chain-bracket-line {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  bottom: -100%;
+  width: 3px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, var(--accent-amber) 0%, var(--accent-amber) 100%);
+  border-radius: 2px;
+  z-index: 1;
+  opacity: 0.6;
+}
+
+/* Dependency connector — thin line from this dot up to the one above */
+.dep-connector-line {
+  position: absolute;
+  left: 50%;
+  bottom: 50%;
+  top: -50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--neon-red, #ff5252);
+  opacity: 0.35;
+  z-index: 0;
+}
+
+/* Cards column */
+.firing-pin-cards {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Chain Swap Group Visual ─────────────────────── */
+
+/* Wrapper for chain-grouped rule cards */
+.chain-group-wrapper {
+  position: relative;
+}
+
+/* Chain group header — sits above the paired cards */
+.chain-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  margin-bottom: 1px;
+}
+.chain-group-badge {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--accent-amber);
+  background: rgba(255,183,77,0.12);
+  padding: 1px 7px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.chain-group-id {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+}
+
+/* Chain card visual — amber left border bracket */
+.strategy-rule-card.chain-card {
+  border-left: 3px solid var(--accent-amber) !important;
+  margin-left: 0;
+}
+.strategy-rule-card.chain-card.chain-leg-A {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.strategy-rule-card.chain-card.chain-leg-B {
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  margin-top: 0;
+  border-top: 1px dashed rgba(255,183,77,0.3);
+}
+
+/* Chain action badge */
+.sr-action-badge.chain {
+  color: var(--accent-amber);
+  background: rgba(255,183,77,0.12);
+  font-weight: 700;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+/* Chain add button */
+.strategy-add-rule-btn.chain:hover {
+  color: var(--accent-amber);
+  border-color: var(--accent-amber);
+  background: rgba(255,183,77,0.08);
+}
+
+/* ── Firing Chain Summary — pin dots + chain labels ── */
+.script-pin-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+  transition: all 0.2s;
+}
+.script-pin-dot.pin-green {
+  background: var(--neon-green);
+  box-shadow: 0 0 4px var(--neon-green);
+}
+.script-pin-dot.pin-amber {
+  background: var(--neon-amber, #ffb74d);
+  box-shadow: 0 0 4px var(--neon-amber, #ffb74d);
+  animation: neon-pulse-amber 1.5s ease-in-out infinite;
+}
+.script-pin-dot.pin-red {
+  background: var(--neon-red, #ff5252);
+  box-shadow: 0 0 4px var(--neon-red, #ff5252);
+}
+.script-pin-dot.pin-dim {
+  background: var(--text-dim, #555);
+  box-shadow: none;
+}
+
+/* Chain label in script preview */
+.script-chain-label {
+  color: var(--accent-amber);
+  font-weight: 700;
+  margin-right: 4px;
+}
+.script-chain-badge {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--accent-amber);
+  background: rgba(255,183,77,0.1);
+  padding: 1px 5px;
+  border-radius: 3px;
+  margin-right: 4px;
+}
+
+/* Chain group start marker in script */
+.rule-script-line.chain-group-start {
+  padding: 1px 0;
+  border-top: 1px dashed rgba(255,183,77,0.25);
+  margin-top: 4px;
+}
+.rule-script-line.chain-member {
+  padding-left: 6px;
+  border-left: 2px solid rgba(255,183,77,0.3);
 }

@@ -2,7 +2,7 @@
 
 import { showToast } from '@/lib/toast';
 import { authHeaders } from '@/lib/auth-headers';
-import { SOL_MINT } from '@/lib/tokens';
+import { SOL_MINT, findToken } from '@/lib/tokens';
 
 /**
  * Client-side rule evaluator — "Alert-wake" pattern.
@@ -399,6 +399,8 @@ export interface StrategyRuleEval {
   wallet_to?: string;    // destination address for SEND
   trade_token?: string;  // mint address to swap from
   swap_to?: string;      // mint address to swap to
+  amount_source?: 'fixed' | 'prev_output'; // prev_output = use outAmount from previous filled rule
+  filled_output?: string; // outAmount from a filled trade (smallest units) — for chaining
 }
 
 export interface RuleFilledResult {
@@ -506,8 +508,30 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
 
     if (!triggered) continue;
 
-    const amount = parseFloat(rule.amount_sol) || 0.01;
-    const fullDetail = `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amount} SOL — ${detail}`;
+    // ── Resolve amount — fixed (manual entry) or chained from previous rule's output ──
+    let amount: number;
+    let chainedLamports: string | undefined;
+
+    if (rule.amount_source === 'prev_output') {
+      // Find the most recent filled rule above this one that has a filled_output
+      const prevFilled = ctx.rules.slice(0, i).reverse().find(r =>
+        (r.status === 'filled' || r.status === 'confirmed') && r.filled_output
+      );
+      if (!prevFilled?.filled_output) {
+        ctx.addBotLog('error', 'strategy', `Rule #${i + 1}: ← Prev Output — no filled output from previous rule, skipping`);
+        continue;
+      }
+      chainedLamports = prevFilled.filled_output;
+      // Use correct decimals for the input token (rule.trade_token should match prev rule's output token)
+      const inputDecimals = findToken(rule.trade_token ?? '')?.decimals ?? 9;
+      amount = parseInt(chainedLamports) / (10 ** inputDecimals);
+    } else {
+      amount = parseFloat(rule.amount_sol) || 0.01;
+    }
+
+    const inputSym = findToken(rule.trade_token ?? '')?.symbol ?? 'tokens';
+    const amountLabel = chainedLamports ? `← prev output (${amount.toFixed(4)} ${inputSym})` : `${amount} SOL`;
+    const fullDetail = `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amountLabel} — ${detail}`;
 
     ctx.addLog('strategy', fullDetail);
     ctx.addBotLog('trade', 'strategy', `${ctx.dryRun ? '[PAPER] ' : ''}${fullDetail}`);
@@ -519,7 +543,7 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
       if (ctx.seqMode === 'sequential') break;
       continue;
     }
-    fireStrategyRuleTrade(rule, amount, ctx, i);
+    fireStrategyRuleTrade(rule, amount, ctx, i, chainedLamports);
 
     // In sequential mode, only fire one rule per tick
     if (ctx.seqMode === 'sequential') break;
@@ -581,9 +605,9 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
   }
 }
 
-async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number) {
-  // Enforce max_trade_sol safety cap
-  if (ctx.maxTradeSol && ctx.maxTradeSol > 0 && amount > ctx.maxTradeSol) {
+async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx: StrategyRuleEvalContext, idx: number, chainedLamports?: string) {
+  // Enforce max_trade_sol safety cap (skip for chained amounts — user explicitly configured the chain)
+  if (!chainedLamports && ctx.maxTradeSol && ctx.maxTradeSol > 0 && amount > ctx.maxTradeSol) {
     ctx.addBotLog('warn', 'strategy', `Rule #${idx + 1} clamped: ${amount.toFixed(4)} SOL → ${ctx.maxTradeSol} SOL (max_trade_sol limit)`);
     amount = ctx.maxTradeSol;
   }
@@ -622,7 +646,8 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
   }
 
   try {
-    const amountLamports = String(Math.floor(amount * 1e9));
+    // Use chained lamports directly if available (prev_output), otherwise convert from SOL float
+    const amountLamports = chainedLamports ?? String(Math.floor(amount * 1e9));
     const side = rule.action === 'swap' ? 'buy' : rule.action;
     // Resolve input/output mints from rule fields if available, fallback to strategy-level token
     const inputMint = rule.trade_token || (side === 'buy' ? SOL_MINT : ctx.tokenMint);

@@ -4,7 +4,6 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
 import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { SOL_MINT } from '@/lib/tokens';
-import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 
 /**
  * POST /api/trade/execute
