@@ -12,6 +12,8 @@ import ToastContainer from '@/components/ToastContainer';
 import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
+import ChartAnnotations from '@/components/ChartAnnotations';
+import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
 import { authHeaders } from '@/lib/auth-headers';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
@@ -996,11 +998,15 @@ export default function TerminalPage() {
           ))}
           <div className="tf-separator" />
           <span className="tf-token-label">{activeToken.symbol} / USD</span>
+          <div className="tf-separator" />
+          <StickyNotesSpawner />
         </div>
         <div className="chart-wrapper">
           <EmbedChart mint={activeMint} timeframe={timeframe} provider={chartProvider} />
+          <ChartAnnotations mint={activeMint} />
         </div>
       </div>
+      <StickyNotesHost />
 
       {/* ── Sidebar ─────────────────────────────── */}
       <div className="terminal-sidebar">
