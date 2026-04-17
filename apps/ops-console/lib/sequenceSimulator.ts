@@ -215,19 +215,34 @@ export function simulateSequence(
 
 /**
  * Generate a simple price scenario from parameters.
+ * Each movement's `pct` is either a percentage (default) or a raw dollar
+ * delta, controlled by `unit`. Percent is compounded from the prior segment's
+ * endpoint (so "down 20% then up 9%" = $100 → $80 → $87.20, NOT $80 → $89).
+ * Dollar is absolute (so "down $20 then up $9" = $100 → $80 → $89).
  */
 export function generatePriceTicks(
   startPrice: number,
-  movements: { direction: 'up' | 'down' | 'flat'; pct: number; ticks: number }[],
+  movements: { direction: 'up' | 'down' | 'flat'; pct: number; ticks: number; unit?: 'percent' | 'dollar' }[],
 ): number[] {
   const prices: number[] = [startPrice];
   let current = startPrice;
   for (const m of movements) {
-    const target = m.direction === 'up'
-      ? current * (1 + m.pct / 100)
-      : m.direction === 'down'
-        ? current * (1 - m.pct / 100)
-        : current;
+    const unit = m.unit ?? 'percent';
+    let target: number;
+    if (unit === 'dollar') {
+      target = m.direction === 'up'
+        ? current + m.pct
+        : m.direction === 'down'
+          ? current - m.pct
+          : current;
+    } else {
+      target = m.direction === 'up'
+        ? current * (1 + m.pct / 100)
+        : m.direction === 'down'
+          ? current * (1 - m.pct / 100)
+          : current;
+    }
+    if (target < 0.0001) target = 0.0001; // clamp so we don't go negative in dollar mode
     const step = (target - current) / m.ticks;
     for (let i = 0; i < m.ticks; i++) {
       current += step;

@@ -16,12 +16,13 @@ interface ScenarioStep {
   direction: 'up' | 'down' | 'flat';
   pct: number;
   ticks: number;
+  unit: 'percent' | 'dollar'; // percent = compound % from prior endpoint; dollar = absolute $ delta
 }
 
 const DEFAULT_SCENARIO: ScenarioStep[] = [
-  { direction: 'down', pct: 5, ticks: 3 },
-  { direction: 'up', pct: 8, ticks: 4 },
-  { direction: 'down', pct: 3, ticks: 2 },
+  { direction: 'down', pct: 5, ticks: 3, unit: 'percent' },
+  { direction: 'up', pct: 8, ticks: 4, unit: 'percent' },
+  { direction: 'down', pct: 3, ticks: 2, unit: 'percent' },
 ];
 
 export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol }: Props) {
@@ -56,7 +57,7 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   }, []);
 
   const addStep = useCallback(() => {
-    setScenario(s => [...s, { direction: 'down', pct: 5, ticks: 3 }]);
+    setScenario(s => [...s, { direction: 'down', pct: 5, ticks: 3, unit: 'percent' }]);
   }, []);
 
   const removeStep = useCallback((idx: number) => {
@@ -64,7 +65,12 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   }, []);
 
   const updateStep = useCallback((idx: number, field: keyof ScenarioStep, val: string | number) => {
-    setScenario(s => s.map((step, i) => i === idx ? { ...step, [field]: field === 'direction' ? val : Number(val) } : step));
+    setScenario(s => s.map((step, i) => {
+      if (i !== idx) return step;
+      // 'direction' and 'unit' are string enums; everything else is numeric.
+      const coerced = (field === 'direction' || field === 'unit') ? val : Number(val);
+      return { ...step, [field]: coerced };
+    }));
   }, []);
 
   // Derive the price thresholds that matter across all enabled rules, so we
@@ -91,23 +97,28 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
 
   // Auto-fit: build a scenario that starts at current price, moves DOWN past
   // the lowest 'price_below' threshold, back UP past the highest 'price_above'
-  // threshold, then settles back. This is what the user means by "actually
-  // test the rules" — the scenario should cross every threshold in order.
+  // Auto-fit: build a scenario that guarantees every rule threshold gets
+  // crossed. Emits DOLLAR units because that's the unambiguous math for
+  // prices — "go down $20 from $100 to $80" is exactly what a user sees
+  // reading their rule thresholds. No compound-percent confusion.
   const autoFit = useCallback(() => {
     if (ruleThresholds.length === 0) return;
     const below = ruleThresholds.filter((p) => p.kind === 'below').map((p) => p.price);
     const above = ruleThresholds.filter((p) => p.kind === 'above').map((p) => p.price);
-    const lowTarget = below.length > 0 ? Math.min(...below) * 0.98 : startPrice * 0.9;
-    const highTarget = above.length > 0 ? Math.max(...above) * 1.02 : startPrice * 1.1;
     const base = currentPrice > 0 ? currentPrice : startPrice;
+    const lowTarget = below.length > 0 ? Math.min(...below) - 1 : base * 0.9;   // dip $1 past the lowest below-threshold
+    const highTarget = above.length > 0 ? Math.max(...above) + 1 : base * 1.1;  // peak $1 past the highest above-threshold
     setStartPrice(base);
-    const down1 = Math.max(1, ((base - lowTarget) / base) * 100);
-    const up1 = Math.max(1, ((highTarget - lowTarget) / lowTarget) * 100);
-    const down2 = Math.max(1, ((highTarget - base) / highTarget) * 100);
+    // Segment 1: down from base to lowTarget
+    const down1 = Math.max(0.01, base - lowTarget);
+    // Segment 2: up from lowTarget to highTarget
+    const up1 = Math.max(0.01, highTarget - lowTarget);
+    // Segment 3: settle back to base
+    const down2 = Math.max(0.01, highTarget - base);
     setScenario([
-      { direction: 'down', pct: Number(down1.toFixed(2)), ticks: 4 },
-      { direction: 'up', pct: Number(up1.toFixed(2)), ticks: 4 },
-      { direction: 'down', pct: Number(down2.toFixed(2)), ticks: 2 },
+      { direction: 'down', pct: Number(down1.toFixed(2)), ticks: 4, unit: 'dollar' },
+      { direction: 'up', pct: Number(up1.toFixed(2)), ticks: 4, unit: 'dollar' },
+      { direction: 'down', pct: Number(down2.toFixed(2)), ticks: 2, unit: 'dollar' },
     ]);
   }, [ruleThresholds, currentPrice, startPrice]);
 
@@ -138,13 +149,24 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     const pts: { label: string; price: number }[] = [{ label: 'start', price: startPrice }];
     let cur = startPrice;
     for (const m of scenario) {
-      const target = m.direction === 'up'
-        ? cur * (1 + m.pct / 100)
-        : m.direction === 'down'
-          ? cur * (1 - m.pct / 100)
-          : cur;
+      let target: number;
+      if (m.unit === 'dollar') {
+        target = m.direction === 'up'
+          ? cur + m.pct
+          : m.direction === 'down'
+            ? cur - m.pct
+            : cur;
+      } else {
+        target = m.direction === 'up'
+          ? cur * (1 + m.pct / 100)
+          : m.direction === 'down'
+            ? cur * (1 - m.pct / 100)
+            : cur;
+      }
+      if (target < 0.0001) target = 0.0001;
       const arrow = m.direction === 'up' ? '↑' : m.direction === 'down' ? '↓' : '→';
-      pts.push({ label: `${arrow}${m.pct}%/${m.ticks}t`, price: Number(target.toFixed(4)) });
+      const unitLabel = m.unit === 'dollar' ? `$${m.pct}` : `${m.pct}%`;
+      pts.push({ label: `${arrow}${unitLabel}/${m.ticks}t`, price: Number(target.toFixed(4)) });
       cur = target;
     }
     return pts;
@@ -491,11 +513,19 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
                 value={step.pct}
                 onChange={(e) => updateStep(i, 'pct', e.target.value)}
                 min={0}
-                max={100}
                 step={0.5}
-                title="Percentage change"
+                title={step.unit === 'dollar' ? 'Dollar change (absolute)' : 'Percentage change (compounds from prior endpoint)'}
               />
-              <span className="sim-unit">%</span>
+              {/* Unit toggle: % (compound) vs $ (absolute). User called out that */}
+              {/* "down 20 over 3 ticks" was ambiguous — now explicit per-step. */}
+              <button
+                type="button"
+                className={`sim-unit-toggle ${step.unit}`}
+                onClick={() => updateStep(i, 'unit', step.unit === 'dollar' ? 'percent' : 'dollar')}
+                title={step.unit === 'dollar'
+                  ? 'Currently: dollars ($). Click to switch to percent (%). Dollar = absolute; 100 down $20 = $80.'
+                  : 'Currently: percent (%). Click to switch to dollars ($). Percent compounds from prior endpoint; 100 down 20% then up 9% = $80 then $87.20.'}
+              >{step.unit === 'dollar' ? '$' : '%'}</button>
               <span className="sim-word">over</span>
               <input
                 type="number"

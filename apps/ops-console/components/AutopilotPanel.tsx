@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
+import { resolveRuleUnits } from '@/lib/ruleLabels';
 import { solscanTx } from '@/lib/solscan';
 import { showToast } from '@/lib/toast';
 import type { SettingsData } from '@/components/SettingsPanel';
@@ -755,15 +756,28 @@ export default function AutopilotPanel({
     ));
   }, []);
 
-  // Status
+  // Status — reflects ACTUAL operational state, not just the global
+  // execution_mode setting (which was misleading: it said "OBSERVING" even
+  // when the user had paper trading running with notifications enabled).
+  // Source of truth: (a) any armed+locked strategies? (b) any rules in those
+  // strategies set to notify? (c) is dry_run on?
+  const armedLockedStrategies = strategies.filter(
+    (s) => s.armed && s.enabled && s.rules.some((r) => r.enabled && r.locked),
+  );
+  const anyNotifyingRule = armedLockedStrategies.some((s) =>
+    s.rules.some((r) => r.enabled && r.locked && r.notify_user),
+  );
   const statusLabel =
-    executionMode === 'autopilot' && !dryRun ? 'AUTOPILOT LIVE' :
+    executionMode === 'autopilot' && !dryRun ? 'AUTOPILOT · LIVE' :
     executionMode === 'autopilot' && dryRun ? 'AUTOPILOT · PAPER' :
-    executionMode === 'alert' ? 'NOTIFY ONLY' : 'OBSERVING';
+    armedLockedStrategies.length > 0 && anyNotifyingRule ? `NOTIFYING (${armedLockedStrategies.length} armed)` :
+    armedLockedStrategies.length > 0 ? `ARMED (${armedLockedStrategies.length}, silent)` :
+    'IDLE';
   const statusClass =
     executionMode === 'autopilot' && !dryRun ? 'active' :
     executionMode === 'autopilot' && dryRun ? 'paused' :
-    executionMode === 'alert' ? 'paused' : 'off';
+    armedLockedStrategies.length > 0 ? 'paused' :
+    'off';
 
   const errorCount = botLogs.filter((e) => e.level === 'error').length;
   const tradeCount = botLogs.filter((e) => e.level === 'trade').length;
@@ -2199,7 +2213,7 @@ export default function AutopilotPanel({
                             <div className="launchpad-rule-line" key={r.id}>
                               <span className="launchpad-rule-num">{idx + 1}.</span>
                               <span className={`launchpad-rule-action ${r.action}`}>{r.action.toUpperCase()}</span>
-                              {triggerText} → {r.amount_sol} {r.denomination ?? s.denomination ?? 'SOL'}
+                              {triggerText} → {r.amount_sol} {resolveRuleUnits(r).unit}
                             </div>
                           );
                         })}

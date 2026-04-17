@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react';
 import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
 import { authHeaders } from '@/lib/auth-headers';
 import type { StrategySlot, StrategyRule } from '@/components/AutopilotPanel';
+import { resolveRuleUnits } from '@/lib/ruleLabels';
 import { TRIGGER_OPTIONS, type Rule } from '@/types/trading';
 
 interface Props {
@@ -195,7 +196,7 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
                       </span>
                       <span className="sr-arrow">→</span>
                       <span className={`armed-rule-action ${r.action}`}>{r.action.toUpperCase()}</span>
-                      <span className="armed-rule-amount">{r.amount_sol} SOL</span>
+                      <span className="armed-rule-amount">{r.amount_sol} {resolveRuleUnits(r).unit}</span>
                       {r.fired_at && <span className="armed-rule-time">{new Date(r.fired_at).toLocaleTimeString()}</span>}
                     </div>
                   ))}
