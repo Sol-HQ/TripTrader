@@ -30,6 +30,10 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   const [result, setResult] = useState<SimResult | null>(null);
   const [running, setRunning] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  // Link-amounts mode: when ON, rule N's input is computed from rule N-1's
+  // expected output at its trigger price, so a user can see what a perfect
+  // roundtrip would look like without editing their actual rule config.
+  const [linkAmounts, setLinkAmounts] = useState<boolean>(false);
 
   // Resolve the actual FROM/TO token symbols for a rule so the simulator
   // reflects exactly what the strategy will trade — not a hardcoded "SOL".
@@ -51,21 +55,6 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     };
   }, []);
 
-  // Convert strategy rules → SimRules
-  const simRules: SimRule[] = useMemo(() =>
-    strategy.rules.map((r, i) => ({
-      id: r.id,
-      index: i,
-      trigger: r.trigger,
-      action: r.action,
-      value: r.value,
-      amount_sol: r.amount_sol,
-      enabled: r.enabled,
-      dependency: r.dependency,
-      label: resolveRuleLabel(r, i).summary,
-    })),
-  [strategy.rules, resolveRuleLabel]);
-
   const addStep = useCallback(() => {
     setScenario(s => [...s, { direction: 'down', pct: 5, ticks: 3 }]);
   }, []);
@@ -77,14 +66,6 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   const updateStep = useCallback((idx: number, field: keyof ScenarioStep, val: string | number) => {
     setScenario(s => s.map((step, i) => i === idx ? { ...step, [field]: field === 'direction' ? val : Number(val) } : step));
   }, []);
-
-  const runSim = useCallback(() => {
-    setRunning(true);
-    const ticks = generatePriceTicks(startPrice, scenario);
-    const res = simulateSequence(simRules, ticks, strategy.seq_mode === 'parallel' ? 'parallel' : 'sequential');
-    setResult(res);
-    setRunning(false);
-  }, [simRules, startPrice, scenario, strategy.seq_mode]);
 
   // Derive the price thresholds that matter across all enabled rules, so we
   // can both (a) auto-fit a scenario that actually exercises them, and
@@ -176,10 +157,14 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   // produced 0.2 SOL — these numbers should stay connected".
   interface InventoryCheck {
     ruleIndex: number;
-    issue: 'none' | 'mismatch' | 'insufficient' | 'no_price';
+    issue: 'none' | 'mismatch' | 'insufficient' | 'no_price' | 'roundtrip_ok';
     message: string;
     expected?: string;
     configured?: string;
+    // For link-amounts mode: the suggested amount that would make this a true
+    // roundtrip (rule N-1 produced X of token T, this rule should spend X of T).
+    suggestedAmount?: string;
+    suggestedUnit?: string;
   }
   const inventoryChecks = useMemo<InventoryCheck[]>(() => {
     const checks: InventoryCheck[] = [];
@@ -218,10 +203,22 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
       }
       // Compare to prior inventory of this rule's FROM token.
       const priorFromBal = balances.get(fromSym) ?? 0;
+      // Detect roundtrip intent: rule i's FROM is the same as rule i-1's TO
+      // AND rule i's TO is the same as rule i-1's FROM (A→B then B→A).
+      const prevRule = i > 0 ? strategy.rules[i - 1] : null;
+      const prevFromTok = prevRule?.trade_token ? findToken(prevRule.trade_token) : null;
+      const prevToTok = prevRule?.swap_to ? findToken(prevRule.swap_to) : null;
+      const prevFromSym = prevFromTok?.symbol ?? '?';
+      const prevToSym = prevToTok?.symbol ?? '?';
+      const isRoundtrip = !!prevRule && prevRule.action === 'swap' && fromSym === prevToSym && toSym === prevFromSym;
       if (i > 0 && priorFromBal > 0) {
         // This is the ratio between what rule i-1 produced of this token vs what rule i spends.
         const effectiveSpend = r.amount_mode === 'spend' ? cfgAmt : (toIsStable ? cfgAmt / fillPrice : cfgAmt * fillPrice);
         const ratio = effectiveSpend / priorFromBal;
+        // Suggested amount for true roundtrip: spend ALL of priorFromBal.
+        const suggestedSpend = priorFromBal;
+        const suggestedAmount = r.amount_mode === 'spend' ? suggestedSpend.toFixed(6) : (toIsStable ? (suggestedSpend * fillPrice).toFixed(4) : (suggestedSpend / fillPrice).toFixed(6));
+        const suggestedUnit = r.amount_mode === 'spend' ? fromSym : toSym;
         if (ratio > 1.05) {
           checks.push({
             ruleIndex: i,
@@ -229,14 +226,28 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
             message: `Rule #${i + 1} spends ${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}, but prior rules only produced ~${priorFromBal.toFixed(4)} ${fromSym} at these prices. Increase rule #${i} size or lower rule #${i + 1}.`,
             expected: `≤ ${priorFromBal.toFixed(4)} ${fromSym}`,
             configured: `${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}`,
+            suggestedAmount, suggestedUnit,
           });
         } else if (ratio < 0.5) {
+          // Roundtrip-aware wording: if the user obviously meant a roundtrip
+          // (A→B then B→A), say so and show the exact amount that would chain.
+          const baseMsg = isRoundtrip
+            ? `Roundtrip intent detected (${prevFromSym}→${prevToSym}→${prevFromSym}) but rule #${i + 1} spends only ${(ratio * 100).toFixed(0)}% of the ${priorFromBal.toFixed(4)} ${fromSym} that rule #${i} produced. For a full roundtrip, set rule #${i + 1} amount to ${suggestedAmount} ${suggestedUnit}.`
+            : `Rule #${i + 1} only re-routes ${(ratio * 100).toFixed(0)}% of what rule #${i} produced (${priorFromBal.toFixed(4)} ${fromSym} available). Keep amounts connected if this is a full roundtrip.`;
           checks.push({
             ruleIndex: i,
             issue: 'mismatch',
-            message: `Rule #${i + 1} only re-routes ${(ratio * 100).toFixed(0)}% of what rule #${i} produced (${priorFromBal.toFixed(4)} ${fromSym} available). Keep amounts connected if this is a full roundtrip.`,
+            message: baseMsg,
             expected: `≈ ${priorFromBal.toFixed(4)} ${fromSym}`,
             configured: `${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}`,
+            suggestedAmount, suggestedUnit,
+          });
+        } else if (isRoundtrip) {
+          // Amounts line up AND it's a roundtrip — explicitly say so (positive signal).
+          checks.push({
+            ruleIndex: i,
+            issue: 'roundtrip_ok',
+            message: `Roundtrip chain OK: rule #${i} produces ~${priorFromBal.toFixed(4)} ${fromSym}, rule #${i + 1} consumes ${effectiveSpend.toFixed(4)} ${fromSym} (${(ratio * 100).toFixed(0)}%).`,
           });
         } else {
           checks.push({ ruleIndex: i, issue: 'none', message: '' });
@@ -252,6 +263,43 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     return checks;
   }, [strategy.rules]);
 
+  // Convert strategy rules → SimRules. When linkAmounts is ON and a rule has a
+  // roundtrip suggestion from inventoryChecks, we use the suggested amount in
+  // the displayed label so the timeline reflects "what would a perfect
+  // roundtrip look like?" — the actual rule config in Supabase is UNTOUCHED.
+  const simRules: SimRule[] = useMemo(() =>
+    strategy.rules.map((r, i) => {
+      const info = resolveRuleLabel(r, i);
+      const check = inventoryChecks[i];
+      const useLinked = linkAmounts && check?.suggestedAmount && check?.suggestedUnit && (check.issue === 'mismatch' || check.issue === 'insufficient');
+      const effAmt = useLinked ? check!.suggestedAmount! : r.amount_sol;
+      const effUnit = useLinked ? check!.suggestedUnit! : (r.amount_mode === 'receive' ? info.to : info.from);
+      const action = r.action.toUpperCase();
+      const arrow = r.action === 'swap' ? `${info.from} → ${info.to}` : '';
+      const trig = r.trigger === 'immediate' ? 'immediate' : `${r.trigger.replace('_', ' ')} $${r.value}`;
+      const linkedTag = useLinked ? ' [linked]' : '';
+      return {
+        id: r.id,
+        index: i,
+        trigger: r.trigger,
+        action: r.action,
+        value: r.value,
+        amount_sol: effAmt,
+        enabled: r.enabled,
+        dependency: r.dependency,
+        label: `Rule #${i + 1}: ${action} ${effAmt} ${effUnit}${arrow ? ` (${arrow})` : ''} — ${trig}${linkedTag}`,
+      };
+    }),
+  [strategy.rules, resolveRuleLabel, inventoryChecks, linkAmounts]);
+
+  const runSim = useCallback(() => {
+    setRunning(true);
+    const ticks = generatePriceTicks(startPrice, scenario);
+    const res = simulateSequence(simRules, ticks, strategy.seq_mode === 'parallel' ? 'parallel' : 'sequential');
+    setResult(res);
+    setRunning(false);
+  }, [simRules, startPrice, scenario, strategy.seq_mode]);
+
   const enabledRuleCount = strategy.rules.filter(r => r.enabled).length;
 
   return (
@@ -265,6 +313,19 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
           onClick={() => setShowHelp(v => !v)}
           title="What does this do?"
         >{showHelp ? '✕ Hide help' : '? How it works'}</button>
+      </div>
+
+      {/* Strategy banner — makes it obvious the simulator is tied to the */}
+      {/* currently-selected strategy slot (switch slots in the Autopilot tab */}
+      {/* above to simulate a different strategy). */}
+      <div className="sim-strategy-banner">
+        <span className="sim-strategy-banner-label">Simulating:</span>
+        <span className="sim-strategy-banner-name">{strategy.name}</span>
+        <span className="sim-strategy-banner-meta">
+          {tokenSymbol} · {enabledRuleCount} rule{enabledRuleCount === 1 ? '' : 's'} · {strategy.seq_mode}
+          {strategy.armed && strategy.enabled ? <span className="sim-strategy-banner-armed">• ARMED</span> : <span className="sim-strategy-banner-unarmed">• not armed</span>}
+        </span>
+        <span className="sim-strategy-banner-hint">Switch strategy slot above to simulate a different one.</span>
       </div>
 
       {showHelp && (
@@ -319,7 +380,7 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
                   className={`sim-rule-inv-warn ${check.issue}`}
                   title={check.message}
                 >
-                  {check.issue === 'insufficient' ? '⚠ over' : check.issue === 'mismatch' ? '⚠ unlinked' : '⚠'}
+                  {check.issue === 'insufficient' ? '⚠ over' : check.issue === 'mismatch' ? '⚠ unlinked' : check.issue === 'roundtrip_ok' ? '🔗 roundtrip' : '⚠'}
                 </span>
               )}
             </div>
@@ -328,13 +389,28 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
         </div>
         {inventoryChecks.some(c => c.issue && c.issue !== 'none') && (
           <div className="sim-inventory-hint">
-            <strong>Inventory realism:</strong> one or more rule amounts don&apos;t stay connected across the chain.
+            <strong>Inventory realism:</strong> {inventoryChecks.some(c => c.issue === 'mismatch' || c.issue === 'insufficient') ? 'one or more rule amounts don\u2019t stay connected across the chain.' : 'chain amounts are linked.'}
             {inventoryChecks.filter(c => c.message).map((c, idx) => (
               <div key={idx} className={`sim-inv-note ${c.issue}`}>
                 <span className="sim-inv-tag">Rule #{c.ruleIndex + 1}</span>
                 <span>{c.message}</span>
+                {c.suggestedAmount && c.suggestedUnit && (c.issue === 'mismatch' || c.issue === 'insufficient') && (
+                  <span className="sim-inv-suggestion">
+                    ↳ suggested amount: <code>{c.suggestedAmount} {c.suggestedUnit}</code>
+                  </span>
+                )}
               </div>
             ))}
+            {inventoryChecks.some(c => c.issue === 'mismatch' || c.issue === 'insufficient') && (
+              <label className="sim-link-amounts-toggle" title="When ON, the simulator temporarily chains rule N's input to rule N-1's actual output so you can see what a perfect roundtrip would look like. Does NOT edit your rules.">
+                <input
+                  type="checkbox"
+                  checked={linkAmounts}
+                  onChange={(e) => setLinkAmounts(e.target.checked)}
+                />
+                <span>Link amounts (simulate as perfect roundtrip)</span>
+              </label>
+            )}
           </div>
         )}
       </div>
