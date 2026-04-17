@@ -58,6 +58,24 @@ interface EvalContext {
 
 const MODE_RANK: Record<string, number> = { observe: 0, alert: 1, autopilot: 2 };
 
+/**
+ * In-flight trade guard — prevents double-fires while a trade is awaiting Jupiter.
+ *
+ * Jupiter /order + /execute typically takes 2–10s. The SSE clock ticks every 5s.
+ * Without this guard, a rule fires on tick N, status update lags, tick N+1 sees
+ * status still 'pending' and fires the SAME rule again.
+ *
+ * Key format:
+ *   strategy rule:  `strat:${ruleId}`
+ *   ladder step:    `ladder:${stepId}`
+ *   alert rule:     handled by the existing `lastFired` cooldown map
+ */
+const inFlightTrades = new Set<string>();
+
+export function isTradeInFlight(key: string): boolean {
+  return inFlightTrades.has(key);
+}
+
 // Track last fire time per rule to enforce cooldowns
 const lastFired: Map<string, number> = new Map();
 
@@ -210,13 +228,16 @@ async function fireAutoTrade(rule: EvalRule, ctx: EvalContext) {
     amount = ctx.maxTradeSol;
   }
 
-  const amountLamports = String(Math.floor(amount * 1e9)); // SOL → lamports
-
-  ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[PAPER] ' : ''}Executing ${action} ${amount} SOL on ${ctx.tokenSymbol}...`);
-
   // Determine input/output mints based on action
   const inputMint = action === 'buy' ? SOL_MINT : rule.token_mint;
   const outputMint = action === 'buy' ? rule.token_mint : SOL_MINT;
+
+  // Use the input token's actual decimals (SOL=9, USDC=6, BONK=5, etc.)
+  const inputDecimals = findToken(inputMint)?.decimals ?? 9;
+  const inputSym = findToken(inputMint)?.symbol ?? '?';
+  const amountLamports = String(Math.floor(amount * (10 ** inputDecimals)));
+
+  ctx.addBotLog('trade', 'autopilot', `${ctx.dryRun ? '[PAPER] ' : ''}Executing ${action} ${amount} ${inputSym} on ${ctx.tokenSymbol}...`);
 
   try {
     const res = await fetch('/api/trade/execute', {
@@ -337,9 +358,12 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
     amount = ctx.maxTradeSol;
   }
 
-  const amountLamports = String(Math.floor(amount * 1e9));
   const inputMint = step.action === 'buy' ? SOL_MINT : ctx.tokenMint;
   const outputMint = step.action === 'buy' ? ctx.tokenMint : SOL_MINT;
+  // Use input token's actual decimals. For a BUY (input=SOL) this is 1e9 as before.
+  // For a SELL (input=non-SOL token), this correctly uses token decimals (USDC=6, BONK=5, etc.)
+  const inputDecimals = findToken(inputMint)?.decimals ?? 9;
+  const amountLamports = String(Math.floor(amount * (10 ** inputDecimals)));
 
   try {
     const res = await fetch('/api/trade/execute', {
@@ -444,6 +468,12 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     if (!rule.enabled) continue;
     if (rule.status === 'filled' || rule.status === 'confirmed') continue;
 
+    // In-flight guard: this rule is already mid-trade, skip until it resolves
+    if (inFlightTrades.has(`strat:${rule.id}`)) {
+      if (ctx.seqMode === 'sequential') break;
+      continue;
+    }
+
     // ── Dependency logic ──
     const dep = rule.dependency ?? 'none';
     if (dep !== 'none' && i > 0) {
@@ -537,6 +567,10 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     ctx.addBotLog('trade', 'strategy', `${ctx.dryRun ? '[PAPER] ' : ''}${fullDetail}`);
     showToast('alert', 'Strategy Rule Fired', fullDetail);
 
+    // Mark this rule in-flight BEFORE firing — blocks next tick from re-firing.
+    // The fire functions remove it in their finally blocks.
+    inFlightTrades.add(`strat:${rule.id}`);
+
     // Fire trade
     if (rule.action === 'send') {
       fireSendAction(rule, amount, ctx, i);
@@ -602,6 +636,8 @@ async function fireSendAction(rule: StrategyRuleEval, amount: number, ctx: Strat
     showToast('alert', 'Strategy SEND Error', 'Network error');
     ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} SEND network error`);
     ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'Network error' });
+  } finally {
+    inFlightTrades.delete(`strat:${rule.id}`);
   }
 }
 
@@ -706,5 +742,10 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
     showToast('alert', 'Strategy Trade Error', 'Network error');
     ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} network error`);
     ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: 'Network error' });
+  } finally {
+    // Always release the in-flight lock. Successful trades are already blocked
+    // by rule.status === 'filled' | 'confirmed', so clearing here is safe.
+    // Failed trades get to retry on the next tick.
+    inFlightTrades.delete(`strat:${rule.id}`);
   }
 }
