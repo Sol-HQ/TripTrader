@@ -509,48 +509,62 @@ function ServerSwapPanel({
       </div>
 
       {/* ── Route + Fee Details (expand when quote is available) ── */}
-      {liveQuote && (
-        <div className="jup-route-details">
-          <div className="jup-route-header">Route Details</div>
+      {liveQuote && (() => {
+        const impactNum = parseFloat(priceImpact || '0');
+        const impactDisplay = priceImpact
+          ? (Math.abs(impactNum) < 0.0001 ? '<0.0001%' : `${impactNum >= 0 ? '' : ''}${impactNum.toFixed(4)}%`)
+          : '<0.01%';
+        const impactTitle = priceImpact ? `${priceImpact}%` : '<0.01%';
+        return (
+          <div className="jup-route-details">
+            <div className="jup-route-header">Route Details</div>
 
-          <div className="jup-route-grid">
-            <div className="jup-route-item">
-              <span className="jup-route-label">Min received</span>
-              <span className="jup-route-value">{minReceived} {receiveLabel}</span>
-            </div>
-            <div className="jup-route-item">
-              <span className="jup-route-label">Price impact</span>
-              <span className={`jup-route-value ${parseFloat(priceImpact || '0') > 1 ? 'warn' : ''}`}>
-                {priceImpact ? `${priceImpact}%` : '<0.01%'}
-              </span>
-            </div>
-            <div className="jup-route-item">
-              <span className="jup-route-label">Slippage tolerance</span>
-              <span className="jup-route-value">
-                {(parseInt(slippage) / 100).toFixed(2)}%
-              </span>
-            </div>
-            <div className="jup-route-item">
-              <span className="jup-route-label">Priority fee</span>
-              <span className="jup-route-value">Auto (Helius)</span>
-            </div>
-          </div>
-
-          {/* Route hops */}
-          {routeHops.length > 0 && (
-            <div className="jup-route-hops">
-              <span className="jup-route-label">Route:</span>
-              {routeHops.map((hop, i) => (
-                <span key={i} className="jup-route-hop">
-                  {hop.swapInfo.label || 'DEX'}
-                  {hop.percent < 100 && <span className="jup-route-pct">({hop.percent}%)</span>}
-                  {i < routeHops.length - 1 && <span className="jup-route-hop-arrow"> → </span>}
+            <div className="jup-route-list">
+              <div className="jup-route-row">
+                <span className="jup-route-label">Min received</span>
+                <span className="jup-route-value" title={`${minReceived} ${receiveLabel}`}>
+                  {minReceived} <span className="jup-route-unit">{receiveLabel}</span>
                 </span>
-              ))}
+              </div>
+              <div className="jup-route-row">
+                <span className="jup-route-label">Price impact</span>
+                <span
+                  className={`jup-route-value ${Math.abs(impactNum) > 1 ? 'warn' : ''}`}
+                  title={impactTitle}
+                >
+                  {impactDisplay}
+                </span>
+              </div>
+              <div className="jup-route-row">
+                <span className="jup-route-label">Slippage tol.</span>
+                <span className="jup-route-value">
+                  {(parseInt(slippage) / 100).toFixed(2)}%
+                </span>
+              </div>
+              <div className="jup-route-row">
+                <span className="jup-route-label">Priority fee</span>
+                <span className="jup-route-value" title="Auto — Helius staked RPC computes priority fee dynamically">Auto · Helius</span>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Route hops — own row, wraps cleanly */}
+            {routeHops.length > 0 && (
+              <div className="jup-route-hops">
+                <span className="jup-route-label">Route</span>
+                <div className="jup-route-hops-list">
+                  {routeHops.map((hop, i) => (
+                    <span key={i} className="jup-route-hop">
+                      <span className="jup-route-hop-name">{hop.swapInfo.label || 'DEX'}</span>
+                      {hop.percent < 100 && <span className="jup-route-pct">{hop.percent}%</span>}
+                      {i < routeHops.length - 1 && <span className="jup-route-hop-arrow">→</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ── Slippage control ── */}
       <div className="jup-server-input-group jup-slippage-row">

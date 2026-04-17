@@ -71,6 +71,55 @@ export default function TerminalPage() {
   // Clipboard copy feedback
   const [copied, setCopied] = useState(false);
 
+  // Status legend popover
+  const [legendOpen, setLegendOpen] = useState(false);
+
+  // Live token info (DexScreener-backed: liquidity, volume, priceChange at multiple timeframes, txns, fdv, mcap)
+  interface TokenMeta {
+    found: boolean;
+    priceUsd?: number | null;
+    priceChange?: { m5: number | null; h1: number | null; h6: number | null; h24: number | null };
+    volume?: { h24: number; h1: number | null; m5: number | null };
+    liquidity?: { usd: number; primaryUsd: number | null };
+    txns24h?: { buys: number; sells: number; total: number };
+    fdv?: number | null;
+    marketCap?: number | null;
+    pairCount?: number;
+    topDex?: string | null;
+    updatedAt?: number;
+  }
+  const [tokenMeta, setTokenMeta] = useState<TokenMeta | null>(null);
+  const [tokenMetaLoading, setTokenMetaLoading] = useState(false);
+
+  useEffect(() => {
+    if (!activeMint) return;
+    let cancelled = false;
+    setTokenMetaLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/token/info?mint=${activeMint}`);
+        if (!res.ok) { if (!cancelled) setTokenMeta({ found: false }); return; }
+        const data = await res.json();
+        if (!cancelled) setTokenMeta(data);
+      } catch {
+        if (!cancelled) setTokenMeta({ found: false });
+      } finally {
+        if (!cancelled) setTokenMetaLoading(false);
+      }
+    })();
+    // Poll every 30s so liquidity/volume stay fresh
+    const iv = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/token/info?mint=${activeMint}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) setTokenMeta(data);
+        }
+      } catch { /* ignore transient */ }
+    }, 30_000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, [activeMint]);
+
   // Wallet refresh counter — incremented after trades/transfers to trigger WalletPanel refetch
   const [walletRefreshKey, setWalletRefreshKey] = useState(0);
 
@@ -240,6 +289,63 @@ export default function TerminalPage() {
   const activePrice = prices[activeMint]?.price ?? 0;
   const activeChange = prices[activeMint]?.change24h ?? 0;
   const activeTier = watchlist.find((w) => w.token_mint === activeMint)?.token_tier ?? '—';
+
+  /* ─── Autopilot system status (lock-in gating, notify mix, readiness) ──────── */
+  // These power the header traffic lights. A strategy is "fully locked in"
+  // only when: armed + enabled + locked + has at least one enabled+locked rule
+  // with a watched/target token. Only then does the OBSERVE light go green.
+  const systemStatus = useMemo(() => {
+    const armedEnabled = liftedStrategies.filter((s) => s.armed && s.enabled);
+
+    const lockedIn = armedEnabled.filter((s) =>
+      s.locked && s.rules.some((r) => r.enabled && r.locked && (r.trade_token || r.target_token)),
+    );
+
+    // All firing-eligible rules across locked-in strategies
+    const firingRules = lockedIn.flatMap((s) => s.rules.filter((r) => r.enabled && r.locked));
+    const notifyOnCount = firingRules.filter((r) => r.notify_user).length;
+
+    let notifyMix: 'all' | 'some' | 'none' | 'na' = 'na';
+    if (firingRules.length > 0) {
+      notifyMix = notifyOnCount === 0 ? 'none'
+        : notifyOnCount === firingRules.length ? 'all'
+        : 'some';
+    }
+
+    const mode = settings?.execution_mode ?? 'observe';
+    const isLockedIn = lockedIn.length > 0;
+    // Observing light: green only when mode≠autopilot AND something is locked-in
+    const observeLight: 'green' | 'gray' = (mode !== 'autopilot' && isLockedIn) ? 'green' : 'gray';
+    // Autopilot readiness
+    const hasWallet = headerWallet.tradingSol > 0;
+    let autopilotLight: 'green' | 'amber' | 'red' | 'gray' = 'gray';
+    if (mode === 'autopilot') {
+      if (!isLockedIn) autopilotLight = 'red';
+      else if (!hasWallet) autopilotLight = 'amber';
+      else autopilotLight = 'green';
+    }
+
+    // User pilot (independent of autopilot)
+    const userAlertRules = rules.filter((r) => r.mode === 'alert');
+    const userAlertsArmed = userAlertRules.filter((r) => r.enabled).length;
+    const userAlertsFired = userAlerts.length;
+
+    return {
+      armedEnabled: armedEnabled.length,
+      lockedIn: lockedIn.length,
+      firingRules: firingRules.length,
+      notifyMix,
+      notifyOnCount,
+      observeLight,
+      autopilotLight,
+      mode,
+      isLockedIn,
+      hasWallet,
+      userAlertsArmed,
+      userAlertsFired,
+      userAlertRulesTotal: userAlertRules.length,
+    };
+  }, [liftedStrategies, settings?.execution_mode, headerWallet.tradingSol, rules, userAlerts.length]);
 
   /* ─── Switch active token ──────────────────────── */
 
@@ -833,11 +939,64 @@ export default function TerminalPage() {
     return price.toFixed(2);
   };
 
+  const fmtUsd = (n: number | null | undefined): string => {
+    if (n == null || !Number.isFinite(n) || n <= 0) return '—';
+    if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+    if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+    if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
+    return `$${n.toFixed(2)}`;
+  };
+
   /* ─── Render ───────────────────────────────────── */
 
   return (
     <div className="terminal-root" style={{ '--bottom-h': `${bottomHeight}px` } as React.CSSProperties}>
       <ToastContainer />
+      {legendOpen && (
+        <>
+          <div className="status-legend-backdrop" onClick={() => setLegendOpen(false)} />
+          <div className="status-legend-popover" role="dialog" aria-label="Status light legend">
+            <div className="status-legend-header">
+              <span>STATUS LIGHT LEGEND</span>
+              <button onClick={() => setLegendOpen(false)} title="Close">×</button>
+            </div>
+            <div className="status-legend-section">
+              <div className="status-legend-section-title">Autopilot cluster (AUTO)</div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>Not armed / idle — no strategies running.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Armed but NOT locked-in — rules or tokens missing. Nothing can fire.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Locked-in — strategy is fully set up and evaluator is running.</span></div>
+            </div>
+            <div className="status-legend-section">
+              <div className="status-legend-section-title">Mode lights</div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>Observe (idle) — mode set but nothing locked-in yet.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Observing — silently logging hits. No toasts, no trades, no paper.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Notify N/M — all firing rules have notifications ON.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Notify mixed — only some firing rules have notifications ON.</span></div>
+              <div className="status-legend-row"><span className="status-dot red" /><span>Notify OFF — firing rules will not notify.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Paper / LIVE — autopilot ready. Paper = simulated fills; LIVE = real SOL.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Autopilot armed but trading wallet is empty.</span></div>
+              <div className="status-legend-row"><span className="status-dot red" /><span>Autopilot armed but nothing locked-in — nothing can fire.</span></div>
+            </div>
+            <div className="status-legend-section">
+              <div className="status-legend-section-title">User Pilot cluster (USER) — independent</div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>No user alerts armed.</span></div>
+              <div className="status-legend-row"><span className="status-dot blue" /><span>User price alerts armed. Push toasts on cross — they do NOT trade.</span></div>
+              <div className="status-legend-row"><span className="status-dot blue pulse" /><span>User alert has fired since last clear. See User Pilot → History.</span></div>
+            </div>
+            <div className="status-legend-section">
+              <div className="status-legend-section-title">Other</div>
+              <div className="status-legend-row"><span className="status-dot live-pulse" /><span>LIVE feed — price stream SSE is active.</span></div>
+              <div className="status-legend-row"><span className="header-wallet-dot connected" /><span>Wallet connected.</span></div>
+              <div className="status-legend-row"><span className="header-wallet-dot disconnected" /><span>Wallet disconnected.</span></div>
+              <div className="status-legend-row"><span className="network-toggle-dot mainnet" /><span>Mainnet network.</span></div>
+              <div className="status-legend-row"><span className="network-toggle-dot devnet" /><span>Devnet network.</span></div>
+            </div>
+            <div className="status-legend-footer">
+              User Pilot alerts are <strong>completely independent</strong> of Autopilot strategies. They have their own arming, their own fire history, and never trigger any trade. Autopilot lights above will not react to User alerts, and User lights won&apos;t react to Autopilot strategies.
+            </div>
+          </div>
+        </>
+      )}
       {/* ── Header ──────────────────────────────── */}
       <header className="terminal-header">
         <div className="header-brand">
@@ -902,36 +1061,128 @@ export default function TerminalPage() {
               <span className="status-dot live-pulse" /> LIVE
             </span>
           )}
-          <span className="status-label">
-            <span className="status-dot green" /> Bot
+          <span className="status-label" title="Price feed + rule evaluator are running. Gray = idle.">
+            <span className={`status-dot ${isLive ? 'green' : 'gray'}`} /> Bot
           </span>
-          <span className="status-label" title={
-            settings?.execution_mode === 'autopilot'
-              ? (settings?.dry_run ? 'Paper mode: rules fire, fetch real quotes, log simulated fills. No SOL moves.' : 'AUTOPILOT LIVE: armed strategies will swap real SOL via Jupiter when triggered.')
-              : settings?.execution_mode === 'alert'
-              ? 'Notify mode: armed rules push toast/browser notifications. No trades execute.'
-              : 'Observe mode: armed rules only log hits silently. No alerts, no trades, not even paper fills.'
-          }>
-            <span className={`status-dot ${settings?.execution_mode === 'autopilot' ? 'green' : settings?.execution_mode === 'alert' ? 'yellow' : 'red'}`} />
-            {settings?.execution_mode === 'autopilot' ? (settings?.dry_run ? 'Paper' : 'AUTOPILOT') : settings?.execution_mode === 'alert' ? 'NOTIFY' : 'OBSERVING'}
-          </span>
-          {liftedStrategies.filter(s => s.armed && s.enabled).length > 0 && (
+
+          {/* ── Autopilot cluster ───────────────────────── */}
+          <div className="status-cluster autopilot" title="Autopilot / bot strategy traffic lights">
+            <span className="status-cluster-label">AUTO</span>
+
+            {/* Locked-in light — green only when strategy is truly locked-in */}
             <span
-              className="status-label armed-count"
+              className="status-label"
               title={
-                settings?.execution_mode === 'observe'
-                  ? 'Strategies are armed but Observe mode prevents any firing. Switch to Autopilot to fire (Paper logs simulated fills, LIVE swaps real SOL).'
-                  : settings?.execution_mode === 'alert'
-                  ? 'Strategies are armed and will push notifications when triggered. They will NOT trade. Switch to Autopilot to fire trades.'
-                  : settings?.dry_run
-                  ? 'Strategies are armed and will fire Paper trades (simulated, no SOL moves) when triggered.'
-                  : 'Strategies are armed and WILL SWAP REAL SOL via Jupiter when triggered.'
+                systemStatus.isLockedIn
+                  ? `${systemStatus.lockedIn} strategy${systemStatus.lockedIn === 1 ? '' : 'ies'} fully locked-in (armed + rules locked + tokens set). ${systemStatus.firingRules} rule${systemStatus.firingRules === 1 ? '' : 's'} ready to fire.`
+                  : systemStatus.armedEnabled > 0
+                    ? `${systemStatus.armedEnabled} armed but NOT locked-in. Lock the strategy + at least one rule with a token set to go green.`
+                    : 'No strategies armed. Go to Autopilot tab → Lock a strategy to arm.'
               }
             >
-              <span className="status-dot yellow" />
-              {liftedStrategies.filter(s => s.armed && s.enabled).length} armed
+              <span className={`status-dot ${systemStatus.isLockedIn ? 'green' : systemStatus.armedEnabled > 0 ? 'amber' : 'gray'}`} />
+              {systemStatus.isLockedIn
+                ? `Locked-in ${systemStatus.lockedIn}`
+                : systemStatus.armedEnabled > 0
+                  ? `Armed ${systemStatus.armedEnabled} · not locked`
+                  : 'Not armed'}
             </span>
-          )}
+
+            {/* Observe light — green only when mode=observe AND locked-in */}
+            {systemStatus.mode === 'observe' && (
+              <span
+                className="status-label"
+                title={
+                  systemStatus.observeLight === 'green'
+                    ? 'OBSERVING: locked-in strategies are tracking prices and logging rule hits silently. No alerts, no trades.'
+                    : 'Observe mode set but NOTHING is locked-in yet. Light is gray until a strategy is fully locked with a token + rule.'
+                }
+              >
+                <span className={`status-dot ${systemStatus.observeLight}`} />
+                {systemStatus.observeLight === 'green' ? 'Observing' : 'Observe (idle)'}
+              </span>
+            )}
+
+            {/* Notify light — color-coded by mix of notify_user across firing rules */}
+            {(systemStatus.mode === 'alert' || systemStatus.mode === 'autopilot') && (
+              <span
+                className="status-label"
+                title={
+                  systemStatus.notifyMix === 'all'
+                    ? `Notify: ALL ${systemStatus.firingRules} firing rules have notifications ON.`
+                    : systemStatus.notifyMix === 'some'
+                      ? `Notify: MIXED — ${systemStatus.notifyOnCount} of ${systemStatus.firingRules} firing rules have notifications ON. Tap rule rows to toggle the rest.`
+                      : systemStatus.notifyMix === 'none'
+                        ? `Notify: OFF for all ${systemStatus.firingRules} firing rules. You will NOT receive toasts/push when they trigger.`
+                        : 'Notify: no firing rules yet. Lock a rule to enable notifications.'
+                }
+              >
+                <span className={`status-dot ${
+                  systemStatus.notifyMix === 'all' ? 'green' :
+                  systemStatus.notifyMix === 'some' ? 'amber' :
+                  systemStatus.notifyMix === 'none' ? 'red' : 'gray'
+                }`} />
+                Notify {systemStatus.notifyMix === 'na' ? '—' : `${systemStatus.notifyOnCount}/${systemStatus.firingRules}`}
+              </span>
+            )}
+
+            {/* Autopilot light — readiness */}
+            {systemStatus.mode === 'autopilot' && (
+              <span
+                className="status-label"
+                title={
+                  systemStatus.autopilotLight === 'green'
+                    ? (settings?.dry_run
+                        ? 'AUTOPILOT · Paper — rules fire, fetch real Jupiter quotes, log simulated fills. No SOL moves.'
+                        : 'AUTOPILOT · LIVE — armed strategies WILL SWAP REAL SOL via Jupiter when rules trigger.')
+                    : systemStatus.autopilotLight === 'amber'
+                      ? 'AUTOPILOT set but Trading wallet has 0 SOL. Fund the trading wallet or switch to Paper.'
+                      : systemStatus.autopilotLight === 'red'
+                        ? 'AUTOPILOT set but nothing is locked-in. Lock a strategy + rules to enable firing.'
+                        : 'AUTOPILOT idle.'
+                }
+              >
+                <span className={`status-dot ${systemStatus.autopilotLight}`} />
+                {settings?.dry_run ? 'Paper' : 'LIVE'}
+              </span>
+            )}
+          </div>
+
+          {/* ── User Pilot cluster (independent of Autopilot) ─── */}
+          <div className="status-cluster userpilot" title="User Pilot price alerts — completely independent of Autopilot/bot strategies">
+            <span className="status-cluster-label">USER</span>
+            <span
+              className="status-label"
+              title={
+                systemStatus.userAlertsArmed > 0
+                  ? `${systemStatus.userAlertsArmed} user price alert${systemStatus.userAlertsArmed === 1 ? '' : 's'} armed. These push toasts when price thresholds cross — they do NOT trade and are NOT part of any Autopilot strategy.`
+                  : systemStatus.userAlertRulesTotal > 0
+                    ? `${systemStatus.userAlertRulesTotal} user alert${systemStatus.userAlertRulesTotal === 1 ? '' : 's'} defined but all disabled.`
+                    : 'No user alerts. Create one under the User Pilot tab.'
+              }
+            >
+              <span className={`status-dot ${systemStatus.userAlertsArmed > 0 ? 'blue' : 'gray'}`} />
+              Alerts {systemStatus.userAlertsArmed}
+            </span>
+            {systemStatus.userAlertsFired > 0 && (
+              <span
+                className="status-label"
+                title={`${systemStatus.userAlertsFired} user alert${systemStatus.userAlertsFired === 1 ? '' : 's'} fired since last clear. Click User Pilot tab → History to review.`}
+              >
+                <span className="status-dot blue pulse" />
+                Fired {systemStatus.userAlertsFired}
+              </span>
+            )}
+          </div>
+
+          {/* ── Legend trigger ─────────────────────── */}
+          <button
+            className="status-legend-btn"
+            onClick={() => setLegendOpen((v) => !v)}
+            title="Show color legend — what every dot and pill means"
+          >
+            ?
+          </button>
         </div>
 
         {/* ── Wallet Selector (manual trading target) ── */}
@@ -1070,10 +1321,59 @@ export default function TerminalPage() {
                 </div>
               </div>
 
+              {/* Multi-timeframe price change */}
+              {tokenMeta?.found && tokenMeta.priceChange && (
+                <div className="info-section">
+                  <div className="info-section-title">Price Change</div>
+                  <div className="info-pct-row">
+                    {(['m5', 'h1', 'h6', 'h24'] as const).map((tf) => {
+                      const v = tokenMeta.priceChange?.[tf];
+                      const label = { m5: '5m', h1: '1h', h6: '6h', h24: '24h' }[tf];
+                      return (
+                        <div key={tf} className="info-pct-cell">
+                          <div className="info-pct-label">{label}</div>
+                          <div className={`info-pct-value ${v == null ? 'muted' : v >= 0 ? 'green' : 'red'}`}>
+                            {v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Liquidity & volume */}
+              {tokenMeta?.found && (
+                <div className="info-section">
+                  <div className="info-section-title">Liquidity & Volume</div>
+                  <div className="info-kv-grid">
+                    <div className="info-kv"><span className="info-kv-label">Liquidity (total)</span><span className="info-kv-value">{fmtUsd(tokenMeta.liquidity?.usd)}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">Top pair liq</span><span className="info-kv-value">{fmtUsd(tokenMeta.liquidity?.primaryUsd)}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">24h Volume</span><span className="info-kv-value">{fmtUsd(tokenMeta.volume?.h24)}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">24h Txns</span><span className="info-kv-value">{tokenMeta.txns24h?.total.toLocaleString() ?? '—'}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">Buys / Sells</span><span className="info-kv-value"><span className="info-buys">{tokenMeta.txns24h?.buys ?? 0}</span> / <span className="info-sells">{tokenMeta.txns24h?.sells ?? 0}</span></span></div>
+                    <div className="info-kv"><span className="info-kv-label">Market Cap</span><span className="info-kv-value">{fmtUsd(tokenMeta.marketCap)}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">FDV</span><span className="info-kv-value">{fmtUsd(tokenMeta.fdv)}</span></div>
+                    <div className="info-kv"><span className="info-kv-label">Pairs</span><span className="info-kv-value">{tokenMeta.pairCount ?? 0}</span></div>
+                  </div>
+                </div>
+              )}
+
+              {tokenMetaLoading && !tokenMeta && (
+                <div className="info-section info-meta-loading">Loading market data…</div>
+              )}
+              {tokenMeta && !tokenMeta.found && (
+                <div className="info-section info-meta-empty">No DexScreener data for this token (may be pre-launch or devnet-only).</div>
+              )}
+
               <div className="info-sources">
                 <div className="info-source-row">
                   <span className="info-source-label">Price Source</span>
                   <span className="info-source-value">Jupiter Price API</span>
+                </div>
+                <div className="info-source-row">
+                  <span className="info-source-label">Market Data</span>
+                  <span className="info-source-value">DexScreener{tokenMeta?.topDex ? ` · top: ${tokenMeta.topDex}` : ''}</span>
                 </div>
                 <div className="info-source-row">
                   <span className="info-source-label">Chart</span>

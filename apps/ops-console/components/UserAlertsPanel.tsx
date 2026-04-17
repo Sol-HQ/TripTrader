@@ -83,6 +83,14 @@ export default function UserAlertsPanel({
 
   return (
     <div className="user-alerts-panel">
+      {/* ── Independence banner ── */}
+      <div className="user-alerts-indep-banner">
+        <span className="status-dot blue" />
+        <span>
+          <strong>User Pilot alerts are independent of Autopilot.</strong> They push toasts when your price thresholds cross — they do <em>not</em> trade, do <em>not</em> arm any bot, and have their own lights in the header (USER cluster).
+        </span>
+      </div>
+
       {/* ── Header ── */}
       <div className="user-alerts-header">
         <span className="user-alerts-title">
