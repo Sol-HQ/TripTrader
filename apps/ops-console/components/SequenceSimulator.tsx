@@ -106,6 +106,108 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     try { return generatePriceTicks(startPrice, scenario); } catch { return []; }
   }, [startPrice, scenario]);
 
+  // Waypoint prices (price at end of each scenario segment) so the preview
+  // reflects the user's actual math, not a midpoint tick. Example: start=$100,
+  // segs=[down 20/3, up 9/4, down 3/2] → waypoints [100, 80.00, 87.20, 84.58].
+  const waypoints = useMemo(() => {
+    const pts: { label: string; price: number }[] = [{ label: 'start', price: startPrice }];
+    let cur = startPrice;
+    for (const m of scenario) {
+      const target = m.direction === 'up'
+        ? cur * (1 + m.pct / 100)
+        : m.direction === 'down'
+          ? cur * (1 - m.pct / 100)
+          : cur;
+      const arrow = m.direction === 'up' ? '↑' : m.direction === 'down' ? '↓' : '→';
+      pts.push({ label: `${arrow}${m.pct}%/${m.ticks}t`, price: Number(target.toFixed(4)) });
+      cur = target;
+    }
+    return pts;
+  }, [startPrice, scenario]);
+
+  // Inventory realism trace: walk rules in order, simulate balance changes
+  // using the trigger price (or midpoint between triggers) as the fill price.
+  // If a rule spends an amount that doesn't match what prior rules produced,
+  // we flag it so the user sees "you configured 0.05 SOL but rule #1 only
+  // produced 0.2 SOL — these numbers should stay connected".
+  interface InventoryCheck {
+    ruleIndex: number;
+    issue: 'none' | 'mismatch' | 'insufficient' | 'no_price';
+    message: string;
+    expected?: string;
+    configured?: string;
+  }
+  const inventoryChecks = useMemo<InventoryCheck[]>(() => {
+    const checks: InventoryCheck[] = [];
+    // token → balance map; seed the FROM token of rule #1 with a notional 1.0 unit
+    // so we can trace relative expectations. Amounts are treated as "from this rule".
+    const balances = new Map<string, number>();
+    for (let i = 0; i < strategy.rules.length; i++) {
+      const r = strategy.rules[i];
+      if (!r.enabled || r.action !== 'swap') {
+        checks.push({ ruleIndex: i, issue: 'none', message: '' });
+        continue;
+      }
+      const fromTok = r.trade_token ? findToken(r.trade_token) : null;
+      const toTok = r.swap_to ? findToken(r.swap_to) : null;
+      const fromSym = fromTok?.symbol ?? '?';
+      const toSym = toTok?.symbol ?? '?';
+      const cfgAmt = parseFloat(r.amount_sol || '0');
+      const fillPrice = parseFloat(r.value || '0');
+      if (!fillPrice || !cfgAmt) {
+        checks.push({ ruleIndex: i, issue: 'no_price', message: '' });
+        continue;
+      }
+      // amount_mode=spend → cfgAmt is in FROM; receive → cfgAmt is in TO
+      // We assume the token-pair is USD-stable vs SOL for the realism estimate:
+      // if FROM is stable (USDC/USDT/PYUSD), cfgAmt USD at price $P/SOL → cfgAmt/P SOL out.
+      const stables = ['USDC', 'USDT', 'PYUSD', 'USD'];
+      const fromIsStable = stables.includes(fromSym);
+      const toIsStable = stables.includes(toSym);
+      let expectedOut = 0;
+      if (r.amount_mode === 'spend') {
+        if (fromIsStable && !toIsStable) expectedOut = cfgAmt / fillPrice; // USDC → SOL
+        else if (!fromIsStable && toIsStable) expectedOut = cfgAmt * fillPrice; // SOL → USDC
+        else expectedOut = cfgAmt; // unknown pair — pass through
+      } else {
+        expectedOut = cfgAmt;
+      }
+      // Compare to prior inventory of this rule's FROM token.
+      const priorFromBal = balances.get(fromSym) ?? 0;
+      if (i > 0 && priorFromBal > 0) {
+        // This is the ratio between what rule i-1 produced of this token vs what rule i spends.
+        const effectiveSpend = r.amount_mode === 'spend' ? cfgAmt : (toIsStable ? cfgAmt / fillPrice : cfgAmt * fillPrice);
+        const ratio = effectiveSpend / priorFromBal;
+        if (ratio > 1.05) {
+          checks.push({
+            ruleIndex: i,
+            issue: 'insufficient',
+            message: `Rule #${i + 1} spends ${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}, but prior rules only produced ~${priorFromBal.toFixed(4)} ${fromSym} at these prices. Increase rule #${i} size or lower rule #${i + 1}.`,
+            expected: `≤ ${priorFromBal.toFixed(4)} ${fromSym}`,
+            configured: `${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}`,
+          });
+        } else if (ratio < 0.5) {
+          checks.push({
+            ruleIndex: i,
+            issue: 'mismatch',
+            message: `Rule #${i + 1} only re-routes ${(ratio * 100).toFixed(0)}% of what rule #${i} produced (${priorFromBal.toFixed(4)} ${fromSym} available). Keep amounts connected if this is a full roundtrip.`,
+            expected: `≈ ${priorFromBal.toFixed(4)} ${fromSym}`,
+            configured: `${cfgAmt} ${r.amount_mode === 'spend' ? fromSym : toSym}`,
+          });
+        } else {
+          checks.push({ ruleIndex: i, issue: 'none', message: '' });
+        }
+      } else {
+        checks.push({ ruleIndex: i, issue: 'none', message: '' });
+      }
+      // Update running balances for subsequent rules.
+      const spendFrom = r.amount_mode === 'spend' ? cfgAmt : (toIsStable ? cfgAmt / fillPrice : cfgAmt * fillPrice);
+      balances.set(fromSym, Math.max(0, (balances.get(fromSym) ?? 0) - spendFrom));
+      balances.set(toSym, (balances.get(toSym) ?? 0) + expectedOut);
+    }
+    return checks;
+  }, [strategy.rules]);
+
   const enabledRuleCount = strategy.rules.filter(r => r.enabled).length;
 
   return (
@@ -146,8 +248,9 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
         <div className="sim-rules-preview">
           {strategy.rules.map((r, i) => {
             const info = resolveRuleLabel(r, i);
+            const check = inventoryChecks[i];
             return (
-            <div key={r.id} className={`sim-rule-row ${r.enabled ? '' : 'disabled'}`}>
+            <div key={r.id} className={`sim-rule-row ${r.enabled ? '' : 'disabled'} ${check?.issue && check.issue !== 'none' ? `inv-${check.issue}` : ''}`}>
               <span className="sim-rule-num">#{i + 1}</span>
               <span className="sim-rule-trigger">
                 {r.trigger === 'immediate' ? '⚡ immediate' : `${r.trigger === 'price_above' ? '📈' : '📉'} ${r.trigger.replace('_', ' ')} $${r.value}`}
@@ -167,10 +270,29 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
                 </span>
               )}
               {!r.enabled && <span className="sim-rule-off">OFF</span>}
+              {check?.issue && check.issue !== 'none' && check.message && (
+                <span
+                  className={`sim-rule-inv-warn ${check.issue}`}
+                  title={check.message}
+                >
+                  {check.issue === 'insufficient' ? '⚠ over' : check.issue === 'mismatch' ? '⚠ unlinked' : '⚠'}
+                </span>
+              )}
             </div>
             );
           })}
         </div>
+        {inventoryChecks.some(c => c.issue && c.issue !== 'none') && (
+          <div className="sim-inventory-hint">
+            <strong>Inventory realism:</strong> one or more rule amounts don&apos;t stay connected across the chain.
+            {inventoryChecks.filter(c => c.message).map((c, idx) => (
+              <div key={idx} className={`sim-inv-note ${c.issue}`}>
+                <span className="sim-inv-tag">Rule #{c.ruleIndex + 1}</span>
+                <span>{c.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ── Price Scenario Builder ── */}
@@ -239,12 +361,17 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
           <button className="sim-add-step-btn" onClick={addStep}>+ Add movement</button>
         </div>
 
-        {/* Price preview sparkline (text) */}
+        {/* Price preview — segment waypoints (matches user's scenario math) */}
         {previewTicks.length > 0 && (
           <div className="sim-price-preview">
             <span className="sim-preview-label">Price path ({previewTicks.length} ticks):</span>
             <span className="sim-preview-values">
-              ${previewTicks[0].toFixed(2)} → ${previewTicks[Math.floor(previewTicks.length / 2)].toFixed(2)} → ${previewTicks[previewTicks.length - 1].toFixed(2)}
+              {waypoints.map((w, i) => (
+                <span key={i} className="sim-waypoint">
+                  {i > 0 && <span className="sim-waypoint-arrow">→</span>}
+                  <span className="sim-waypoint-price" title={w.label}>${w.price.toFixed(2)}</span>
+                </span>
+              ))}
             </span>
             <span className="sim-preview-range">
               (low ${Math.min(...previewTicks).toFixed(2)} · high ${Math.max(...previewTicks).toFixed(2)})

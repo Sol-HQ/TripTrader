@@ -7598,3 +7598,56 @@ body.is-resizing {
 .user-alerts-indep-banner .status-dot { margin-top: 4px; flex: 0 0 auto; }
 .user-alerts-indep-banner strong { color: #4fc3f7; }
 .user-alerts-indep-banner em { color: var(--text-primary, #e8ecf0); font-style: normal; font-weight: 600; }
+
+
+/* Sequence Simulator - waypoint display + inventory realism warnings */
+.sim-waypoint { display: inline-flex; align-items: center; gap: 4px; }
+.sim-waypoint-arrow { color: var(--text-muted, #7a8899); margin: 0 2px; }
+.sim-waypoint-price { font-family: var(--font-mono); font-weight: 600; color: var(--text-primary, #e8ecf0); }
+.sim-waypoint:first-child .sim-waypoint-price { color: var(--text-muted, #7a8899); }
+.sim-waypoint:last-child .sim-waypoint-price { color: var(--neon-green, #00ff88); }
+
+.sim-rule-row.inv-insufficient { border-left: 2px solid #ff5252; padding-left: 6px; }
+.sim-rule-row.inv-mismatch { border-left: 2px solid #ffb74d; padding-left: 6px; }
+
+.sim-rule-inv-warn {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-left: 4px;
+  cursor: help;
+}
+.sim-rule-inv-warn.insufficient { background: rgba(255,82,82,0.15); color: #ff5252; border: 1px solid rgba(255,82,82,0.4); }
+.sim-rule-inv-warn.mismatch { background: rgba(255,183,77,0.15); color: #ffb74d; border: 1px solid rgba(255,183,77,0.4); }
+
+.sim-inventory-hint {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: rgba(255,183,77,0.06);
+  border: 1px solid rgba(255,183,77,0.25);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary, #c5d1dd);
+}
+.sim-inventory-hint strong { color: #ffb74d; }
+.sim-inv-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255,255,255,0.06);
+}
+.sim-inv-note.insufficient { color: #ff9a9a; }
+.sim-inv-note.mismatch { color: #ffcb80; }
+.sim-inv-tag {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 10px;
+  padding: 2px 6px;
+  background: rgba(255,255,255,0.05);
+  border-radius: 3px;
+}
