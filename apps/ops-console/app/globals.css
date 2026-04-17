@@ -2489,6 +2489,53 @@ body.is-resizing {
   color: var(--text-secondary);
 }
 
+/* ── Swap Math Preview — estimated output row ── */
+/* Shows below the "Watching SOL / USDC→SOL" summary line.
+   Uses TRIGGER price for the primary estimate (what will fire at) and
+   live price alongside for comparison. */
+.sr-swap-estimate {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0 1px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  border-top: 1px solid rgba(0, 255, 198, 0.12);
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+.sr-est-icon {
+  color: #00ffc6;
+  font-weight: 700;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.sr-est-trigger {
+  color: #00ffc6;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+.sr-est-price {
+  color: var(--text-dim);
+  font-weight: 400;
+  font-size: 10px;
+}
+.sr-est-live {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.sr-est-live::before {
+  content: '│';
+  margin-right: 5px;
+  opacity: 0.35;
+}
+.sr-est-pct {
+  margin-left: 2px;
+  font-size: 9.5px;
+}
+.sr-est-pct.pos { color: var(--accent-green); }
+.sr-est-pct.neg { color: #ff5555; }
+
 /* ── SEND Card: In-Order Badge ── */
 .sr-send-order-badge {
   padding: 3px 8px;

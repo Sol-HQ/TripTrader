@@ -162,6 +162,107 @@ const EMPTY_STRATEGY = (id: number): StrategySlot => ({
 
 const MAX_SLOTS = 5;
 
+/* ─── Swap Math Preview ──────────────────────────── */
+
+/** Stablecoin mints — always treated as $1.00 per unit in swap estimation */
+const STABLE_MINTS = new Set([
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',  // USDT
+]);
+
+interface SwapEstimate {
+  in_amount: number;    // input amount (from field or prev rule output)
+  out_amount: number;   // estimated output at trigger price
+  in_sym: string;
+  out_sym: string;
+  trigger_price: number;
+  live_price: number;   // current live price of the watch token
+  live_out: number;     // estimated output at live (non-trigger) price
+  has_trigger: boolean; // trigger price is set and non-zero
+  has_live: boolean;    // live prices available for both tokens
+}
+
+/** Format a token amount with smart precision based on magnitude and token type */
+function fmtAmt(amount: number, symbol: string): string {
+  if (!amount || amount <= 0) return '0';
+  if (['USDC', 'USDT'].includes(symbol))
+    return amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (amount >= 1000) return amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (amount >= 1) return amount.toFixed(4);
+  if (amount >= 0.001) return amount.toFixed(6);
+  return amount.toExponential(3);
+}
+
+/**
+ * Compute estimated swap output for a rule.
+ *
+ * Math: out = in × (from_usd / to_usd)
+ *   - Stablecoins always $1.00
+ *   - Watch token uses TRIGGER price (what the rule is set to fire at)
+ *   - All other tokens use live price from SSE stream
+ *   - prevEstOut: if set, overrides the amount field (chain-swap piping)
+ */
+function computeSwapEstimate(
+  r: StrategyRule,
+  prices: Record<string, { price: number; change24h: number }>,
+  prevEstOut?: number,
+): SwapEstimate | null {
+  const fromMint = r.trade_token;
+  const toMint = r.swap_to;
+  const watchMint = r.target_token;
+  if (!fromMint || !toMint) return null;
+
+  const fromTok = findToken(fromMint);
+  const toTok = findToken(toMint);
+  if (!fromTok || !toTok) return null;
+
+  const triggerPrice = parseFloat(r.value || '0');
+  const liveWatchPrice = watchMint ? (prices[watchMint]?.price ?? 0) : 0;
+  const amtMode = r.amount_mode ?? 'spend';
+
+  // Input: use prev rule's estimated output when chaining, otherwise read field
+  const inputAmt = r.amount_source === 'prev_output' && prevEstOut && prevEstOut > 0
+    ? prevEstOut
+    : parseFloat(r.amount_sol || '0');
+  if (inputAmt <= 0) return null;
+
+  // Resolve USD price for a token
+  //  - Stable → $1.00
+  //  - Watch token + useTrigger → trigger price
+  //  - Anything else → live SSE price
+  const usdP = (mint: string, useTrigger: boolean): number => {
+    if (STABLE_MINTS.has(mint)) return 1.0;
+    if (useTrigger && watchMint && mint === watchMint && triggerPrice > 0) return triggerPrice;
+    return prices[mint]?.price ?? 0;
+  };
+
+  const fromP  = usdP(fromMint, true);
+  const toP    = usdP(toMint, true);
+  const fromPL = usdP(fromMint, false);
+  const toPL   = usdP(toMint, false);
+
+  if (fromP <= 0 || toP <= 0) return null;
+
+  // spend: input fixed, compute output
+  // receive: output fixed (desired), compute needed input
+  const outAmt = amtMode === 'spend' ? inputAmt * fromP / toP : inputAmt;
+  const inAmt  = amtMode === 'spend' ? inputAmt : inputAmt * toP / fromP;
+  const liveOut = (fromPL > 0 && toPL > 0 && amtMode === 'spend')
+    ? inAmt * fromPL / toPL : 0;
+
+  return {
+    in_amount: inAmt,
+    out_amount: outAmt,
+    in_sym: fromTok.symbol,
+    out_sym: toTok.symbol,
+    trigger_price: triggerPrice,
+    live_price: liveWatchPrice,
+    live_out: liveOut,
+    has_trigger: triggerPrice > 0,
+    has_live: liveWatchPrice > 0 && fromPL > 0 && toPL > 0,
+  };
+}
+
 /* ─── Props ──────────────────────────────────────── */
 
 interface Props {
@@ -271,6 +372,22 @@ export default function AutopilotPanel({
   }, [botLogs.length, subView]);
 
   const activeStrategy = strategies.find((s) => s.id === activeSlot) ?? strategies[0];
+
+  // Pre-compute swap math estimates for every rule in the active strategy.
+  // Rules are processed in order so Leg A's output becomes Leg B's input (chain piping).
+  const swapEstimates: (SwapEstimate | null)[] = (() => {
+    const out: (SwapEstimate | null)[] = [];
+    let prevOut: number | undefined;
+    for (const r of (activeStrategy?.rules ?? [])) {
+      const est = r.action === 'swap'
+        ? computeSwapEstimate(r, prices, prevOut)
+        : null;
+      out.push(est);
+      // Pipe this rule's estimated output as next rule's potential input
+      prevOut = est ? est.out_amount : undefined;
+    }
+    return out;
+  })();
 
   const updateStrategy = useCallback((id: number, patch: Partial<StrategySlot>) => {
     setStrategies((prev) => prev.map((s) => s.id === id ? { ...s, ...patch } : s));
@@ -1055,6 +1172,53 @@ export default function AutopilotPanel({
                                         <span className="sr-chain-filled">✓ received: {r.filled_output}</span>
                                       )}
                                     </div>
+
+                                    {/* Swap Math Preview — estimated output at trigger price vs live price */}
+                                    {(() => {
+                                      const est = swapEstimates[idx];
+                                      if (!est) return null;
+                                      const isReceive = (r.amount_mode ?? 'spend') === 'receive';
+                                      const isChainPrev = r.amount_source === 'prev_output';
+                                      const showLive = est.has_live && est.live_out > 0
+                                        && est.live_price !== est.trigger_price && !isReceive;
+                                      const pctDelta = showLive && est.out_amount > 0
+                                        ? ((est.live_out - est.out_amount) / est.out_amount) * 100 : null;
+                                      return (
+                                        <div className="sr-swap-estimate">
+                                          <span className="sr-est-icon">≈</span>
+                                          {isChainPrev ? (
+                                            // Chain leg: show the pipe — prev rule output → this output
+                                            <span className="sr-est-trigger" title={`Leg A gives ≈${fmtAmt(est.in_amount, est.in_sym)} ${est.in_sym}, swaps to ≈${fmtAmt(est.out_amount, est.out_sym)} ${est.out_sym} at trigger $${est.trigger_price}`}>
+                                              ⛓ {fmtAmt(est.in_amount, est.in_sym)} {est.in_sym} →
+                                              {' ≈ '}{fmtAmt(est.out_amount, est.out_sym)} {est.out_sym}
+                                              {est.has_trigger && <span className="sr-est-price"> @${est.trigger_price.toFixed(2)}</span>}
+                                            </span>
+                                          ) : isReceive ? (
+                                            // Receive mode: show how much you need to spend
+                                            <span className="sr-est-trigger" title={`To receive ${fmtAmt(est.out_amount, est.out_sym)} ${est.out_sym}, you need ≈${fmtAmt(est.in_amount, est.in_sym)} ${est.in_sym}`}>
+                                              need {fmtAmt(est.in_amount, est.in_sym)} {est.in_sym}
+                                              {est.has_trigger && <span className="sr-est-price"> @${est.trigger_price.toFixed(2)}</span>}
+                                            </span>
+                                          ) : (
+                                            // Spend mode: show what you'll get at trigger price
+                                            <span className="sr-est-trigger" title={`Spend ${fmtAmt(est.in_amount, est.in_sym)} ${est.in_sym}, get ≈${fmtAmt(est.out_amount, est.out_sym)} ${est.out_sym} when price hits $${est.trigger_price}`}>
+                                              {fmtAmt(est.out_amount, est.out_sym)} {est.out_sym}
+                                              {est.has_trigger && <span className="sr-est-price"> @${est.trigger_price.toFixed(2)}</span>}
+                                            </span>
+                                          )}
+                                          {showLive && (
+                                            <span className="sr-est-live" title={`Same trade at current live price: $${est.live_price.toFixed(2)}`}>
+                                              live ≈ {fmtAmt(est.live_out, est.out_sym)}
+                                              {pctDelta !== null && (
+                                                <span className={`sr-est-pct ${pctDelta >= 0 ? 'pos' : 'neg'}`}>
+                                                  ({pctDelta > 0 ? '+' : ''}{pctDelta.toFixed(1)}%)
+                                                </span>
+                                              )}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                   </>
                                   );
                                 })()}

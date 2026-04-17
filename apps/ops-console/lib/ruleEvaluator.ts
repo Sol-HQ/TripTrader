@@ -529,8 +529,8 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
       amount = parseFloat(rule.amount_sol) || 0.01;
     }
 
-    const inputSym = findToken(rule.trade_token ?? '')?.symbol ?? 'tokens';
-    const amountLabel = chainedLamports ? `← prev output (${amount.toFixed(4)} ${inputSym})` : `${amount} SOL`;
+    const inputSym = findToken(rule.trade_token ?? '')?.symbol ?? (rule.trade_token === SOL_MINT ? 'SOL' : 'tokens');
+    const amountLabel = chainedLamports ? `← prev output (${amount.toFixed(4)} ${inputSym})` : `${amount} ${inputSym}`;
     const fullDetail = `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amountLabel} — ${detail}`;
 
     ctx.addLog('strategy', fullDetail);
@@ -646,12 +646,13 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
   }
 
   try {
-    // Use chained lamports directly if available (prev_output), otherwise convert from SOL float
-    const amountLamports = chainedLamports ?? String(Math.floor(amount * 1e9));
     const side = rule.action === 'swap' ? 'buy' : rule.action;
     // Resolve input/output mints from rule fields if available, fallback to strategy-level token
     const inputMint = rule.trade_token || (side === 'buy' ? SOL_MINT : ctx.tokenMint);
     const outputMint = rule.swap_to || (side === 'buy' ? ctx.tokenMint : SOL_MINT);
+    // Use the input token's actual decimals — critical for non-SOL inputs (e.g. USDC=6, BONK=5)
+    const inputDecimals = findToken(inputMint)?.decimals ?? 9;
+    const amountLamports = chainedLamports ?? String(Math.floor(amount * (10 ** inputDecimals)));
 
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
@@ -673,9 +674,11 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
     const data = await res.json();
 
     if (res.ok) {
+      const inSym = findToken(inputMint)?.symbol ?? 'tokens';
+      const outSym = findToken(outputMint)?.symbol ?? 'tokens';
       if (ctx.dryRun) {
-        showToast('success', 'Paper Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} SOL — simulated`);
-        ctx.addBotLog('trade', 'strategy', `PAPER rule #${idx + 1}: simulated — quote: ${data.quote?.inAmount ?? '?'} → ${data.quote?.outAmount ?? '?'}`);
+        showToast('success', 'Paper Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount} ${inSym} — simulated`);
+        ctx.addBotLog('trade', 'strategy', `PAPER rule #${idx + 1}: simulated — quote: ${data.quote?.inAmount ?? '?'} ${inSym} → ${data.quote?.outAmount ?? '?'} ${outSym}`);
         ctx.onRuleFilled({
           ruleId: rule.id,
           status: 'simulated',
@@ -683,7 +686,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
         });
       } else {
         const sig = data.signature ?? '';
-        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount.toFixed(4)} SOL — tx: ${sig.slice(0, 12)}...`);
+        showToast('success', 'Strategy Trade', `Rule #${idx + 1}: ${rule.action.toUpperCase()} ${amount.toFixed(4)} ${inSym} → ${outSym} — tx: ${sig.slice(0, 12)}...`);
         ctx.addBotLog('trade', 'strategy', `FILLED rule #${idx + 1}: tx ${sig} [${data.backend ?? 'unknown'}]`);
         ctx.onRuleFilled({
           ruleId: rule.id,
