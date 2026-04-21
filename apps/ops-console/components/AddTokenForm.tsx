@@ -157,6 +157,10 @@ export default function AddTokenForm({ onAdded, existingMints }: AddTokenFormPro
         body: JSON.stringify({
           mint: meta.mint,
           symbol: meta.symbol,
+          name: meta.name,
+          decimals: meta.decimals,
+          logoURI: meta.logoURI,
+          metadataSource: meta.source,
           tier,
           auto_trade_allowed: false,
         }),

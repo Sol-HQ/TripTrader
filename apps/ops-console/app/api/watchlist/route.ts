@@ -32,9 +32,15 @@ function isValidMint(mint: string): boolean {
 }
 
 export async function GET() {
+  // Select full metadata — new columns (name, decimals, logo_uri,
+  // metadata_source, updated_at) land from migration 017 onward.
+  // Older databases silently return NULL for those columns; clients
+  // fall through to their local cache + Jupiter resolver.
   const { data, error } = await supabaseAdmin
     .from('watchlists')
-    .select('token_mint, symbol, token_tier, auto_trade_allowed')
+    .select(
+      'token_mint, symbol, name, decimals, logo_uri, metadata_source, token_tier, auto_trade_allowed, updated_at',
+    )
     .order('created_at', { ascending: true });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -48,6 +54,10 @@ export async function POST(req: Request) {
   let body: {
     mint?: string;
     symbol?: string;
+    name?: string;
+    decimals?: number;
+    logoURI?: string;
+    metadataSource?: string;
     tier?: string;
     auto_trade_allowed?: boolean;
   };
@@ -102,15 +112,39 @@ export async function POST(req: Request) {
     );
   }
 
+  // Optional metadata — validated loosely so older clients that only
+  // know { mint, symbol, tier } keep working.
+  const decimalsNum = Number(body?.decimals);
+  const decimals =
+    Number.isInteger(decimalsNum) && decimalsNum >= 0 && decimalsNum <= 18
+      ? decimalsNum
+      : null;
+  const nameRaw = typeof body?.name === 'string' ? body.name.trim() : '';
+  const name = nameRaw && nameRaw.length <= 64 ? nameRaw : null;
+  const logoRaw = typeof body?.logoURI === 'string' ? body.logoURI.trim() : '';
+  const logoUri = logoRaw && logoRaw.length <= 512 ? logoRaw : null;
+  const sourceRaw =
+    typeof body?.metadataSource === 'string' ? body.metadataSource.trim() : '';
+  const metadataSource =
+    sourceRaw && ['jupiter', 'dexscreener', 'onchain', 'manual'].includes(sourceRaw)
+      ? sourceRaw
+      : null;
+
   const { data, error } = await supabaseAdmin
     .from('watchlists')
     .insert({
       token_mint: mint,
       symbol,
+      name,
+      decimals,
+      logo_uri: logoUri,
+      metadata_source: metadataSource,
       token_tier: tierInput,
       auto_trade_allowed: autoTrade,
     })
-    .select('token_mint, symbol, token_tier, auto_trade_allowed')
+    .select(
+      'token_mint, symbol, name, decimals, logo_uri, metadata_source, token_tier, auto_trade_allowed',
+    )
     .single();
 
   if (error) {

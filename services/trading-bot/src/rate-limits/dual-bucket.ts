@@ -60,6 +60,11 @@ export class DualBucketLimiter {
    * Acquire a token for a DATA call. Alternates KNIGHT1 and KNIGHT2
    * to spread load evenly and maximize effective RPS. Falls through
    * to whichever bucket has capacity if the preferred one is empty.
+   *
+   * Fairness note: when both buckets are empty and we must block, we
+   * wait on whichever bucket was preferred for this call. Without that,
+   * all blocking falls on KNIGHT1 and KNIGHT2 underuses its quota at
+   * saturation.
    */
   async acquire(): Promise<DualBucketAcquireResult> {
     const tryOrder: BucketKind[] =
@@ -73,9 +78,14 @@ export class DualBucketLimiter {
       if (bucket.tryAcquire()) return { bucket: label };
     }
 
-    // Both empty (or knight2 disabled and knight1 empty) — wait on knight1.
-    await this.knight1.acquire();
-    return { bucket: 'knight1' };
+    // Both empty — wait on the preferred-this-round bucket so blocking
+    // load is balanced across buckets over time.
+    const preferred = tryOrder.find(
+      (b) => b === 'knight1' || this.knight2Enabled,
+    ) ?? 'knight1';
+    const bucket = preferred === 'knight1' ? this.knight1 : this.knight2;
+    await bucket.acquire();
+    return { bucket: preferred };
   }
 
   /**

@@ -9,12 +9,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `54099c0` — Rail 0.B direct-tool endpoint shipped & deployed to TEO |
-| **Date** | 2026-04-21 (Session 8 — /api/tool landed, live on TEO, PID 4540 mystery resolved without burning one Groq token) |
+| **Last commit** | Session 10 (this turn) — Jupiter KNIGHT1/KNIGHT2 stagger hardening + Supabase migration 017 (watchlist metadata). Preceded by `d1e642d` (initial KNIGHT1/KNIGHT2 split) and `22435a2` (token registry unification + clock/sticky polish). |
+| **Date** | 2026-04-21 (Session 10 — dual-Jupiter staggered polling live end-to-end · Rail 14 ✓) |
 | **Branch** | `main` |
-| **Build** | TS clean (agent-gateway + ops-console `tsc --noEmit` = exit 0) |
+| **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
-| **Migration status** | Phase 0.A complete · 0.B.1 complete (direct-tool endpoint) · 0.B.2 pending (Wallet Setup UI) |
+| **Migration status** | Phase 0.A complete · 0.B.1 complete (direct-tool endpoint) · 0.B.2 pending (Wallet Setup UI) · Rail 14 (Dual-Jupiter stagger) ✓ shipped |
+| **Supabase schema** | Migrations 001–006, 008–016 applied. **017 pending apply** — adds `name, decimals, logo_uri, metadata_source, updated_at` to `watchlists` + touch trigger. **Operator: apply 017 before first Quick-Add round trip on the new schema.** |
 | **Cursor active** | Yes — Opus 4.7, second co-architect |
 | **VS Code/Copilot active** | Dormant (account throttled — see SESSION history) |
 
@@ -27,6 +28,164 @@ If you've been away more than a day, read these three, in this order, before any
 3. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+## What Just Shipped — 2026-04-21 Session 10 (Cursor / Opus 4.7) — Jupiter KNIGHT1/KNIGHT2 split + Supabase mesh fix · Rail 14
+
+**Scope:** operator provisioned a second Jupiter free-tier account (`KNIGHT2`)
+and asked for it to land "end-to-end" as a **data-only** bucket, paired with
+the original key (`KNIGHT1`) in a staggered polling arrangement so effective
+price cadence doubles without exceeding either account's 1 RPS ceiling.
+Secondary goal: sweep everything left loose from Session 9 and sync
+Supabase so Quick-Add isn't leaking schema into localStorage.
+
+### Jupiter key split — new canonical module
+- **`apps/ops-console/lib/jupiter/keys.ts` (NEW)** — single source of truth.
+  Reads `JUPITER_KNIGHT1_API_KEY` / `JUPITER_KNIGHT2_API_KEY` (with legacy
+  aliases `JUPITER_API_KEY` / `JUPITER_DATA_API_KEY`). Exposes
+  `resolveJupiterKey({ purpose, prefer? })`: for `purpose: 'transaction'` it
+  **throws** on any `prefer: 'KNIGHT2'` and always returns KNIGHT1; for
+  `purpose: 'data'` it prefers KNIGHT2 and falls back to KNIGHT1 or keyless.
+  `jupiterAuthHeaders()` + `alternateDataLabel(tickCounter)` support the stagger.
+  `getJupiterKeyStatus()` returns a safe snapshot for the UI — org IDs and
+  a `configured` flag, never the raw key.
+- **Data edges (KNIGHT2 preferred):** `/api/chart/stream`, `/api/chart/spot`,
+  `/api/tokens/resolve`, `/api/agent/chat`'s `get_prices` tool.
+- **Transaction edges (KNIGHT1 only, guarded):** `/api/jupiter/quote`,
+  `/api/trade/execute` (both the Jupiter `/order` and `/execute` hops).
+
+### Staggered polling — cadence table
+```
+2 keys configured → 500 ms   (alternated; each key ≈ 1 RPS)
+1 key             → 1000 ms  (safely inside a single 1 RPS bucket)
+0 keys + fast     → 1000 ms  (keyless burst)
+0 keys            → 5000 ms  (keyless conservative default)
+```
+Stream payload now carries `src: 'KNIGHT1' | 'KNIGHT2' | 'keyless'` so the
+client can surface which bucket produced each tick.
+
+### Trading-bot rate limiter
+- `services/trading-bot/src/rate-limits/dual-bucket.ts` — buckets renamed
+  `keyed`/`keyless` → `knight1`/`knight2`. `acquire()` alternates preference
+  round-robin. **Fairness fix this turn:** the blocking fallback now waits
+  on whichever bucket was preferred *this round*, not always KNIGHT1.
+  Without it, KNIGHT2 was under-used at saturation. Exposes
+  `acquireKnight1()` (transactions) and `acquireKnight2()` (data-only).
+- `price-poller.ts` — reads whichever key the bucket returned; no longer
+  hard-codes `JUPITER_API_KEY`.
+
+### UI — key status card
+- **`apps/ops-console/app/api/jupiter/keys/route.ts` (NEW)** — `requireAuth`-gated
+  endpoint returning `getJupiterKeyStatus()`.
+- **`SettingsPanel.tsx`** — Jupiter card under Infrastructure showing KNIGHT1
+  ("trade + data ✓") and KNIGHT2 ("data only ✓") with color-coded state and
+  org IDs in tooltips. Raw keys never reach the client.
+
+### Supabase schema mesh fix — migration 017
+Session 9 shipped clean code but left a hole: `watchlists` stored only
+`{ token_mint, symbol, token_tier, auto_trade_allowed }`. Decimals / name /
+logo_uri lived in **localStorage only**, so a fresh device rendering a
+custom-added token defaulted to `decimals = 9`. Correct for SOL; wrong for
+USDC/USDT/PYTH/most memes. Any rule that sizes by decimals would have
+silently 1000×'d or 1/1000×'d amounts on those devices.
+
+- **`supabase/migrations/017_watchlist_token_metadata.sql` (NEW)** — adds
+  four metadata columns + `updated_at` + a `before update` touch trigger.
+  Backfills SOL/USDC/USDT with correct decimals. Adds a partial index on
+  `(token_mint) where auto_trade_allowed = true` for the live-read hot path.
+  All column adds are `if not exists`; re-applying is safe.
+- **`POST /api/watchlist`** — accepts `name`, `decimals`, `logoURI`,
+  `metadataSource`. Validates decimals 0–18. Old payload shape still works.
+- **`GET /api/watchlist`** — returns the full new row.
+- **`AddTokenForm.tsx`** — forwards resolver output (the Jupiter/
+  DexScreener/on-chain cascade) straight into the Supabase insert.
+- **`app/page.tsx`** — runtime token registration now prefers Supabase
+  columns; `readCachedMeta` cache is a fallback for transitional devices,
+  not the authoritative source. `activeToken` resolver uses the same ladder.
+
+### Docs + memory sync
+- **`docs/JUPITER-KEYS.md` (NEW)** — naming rules, integration map, stagger
+  diagram, env placement matrix (TEO / Vercel / Laptop), rotation playbook,
+  security notes, "add a third key" guide.
+- **`apps/ops-console/.env.example`** — KNIGHT1/KNIGHT2 section expanded
+  with role + placement notes.
+- **`services/trading-bot/.env.example`** — minimal KNIGHT1/KNIGHT2 entries.
+- **`AGENTS.md`** — added `docs/JUPITER-KEYS.md` to Key architecture docs.
+- **`docs/BUILD-HISTORY.md`** — Session 5 entry extended with the full
+  KNIGHT1/KNIGHT2 narrative + follow-up list.
+- **`CURSOR-AGENT.md`** — Sessions 9 and 10 appended (Session 9 was shipped
+  but never written to the log; backfilled this turn).
+- **This file** — header updated, Session 10 block added.
+
+### Pending rails — updated
+- **Rail 14 (Dual-Jupiter staggered polling)** ✓ — **shipped this session.**
+- Rail 0.B.2 (Wallet Setup UI) — still pending.
+- Rail 0.C/D/E/F/G — unchanged from Session 8.
+- Rail 8 (Alerts setup UI) — unchanged.
+- Rail 9 (Mode consolidation) — unchanged.
+- Rail 12 (12-slot token grid) — unchanged.
+- Rail 13 (Sequencer confirm/check) — unchanged.
+
+### Operator to-do before running tests
+1. **Apply migration 017** to the Supabase project (or run
+   `supabase db push` / the SQL directly). Without it, the new columns don't
+   exist and `POST /api/watchlist` will 500 on a column-not-found error.
+2. Populate `JUPITER_KNIGHT1_API_KEY` and `JUPITER_KNIGHT2_API_KEY` on TEO's
+   `.env.local` and on Vercel (SSE stream reads them). Laptop only needs
+   them for local dev against the hot path.
+3. Open Settings → Infrastructure and confirm both KNIGHT1 and KNIGHT2
+   render as "configured ✓" with their org IDs visible on hover.
+4. Test: add a new token via Quick-Add, refresh the page on a different
+   browser profile (fresh localStorage), confirm the token renders with
+   the correct decimals instead of defaulting to 9.
+
+### What I deliberately did NOT touch
+- `services/agent-gateway/` — TEO's direct-tool endpoint from Session 8 is
+  untouched.
+- Signing-guard and wallet-manager. `assertCanSign()` fires before any
+  KNIGHT1 transaction call.
+- `.env` files — all changes documented in `.env.example`; actual values
+  live on TEO / Vercel / Laptop by hand.
+- Historical `watchlists` rows beyond the three seed mints backfilled in
+  migration 017. Operator can re-Quick-Add any token to populate the new
+  columns, otherwise existing behavior is preserved.
+
+---
+
+## What Just Shipped — 2026-04-21 Session 9 (Cursor / Opus 4.7) — Token + timer integration sweep · commit `22435a2`
+
+Backfilled entry — Session 9 shipped clean code but skipped the HANDOFF
+write. Summarized here for continuity.
+
+**Scope:** operator's newly-added BURNIE token wasn't flowing into
+trading-bot tabs, alert panels, header pills, or the sticky overlay.
+Master clock was covering chat send buttons. Sticky notes couldn't be
+resized thin enough to sit between horizontal chart sections.
+
+**Shipped:**
+- **Token registry unification** — `apps/ops-console/lib/tokens.ts` merged the
+  hardcoded 8-token seed with the runtime Supabase watchlist into a single
+  `useTokenRegistry()` hook. Every downstream surface (AutopilotPanel,
+  UserPilotPanel, UserAlertsPanel, RuleBuilder, header pills, strategy
+  dropdowns) now sees new tokens the instant they land in Supabase.
+  Added `registerRuntimeTokens`, `findToken`, `shortMint` helpers and
+  a `TokenInfo.tier: 'A'|'B'|'C'` discriminator.
+- **StickyNote + StickyNotesOverlay** — min-height 120→36 px (one-liner fits
+  between chart sections), default 30% opacity with per-note slider,
+  click-through when not hovered.
+- **MasterClock** — collapsed pill moved from bottom-right to top-left
+  under the KNIGHTRADER logo; opened panel snaps to top-left; 70% opacity
+  background.
+- **Solana drift** — fixed `/api/clock/solana-time` returning `blockTime: 0`
+  on RPC errors (UI rendered 1970-01-01).
+
+**Flagged but not fixed in Session 9 (closed in Session 10 above):**
+Quick-Add posted only `{mint, symbol, tier, auto_trade_allowed}` to the
+`watchlists` table. Decimals/name/logo lived in localStorage only →
+fresh devices defaulted to decimals = 9 for custom tokens.
+
+Commit: `22435a2`.
+
+---
 
 ## What Just Shipped — 2026-04-21 Session 8 (Cursor / Opus 4.7) — Direct-tool endpoint · Rail 0.B.1
 

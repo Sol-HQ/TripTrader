@@ -48,17 +48,22 @@ export async function GET(req: NextRequest) {
   const fast = req.nextUrl.searchParams.get('fast') === 'true';
 
   // Pick cadence based on how many keys we have.
+  //   both keys → 500 ms (alternated, each key ≈ 1 req/s).
+  //   one key   → 1 s   (safely inside the free-tier 1 RPS bucket).
+  //   no keys   → fast? 1 s : 5 s (keyless endpoints are reliable up to
+  //               ~0.5 RPS, so 5 s is the conservative default).
   const keys = getJupiterKeys();
-  const bothKeys = Boolean(keys.KNIGHT1.apiKey && keys.KNIGHT2.apiKey);
-  const anyKey = Boolean(keys.KNIGHT1.apiKey || keys.KNIGHT2.apiKey);
+  const keysConfigured =
+    (keys.KNIGHT1.apiKey ? 1 : 0) + (keys.KNIGHT2.apiKey ? 1 : 0);
 
-  const intervalMs = bothKeys
-    ? TICK_INTERVAL_STAGGER_MS
-    : anyKey && fast
-      ? TICK_INTERVAL_FAST_MS
-      : anyKey
+  const intervalMs =
+    keysConfigured === 2
+      ? TICK_INTERVAL_STAGGER_MS
+      : keysConfigured === 1
         ? TICK_INTERVAL_FAST_MS
-        : TICK_INTERVAL_MS;
+        : fast
+          ? TICK_INTERVAL_FAST_MS
+          : TICK_INTERVAL_MS;
 
   const encoder = new TextEncoder();
   let intervalId: ReturnType<typeof setInterval> | null = null;

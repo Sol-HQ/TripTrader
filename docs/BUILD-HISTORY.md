@@ -236,6 +236,44 @@ and the "adding a third key" procedure.
 - Add a server-side smoke test that hits the SettingsPanel keys
   endpoint and asserts both slots report `configured: true` on
   staging before deploying a rotation.
+- `apps/ops-console/app/api/agent/chat/route.ts` `get_prices` tool
+  still uses the seed KNOWN_TOKENS list. Merge it with runtime
+  watchlists so the chat agent sees operator-added tokens.
+- Add a read-only `GET /api/tokens` endpoint so Vercel mirrors can
+  render the runtime token list without a client session.
+
+### Session 5 addendum — Hardening + Supabase mesh (2026-04-21)
+
+Follow-on sweep after the initial KNIGHT1/KNIGHT2 split committed.
+Three concrete fixes landed:
+
+1. **`app/api/chart/stream/route.ts`** — interval ladder rewritten
+   as a clear count-based switch. Old ternary had a redundant leaf
+   (`anyKey && fast : anyKey` both returning `TICK_INTERVAL_FAST_MS`).
+   Cadences unchanged: 500 ms / 1 s / 5 s.
+2. **`services/trading-bot/src/rate-limits/dual-bucket.ts`** —
+   fairness fix in the blocking fallback. When both buckets are
+   empty we now `await` on whichever bucket was preferred *this
+   round* rather than always KNIGHT1. Prevents KNIGHT2 from being
+   under-used at saturation.
+3. **Supabase migration 017** — adds
+   `watchlists.{name, decimals, logo_uri, metadata_source, updated_at}`
+   + a `before update` touch trigger + a partial index on
+   `(token_mint) where auto_trade_allowed = true`. Backfills
+   SOL/USDC/USDT. Closes the "decimals live in localStorage only"
+   hole that Session 9 introduced — without this, fresh devices
+   rendered custom tokens with decimals = 9 (wrong for everything
+   but SOL, 1000× amount-scaling hazard on any rule that sizes by
+   decimals).
+4. **Watchlist write path** — `POST /api/watchlist` and
+   `AddTokenForm.tsx` now pass `name`, `decimals`, `logoURI`,
+   `metadataSource` from the resolver straight into Supabase.
+   `app/page.tsx` runtime-register prefers DB columns over the
+   localStorage cache. Cache becomes a transitional fallback.
+
+**Operator must apply migration 017** before the new write path is
+exercised, otherwise `POST /api/watchlist` will 500 with a
+column-not-found error.
 
 ### Session 3 — TEO Setup + Agent Wiring (commits 6f82224 → current)
 

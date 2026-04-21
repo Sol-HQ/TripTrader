@@ -39,6 +39,13 @@ interface WatchlistItem {
   symbol: string;
   token_tier: string;
   auto_trade_allowed: boolean;
+  // Metadata columns introduced by migration 017. All optional for
+  // back-compat with databases that haven't run the migration yet.
+  name?: string | null;
+  decimals?: number | null;
+  logo_uri?: string | null;
+  metadata_source?: string | null;
+  updated_at?: string | null;
 }
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'] as const;
@@ -310,15 +317,26 @@ export default function TerminalPage() {
    */
   useEffect(() => {
     const runtimeTokens: TokenInfo[] = watchlist.map((w) => {
+      // Resolution order for each field:
+      //   1. Supabase row (authoritative once migration 017 has run)
+      //   2. localStorage cache from a prior Quick-Add on this device
+      //   3. Derived fallback (short mint / symbol / Solana default 9)
+      // Decimals specifically must be correct — a 9-vs-6 mismatch
+      // silently inflates or shrinks trade amounts by 1000x.
       const cached = readCachedMeta(w.token_mint);
+      const dbDecimals =
+        typeof w.decimals === 'number' && w.decimals >= 0 ? w.decimals : null;
+      const cacheDecimals =
+        typeof cached?.decimals === 'number' && cached.decimals >= 0 ? cached.decimals : null;
       return {
         mint: w.token_mint,
         symbol: w.symbol || cached?.symbol || shortMint(w.token_mint),
-        name: cached?.name || w.symbol || shortMint(w.token_mint),
-        // decimals default to 9 (the Solana norm) if we never resolved it —
-        // this is safer than 0 which would silently truncate to 1-unit
-        // trades on any rule that sizes by decimals.
-        decimals: typeof cached?.decimals === 'number' && cached.decimals >= 0 ? cached.decimals : 9,
+        name:
+          (w.name ?? '').trim() ||
+          cached?.name ||
+          w.symbol ||
+          shortMint(w.token_mint),
+        decimals: dbDecimals ?? cacheDecimals ?? 9,
         coingeckoId: '',
         tier: (w.token_tier as 'A' | 'B' | 'C') || 'C',
       };
@@ -340,11 +358,23 @@ export default function TerminalPage() {
     const wlRow = watchlist.find((w) => w.token_mint === activeMint);
     const cached = readCachedMeta(activeMint);
     if (wlRow || cached) {
+      const dbDecimals =
+        typeof wlRow?.decimals === 'number' && wlRow.decimals >= 0
+          ? wlRow.decimals
+          : null;
+      const cacheDecimals =
+        typeof cached?.decimals === 'number' && cached.decimals >= 0
+          ? cached.decimals
+          : null;
       return {
         mint: activeMint,
         symbol: wlRow?.symbol ?? cached?.symbol ?? shortMint(activeMint),
-        name: cached?.name ?? wlRow?.symbol ?? shortMint(activeMint),
-        decimals: cached?.decimals ?? 0,
+        name:
+          (wlRow?.name ?? '').trim() ||
+          cached?.name ||
+          wlRow?.symbol ||
+          shortMint(activeMint),
+        decimals: dbDecimals ?? cacheDecimals ?? 9,
         coingeckoId: '',
       };
     }
