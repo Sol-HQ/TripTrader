@@ -8,7 +8,8 @@
     "bot": "pnpm --filter @trading/bot dev",
     "bot:build": "pnpm --filter @trading/bot build",
     "lint": "echo 'Add eslint/turbo/biome as preferred'",
-    "typecheck": "pnpm --filter @trading/bot typecheck"
+    "typecheck": "pnpm --filter @trading/bot typecheck",
+    "config-map": "node scripts/generate-config-map.mjs"
   },
   "workspaces": [
     "services/*",

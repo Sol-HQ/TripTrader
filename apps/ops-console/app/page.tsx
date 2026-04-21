@@ -13,6 +13,8 @@ import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
 import ChartAnnotations from '@/components/ChartAnnotations';
+import MasterClock from '@/components/MasterClock';
+import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
 import { authHeaders } from '@/lib/auth-headers';
 import { useWallet } from '@solana/wallet-adapter-react';
@@ -285,10 +287,75 @@ export default function TerminalPage() {
 
   /* ─── Derived from unified token registry ──────── */
 
-  const activeToken: TokenInfo = findToken(activeMint) ?? KNOWN_TOKENS[0];
+  // Active token resolution order:
+  //   1. KNOWN_TOKENS (hardcoded blessed list)
+  //   2. Watchlist row (carries at least a symbol)
+  //   3. localStorage cache of resolved metadata from Quick-Add
+  //   4. Fallback to SOL so the UI never crashes
+  const activeToken: TokenInfo = useMemo(() => {
+    const fromKnown = findToken(activeMint);
+    if (fromKnown) return fromKnown;
+    const wlRow = watchlist.find((w) => w.token_mint === activeMint);
+    const cached = readCachedMeta(activeMint);
+    if (wlRow || cached) {
+      return {
+        mint: activeMint,
+        symbol: wlRow?.symbol ?? cached?.symbol ?? shortMint(activeMint),
+        name: cached?.name ?? wlRow?.symbol ?? shortMint(activeMint),
+        decimals: cached?.decimals ?? 0,
+        coingeckoId: '',
+      };
+    }
+    return KNOWN_TOKENS[0];
+  }, [activeMint, watchlist]);
   const activePrice = prices[activeMint]?.price ?? 0;
   const activeChange = prices[activeMint]?.change24h ?? 0;
   const activeTier = watchlist.find((w) => w.token_mint === activeMint)?.token_tier ?? '—';
+
+  /**
+   * Refetch the watchlist from the server — called after Quick-Add / delete.
+   * Declared as a stable useCallback so passing it to children doesn't rerender.
+   */
+  const reloadWatchlist = useCallback(async () => {
+    try {
+      const res = await fetch('/api/watchlist');
+      if (!res.ok) return;
+      const wl: WatchlistItem[] = await res.json();
+      setWatchlist(wl);
+    } catch {
+      // Swallow — the event log already surfaces load errors on boot.
+    }
+  }, []);
+
+  /**
+   * Remove a token from the watchlist. Guards against deleting SOL client-side
+   * to match the server-side guard in /api/watchlist/[mint]/route.ts.
+   */
+  const handleDeleteToken = useCallback(
+    async (mint: string, symbol: string) => {
+      if (mint === SOL_MINT) return;
+      const confirmed = window.confirm(`Remove ${symbol} from watchlist?`);
+      if (!confirmed) return;
+      try {
+        const res = await fetch(`/api/watchlist/${encodeURIComponent(mint)}`, {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          addLog('error', `Delete failed: ${j?.error ?? res.status}`);
+          return;
+        }
+        addLog('system', `Removed ${symbol} from watchlist`);
+        if (activeMint === mint) setActiveMint(KNOWN_TOKENS[0].mint);
+        await reloadWatchlist();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        addLog('error', `Delete failed: ${msg}`);
+      }
+    },
+    [activeMint, addLog, reloadWatchlist],
+  );
 
   /* ─── Autopilot system status (lock-in gating, notify mix, readiness) ──────── */
   // These power the header traffic lights. A strategy is "fully locked in"
@@ -1275,6 +1342,7 @@ export default function TerminalPage() {
         </div>
       </div>
       <StickyNotesHost />
+      <MasterClock />
 
       {/* ── Sidebar ─────────────────────────────── */}
       <div className="terminal-sidebar">
@@ -1394,6 +1462,17 @@ export default function TerminalPage() {
           {/* ── Tokens Tab ── */}
           {sidebarTab === 'tokens' && (
             <div>
+              <AddTokenForm
+                onAdded={async (item) => {
+                  await reloadWatchlist();
+                  setActiveMint(item.token_mint);
+                  addLog('system', `Added ${item.symbol} to watchlist`);
+                }}
+                existingMints={[
+                  ...KNOWN_TOKENS.map((t) => t.mint),
+                  ...watchlist.map((w) => w.token_mint),
+                ]}
+              />
               <div className="tokens-section-title">Known Tokens</div>
               {KNOWN_TOKENS.map((t) => {
                 const wlEntry = watchlist.find((w) => w.token_mint === t.mint);
@@ -1441,6 +1520,28 @@ export default function TerminalPage() {
                     </div>
                     <div className="token-list-right">
                       <span className={`watchlist-tier ${w.token_tier}`}>{w.token_tier}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteToken(w.token_mint, w.symbol);
+                        }}
+                        title={`Remove ${w.symbol} from watchlist`}
+                        aria-label={`Remove ${w.symbol}`}
+                        style={{
+                          marginLeft: 6,
+                          background: 'transparent',
+                          border: '1px solid rgba(248,113,113,0.35)',
+                          color: '#f87171',
+                          borderRadius: 4,
+                          padding: '0 6px',
+                          fontSize: 11,
+                          lineHeight: '16px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        ×
+                      </button>
                     </div>
                   </div>
                 ))}

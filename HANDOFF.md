@@ -9,17 +9,52 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `384cbc9` (tag `v1-frozen-2026-04-20`) |
-| **Date** | 2026-04-20 (overnight) |
+| **Last commit** | `db2d80f` (tag `v1-frozen-2026-04-20` still points at `384cbc9`) |
+| **Date** | 2026-04-21 (Session 5 — Rails 3/4/5/6) |
 | **Branch** | `main` |
-| **Build** | TS clean (apps/ops-console `tsc --noEmit` = exit 0) |
-| **Pushed** | Pending operator greenlight — two uncommitted local sessions (Rail 1 + TEO pipe) |
+| **Build** | TS clean (apps/ops-console `tsc --noEmit` = exit 0); smoke tests green |
+| **Pushed** | Pending operator greenlight — Rails 3/4/5/6 uncommitted |
 | **Cursor active** | Yes — Opus 4.7, second co-architect |
 | **VS Code/Copilot active** | Dormant (account throttled — see SESSION history) |
 
 ## Start Here — The Operator Guide
 
 If you've been away for more than a day, start by reading **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — it's the single self-contained explainer for the three-machine architecture, where keys live, what runs on TEO, how work syncs out to GitHub / Vercel / TEO / Supabase, and five independent ways to reach TEO when any single tool is down.
+
+## What Just Shipped — 2026-04-21 Session 5 (Cursor / Opus 4.7) — Rails 3/4/5/6
+
+Operator woke up, reported TEO chat "fetch failed" (he was on the Vercel UI which cannot reach a private LAN IP) and asked for: visible model indicators, alerts louder + phone push, a real UI clock, a way to add new tokens, and a master map of every configurable knob. All shipped additively — zero changes to signing flow, wallet-manager, or trading-bot stubs.
+
+### Rail 3 — Master Clock (UI + Solana drift)
+- `apps/ops-console/lib/master-clock/{types,clocks,format,useMasterClock,index}.ts` — **New.** `RealtimeClock` + `TestClock`, Intl-based ET/UTC/Solana formatting, drift thresholds, `useMasterClock()` hook (1s local tick, 30s Solana poll, pauses when tab hidden).
+- `apps/ops-console/app/api/clock/solana-time/route.ts` — **New.** Server-side `getSlot`/`getBlockTime` on the configured RPC; returns `{ slot, blockTime, driftMs }`.
+- `apps/ops-console/components/MasterClock.tsx` — **New.** Bottom-right liquid-crystal display, collapsible, three lanes (ET · UTC · SOL) with drift pill (green/amber/red).
+- Mounted in `app/page.tsx`.
+
+### Rail 4 — Alerts: louder + phone push
+- `apps/ops-console/lib/toast.ts` — `alert` level now plays a louder double-beep (A5 → E6, 0.9s, gain 0.35). `warning`+`alert` toasts forward server-side to `/api/alerts/push` (fire-and-forget).
+- `apps/ops-console/lib/alerts/push.ts` — **New.** Telegram provider. Gated by `PUSH_ENABLED`, `PUSH_MIN_LEVEL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. No-ops cleanly when unconfigured.
+- `apps/ops-console/app/api/alerts/push/route.ts` — **New.** `requireAuth`-gated. In-memory rate limiter (30/min/IP) to prevent abuse if the PIN leaks.
+- `docs/ALERTS-SETUP.md` — **New.** Step-by-step Telegram bot setup for the operator.
+
+### Rail 5 — Master Config Map
+- `scripts/generate-config-map.mjs` — **New.** Scans repo for `process.env.X` reads and `.env.example` declarations; classifies into 5 tiers (🔐 WALLET · 🔒 SECRET · 🌍 PUBLIC · 🔗 URL · ⚙️ CONFIG); flags undeclared vars; detects platform-provided vars (`VERCEL`, `NODE_ENV`, etc.) and labels them rather than false-flagging them.
+- `docs/CONFIG-MAP.md` — **Generated.** 67 vars tracked. Includes a hardcoded-addresses section pulled from `apps/ops-console/lib/tokens.ts`. Regenerate any time with `pnpm config-map`.
+- `package.json` — added `"config-map"` script.
+
+### Rail 6 — Token Quick-Add
+- `apps/ops-console/app/api/tokens/resolve/route.ts` — **New.** POST `{ mint }` → resolves via Jupiter `lite-api.jup.ag/tokens/v2/search`, falls back to DexScreener, finally on-chain SPL mint info (always mainnet RPC, since pump-era tokens are mainnet-first). 5-minute in-process cache.
+- `apps/ops-console/app/api/watchlist/route.ts` — Added `POST` (auth-gated) to add a mint to the Supabase watchlist.
+- `apps/ops-console/app/api/watchlist/[mint]/route.ts` — **New.** `DELETE` (auth-gated). Refuses to delete wSOL.
+- `apps/ops-console/components/AddTokenForm.tsx` — **New.** Paste mint → preview card (symbol/name/decimals + source badge) → choose tier → add. Caches resolved metadata in `localStorage` so the main page can render unknown-tier tokens without crashing.
+- `apps/ops-console/app/page.tsx` — Hardened `activeToken` resolution (falls back through `KNOWN_TOKENS` → watchlist → localStorage cache → wSOL); added AddTokenForm and per-row delete button for watchlist-only tokens.
+- **Verified end-to-end**: operator's `CGEDT9QZDvvH5GmVkWJH2BXiMJqMJySC9ihWyr7Spump` (BARNEY) resolved with correct decimals and is addable to watchlist.
+
+### Notes
+- No commits yet; staged for operator review. TypeScript passes clean on ops-console.
+- TEO chat "fetch failed" earlier today was root-caused to the operator being on the Vercel-hosted UI (Vercel's serverless functions cannot reach `192.168.100.150:4400` on his LAN). The fix is now live in code as hint-rich error messaging (`docs/OPERATOR-GUIDE.md` has the five independent ways to reach TEO); the one-liner for the operator is: **use `pnpm dev` on PRIMARY for TEO chat, or set up a tunnel.**
+
+---
 
 ## What Just Shipped — 2026-04-20 Overnight (Cursor / Opus 4.7)
 

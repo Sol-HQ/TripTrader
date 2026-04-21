@@ -291,13 +291,45 @@ You said "I'm trusting you" and "spend some time doing it." I kept the scope tig
 
 ---
 
+## Session 5 — 2026-04-21 — Rails 3/4/5/6 (Clock · Alerts · Config Map · Token Quick-Add)
+
+Operator woke with a short, concrete list: "chat fetch-failed from Vercel, model indicators aren't obvious, I don't see our clock, alerts aren't loud enough and I need them on my phone, I need to add a BARNEY token, and I want one map for every knob." Four rails answered that list.
+
+### What I built (all additive — zero changes to signing / wallet-manager / trading-bot)
+
+- **Rail 3 — Master Clock.** `lib/master-clock/*` (Realtime + Test clocks, Intl formatting, `useMasterClock` hook), `app/api/clock/solana-time/route.ts` (server-side `getSlot`/`getBlockTime` drift probe), `components/MasterClock.tsx` (collapsible bottom-right LCD, three lanes: ET · UTC · SOL with drift pill). Mounted on the page.
+- **Rail 4 — Alerts louder + phone push.** `lib/toast.ts` now plays an A5→E6 double-beep at gain 0.35 for `alert` level and forwards `warning`+`alert` to `/api/alerts/push`. `lib/alerts/push.ts` + `app/api/alerts/push/route.ts` — Telegram provider, rate-limited, gated by env. `docs/ALERTS-SETUP.md` walks the operator through the bot setup.
+- **Rail 5 — Master Config Map.** `scripts/generate-config-map.mjs` scans the whole tree for `process.env.X` reads and `.env.example` declarations, classifies into five tiers (🔐 WALLET · 🔒 SECRET · 🌍 PUBLIC · 🔗 URL · ⚙️ CONFIG), flags undeclared vars, labels platform-provided vars (`VERCEL`, `NODE_ENV`, …). Outputs `docs/CONFIG-MAP.md` (67 vars tracked). `pnpm config-map` regenerates.
+- **Rail 6 — Token Quick-Add.** `app/api/tokens/resolve/route.ts` (Jupiter v2 → DexScreener → on-chain mainnet SPL mint info), watchlist `POST`/`DELETE` (auth-gated), `components/AddTokenForm.tsx`, hardened `activeToken` resolution in `page.tsx` so unknown-tier tokens no longer crash the UI. Verified end-to-end with the operator's `CGEDT9…pump` (BARNEY).
+
+### What I learned (for future-me)
+
+1. **Vercel ≠ LAN.** The operator's morning "fetch failed" was not a code bug — Vercel serverless functions cannot reach `192.168.100.150:4400`. The right answer is hint-rich error copy (already shipped in Session 4) plus a one-line operator reminder: "use `pnpm dev` on PRIMARY for TEO chat." Don't chase phantom bugs; check which host the browser is on first.
+2. **Jupiter's `tokens.jup.ag/token/<mint>` is dead** in 2026. Use `lite-api.jup.ag/tokens/v2/search?query=<mint>`. BONK even 404s on the old endpoint.
+3. **On-chain mint resolution must pin to mainnet RPC** regardless of UI network toggle. Pump-era tokens are born on mainnet; a devnet RPC returns null and the UI falls back to "decimals: -1," which breaks swap math.
+4. **Generator-regex self-match.** `process.env.X` in my own JSDoc matched my own scanner. Fix: require `[A-Z_][A-Z0-9_]+` (2+ chars), plus a `PLATFORM_VARS` allowlist for vars that are normal to see in code without a declaration.
+
+### Triple-check artifacts
+- `pnpm --filter ops-console exec tsc --noEmit` → exit 0.
+- `pnpm config-map` → `67 vars, 57 referenced in code, 51 declared in .env.example files`.
+- Dev server live smoke: `/api/clock/solana-time`, `/api/tokens/resolve`, `/api/watchlist POST`, `/api/alerts/push` all return 200; BARNEY resolves with symbol+name+decimals.
+
+### What I did NOT touch
+- Signing flow (`trade/execute`, `wallet/send`, `wallet/transfer`). Rail-1 guards from Session 3 still in place.
+- Wallet-manager.
+- Trading-bot `jupiter.ts` stub.
+- TEO gateway (`services/agent-gateway/*`) — zero changes.
+- `.env.example` — only additive lines for Telegram push; no renames.
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 1.2.0 |
+| CURSOR-AGENT version | 1.3.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-20 (Session 4 — grounding + OPERATOR-GUIDE + v2 tag) |
+| Last appended | 2026-04-21 (Session 5 — Rails 3/4/5/6) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
 | Depends on | SOUL.md, AGENTS.md, HANDOFF.md, HEADLESS-IDENTITY.md, CURSOR-MANTRA.md, docs/OPERATOR-GUIDE.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |

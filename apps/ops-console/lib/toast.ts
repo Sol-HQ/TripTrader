@@ -1,9 +1,24 @@
 'use client';
 
 /**
- * Toast notification system — fires browser Notification API + in-UI toast popups.
- * No external deps. Pure DOM + CSS class toggling.
+ * Toast notification system.
+ *
+ * Responsibilities:
+ *   - In-UI toast popups (ToastContainer.tsx subscribes to `subscribeToasts`).
+ *   - Web Audio API beeps (different patterns for info/success/warning/alert).
+ *   - Browser Notification API (OS-level banner for warning/alert).
+ *   - Phone push via /api/alerts/push (fires for alert-level by default,
+ *     which internally checks PUSH_MIN_LEVEL — safe to forward everything).
+ *
+ * The alert tone has been beefed up (per operator request for "louder,
+ * faster, phone"): 'alert' is now a double-beep with a higher peak volume
+ * and +0.1s sustain. `warning` is a single medium chirp. `info`/`success`
+ * are silent to avoid noise fatigue.
+ *
+ * No external deps. Pure DOM + Web Audio + fetch.
  */
+
+import { authHeaders } from '@/lib/auth-headers';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'alert';
 
@@ -19,7 +34,6 @@ let nextId = 1;
 const MAX_TOASTS = 6;
 const TOAST_DURATION_MS = 6000;
 
-// In-memory queue — listeners subscribe to changes
 let toasts: ToastItem[] = [];
 let listeners: Array<(t: ToastItem[]) => void> = [];
 
@@ -44,17 +58,14 @@ export function showToast(level: ToastLevel, title: string, body?: string) {
   toasts = [...toasts.slice(-(MAX_TOASTS - 1)), item];
   notify();
 
-  // Auto-dismiss
   setTimeout(() => dismissToast(item.id), TOAST_DURATION_MS);
 
-  // Play alert sound for warning/alert levels
   if (level === 'alert' || level === 'warning') {
-    playAlertTone();
-  }
-
-  // Browser Notification API (non-blocking request)
-  if (level === 'alert' || level === 'warning') {
+    playAlertTone(level);
     fireBrowserNotification(title, body);
+    // Non-blocking: fan the push to phone provider if configured. Any
+    // errors here MUST NOT block the UI toast — we catch+swallow.
+    void forwardToPush(level, title, body);
   }
 }
 
@@ -83,30 +94,81 @@ function fireBrowserNotification(title: string, body?: string) {
       body: body ?? '',
       icon: '/favicon.ico',
       tag: 'knightrader-alert',
+      // `requireInteraction` would keep the banner up until dismissed,
+      // but most browsers cap at 20s and some (Firefox) ignore it. We
+      // leave it off and rely on Telegram for persistence.
+      silent: false,
     });
   } catch {
-    // Silent — some browsers block notifications from non-HTTPS
+    // Some browsers block non-HTTPS notifications silently.
   }
 }
 
 // ── Alert tone (Web Audio API, no external files) ─
-function playAlertTone() {
+//
+// Level-specific envelopes. `alert` is intentionally abrasive — two beeps
+// with rising pitch, peak gain 0.35 (vs old 0.15), total duration 0.9s.
+// `warning` is a gentler single chirp.
+
+function playAlertTone(level: 'alert' | 'warning') {
   if (typeof window === 'undefined') return;
   try {
-    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    const osc = ctx.createOscillator();
+    const AC =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AC();
     const gain = ctx.createGain();
-    osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);        // A5
-    osc.frequency.setValueAtTime(1100, ctx.currentTime + 0.1); // C#6
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.4);
+
+    if (level === 'alert') {
+      // Double beep at A5 -> E6 with a brief gap. Louder and longer
+      // than the old tone; designed to be heard over music/chatter.
+      scheduleBeep(ctx, gain, 880, 0, 0.35, 0.35);
+      scheduleBeep(ctx, gain, 1319, 0.45, 0.35, 0.4);
+    } else {
+      // Single mid-volume chirp for warnings.
+      scheduleBeep(ctx, gain, 660, 0, 0.22, 0.3);
+    }
   } catch {
-    // AudioContext not available
+    // AudioContext blocked / unsupported.
+  }
+}
+
+function scheduleBeep(
+  ctx: AudioContext,
+  master: GainNode,
+  freq: number,
+  startOffset: number,
+  peakGain: number,
+  durationSec: number,
+) {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.connect(g);
+  g.connect(master);
+  osc.type = 'sine';
+  const t0 = ctx.currentTime + startOffset;
+  osc.frequency.setValueAtTime(freq, t0);
+  g.gain.setValueAtTime(0, t0);
+  // Quick attack, slow exponential decay for a distinctive "ping".
+  g.gain.linearRampToValueAtTime(peakGain, t0 + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + durationSec);
+  osc.start(t0);
+  osc.stop(t0 + durationSec + 0.02);
+}
+
+// ── Phone push forwarder ──────────────────────────
+async function forwardToPush(level: ToastLevel, title: string, body?: string) {
+  try {
+    await fetch('/api/alerts/push', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ level, title, body, scope: 'ui' }),
+      keepalive: true,
+    });
+  } catch {
+    // Network blip / not signed in / no provider configured — silent by
+    // design. Push failure must never interrupt the in-UI toast flow.
   }
 }
 
