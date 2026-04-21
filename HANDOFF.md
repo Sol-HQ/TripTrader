@@ -9,8 +9,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | Session 10 (this turn) — Jupiter KNIGHT1/KNIGHT2 stagger hardening + Supabase migration 017 (watchlist metadata). Preceded by `d1e642d` (initial KNIGHT1/KNIGHT2 split) and `22435a2` (token registry unification + clock/sticky polish). |
-| **Date** | 2026-04-21 (Session 10 — dual-Jupiter staggered polling live end-to-end · Rail 14 ✓) |
+| **Last commit** | Session 11 (this turn) — deep security sweep: 7 API routes auth-gated (positions, settings GET, watchlist GET, jupiter/quote, chart/spot, token/info, gateway /api/warm). New findings in `docs/SECURITY-FINDINGS-2026-04-21.md`. Research deliverable: `docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md`. |
+| **Date** | 2026-04-21 (Session 11 — security hardening + research doc) |
 | **Branch** | `main` |
 | **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
@@ -28,6 +28,69 @@ If you've been away more than a day, read these three, in this order, before any
 3. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+## What Just Shipped — 2026-04-21 Session 11 (Cursor / Opus 4.7) — Security sweep + agent-liveness / Hermes research
+
+**Scope:** operator asked for a deep end-to-end security scan, a short answer
+on how to flip the Cursor Supabase MCP from read-only to read-write, and a
+research pass on "keeping the agent conscious" plus an evaluation of Hermes
+for the yet-to-be-built trading-guru. This session closed the
+CRITICAL/HIGH/MEDIUM items surfaced by the scan and shipped two new docs.
+
+### Code changes (all additive, zero lint errors)
+
+- **`/api/positions`** (CRIT F8) — was calling `supabaseAdmin` with no
+  auth, leaking every trading position. Fixed with `requireAuth(req)`.
+- **`/api/settings` GET** (CRIT F9) — was leaking `bot_settings`
+  (execution mode, risk params, dry-run flag) to anonymous callers.
+  Fixed.
+- **`/api/watchlist` GET** (HIGH F10) — same `supabaseAdmin` pattern,
+  doc header lied ("public within SitePin gate"). Fixed; header corrected.
+- **`/api/jupiter/quote`** (HIGH F11) — anonymous callers could burn
+  KNIGHT1 (transaction) quota on every request. Gated.
+- **`/api/chart/spot`** (MED F12) — anonymous KNIGHT2 data-quota burn. Gated.
+- **`/api/token/info`** (LOW F14) — consistency fix; gated.
+- **Agent-gateway `/api/warm`** (MED F26) — moved behind the existing
+  `authenticate` middleware (was anonymous, triggered Ollama model load).
+  `/api/health` stays public by design.
+
+Client call sites updated in the same commit so the existing
+`authHeaders()` Bearer is forwarded:
+- `app/page.tsx` (6 fetches), `components/JupiterTerminal.tsx` (1),
+  `lib/ruleEvaluator.ts` (1).
+
+### New docs
+
+- **`docs/SECURITY-FINDINGS-2026-04-21.md`** — full 43-finding scan
+  report, resolution log, reconciliation against the 2026-04-20 file.
+  Clearly flags what's still open (`chart/stream` SSE auth, trading-bot
+  key-env drift, CORS `*`, `ALLOW_UNAUTHED_LOCAL` doc/code drift).
+- **`docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md`** —
+  heartbeat pattern, context packets, anti-drift, three-tier memory;
+  Hermes 3 (local 8B) / Hermes 4 (70B via OpenRouter) / Hermes Agent
+  v0.10 evaluation; fit matrix for system / project / trading-guru.
+
+### How to flip the Cursor Supabase MCP from read-only to read-write
+
+1. Open Cursor → **Settings** → **Cursor Settings** → **Tools & MCP**.
+2. Find the `supabase` server row.
+3. Click **⋯ (three dots)** → **Edit** (or edit
+   `%USERPROFILE%\.cursor\mcp.json` directly).
+4. Remove the single arg `"--read-only"` from the `args` array. Keep the
+   `--project-ref` and `--access-token` args.
+5. Save; disable and re-enable the server or restart Cursor.
+6. The PAT already has write scope; `apply_migration` and writeable
+   `execute_sql` now work from tools.
+
+### Known follow-ups (not blocking today's testing)
+
+- Cookie-based PIN gate (closes F5, F6, F13, F38 together).
+- Context-packet refresher for project agent (~50 LOC; spec in the
+  research doc).
+- Trading-bot key-env centralization (F22).
+- CORS lock when gateway is tunnel-exposed (F27).
+
+---
 
 ## What Just Shipped — 2026-04-21 Session 10 (Cursor / Opus 4.7) — Jupiter KNIGHT1/KNIGHT2 split + Supabase mesh fix · Rail 14
 

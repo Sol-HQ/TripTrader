@@ -78,6 +78,11 @@ function authenticate(req: express.Request, res: express.Response, next: express
 app.use('/api/system', authenticate);
 app.use('/api/project', authenticate);
 app.use('/api/tool', authenticate);
+// F26 (2026-04-21 scan): /api/warm triggers Ollama model load; keep it
+// behind the same Bearer wall so an unauthenticated caller can't cycle
+// the model or inflate resource usage. /api/health stays public because
+// uptime monitors need a cheap 200.
+app.use('/api/warm', authenticate);
 
 /* ─── Rate limiting (simple in-memory) ───────────── */
 
@@ -122,7 +127,8 @@ app.get('/api/health', async (_req, res) => {
   });
 });
 
-// Warm-up endpoint (no auth — just loads model into memory)
+// Warm-up endpoint — auth-required (loads model, resource-expensive).
+// Unauthenticated callers used to be able to trigger repeated model loads.
 app.post('/api/warm', async (_req, res) => {
   await warmUpOllama();
   res.json({ status: 'warm' });

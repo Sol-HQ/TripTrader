@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import { jupiterAuthHeaders } from '@/lib/jupiter/keys';
 
 /* ─── Jupiter V2 Quote Types ─────────────────────── */
@@ -25,6 +26,12 @@ interface JupiterRoutePlanStep {
  * Amount is in the input token's smallest unit (lamports for SOL).
  */
 export async function GET(req: NextRequest) {
+  // Auth-gate: this route burns KNIGHT1 (transaction) quota on every call;
+  // unauthenticated requests can DoS Jupiter quota and expose swap-path
+  // routing to the public (F11, 2026-04-21 scan).
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const { searchParams } = req.nextUrl;
   const inputMint = searchParams.get('inputMint');
   const outputMint = searchParams.get('outputMint');

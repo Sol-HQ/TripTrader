@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const { data, error } = await supabaseAdmin.from('bot_settings').select('key, value');
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const settings: Record<string, unknown> = {};

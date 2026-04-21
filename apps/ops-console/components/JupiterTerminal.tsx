@@ -355,7 +355,7 @@ function ServerSwapPanel({
       try {
         const lamports = Math.floor(amt * Math.pow(10, inputInfo.decimals));
         const url = `/api/jupiter/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${lamports}&slippageBps=${parseInt(slippage) || 10}`;
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(url, { headers: authHeaders(), signal: controller.signal });
         const data = await res.json();
 
         if (controller.signal.aborted) return;

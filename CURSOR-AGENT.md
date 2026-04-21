@@ -868,13 +868,133 @@ Follow-ups for future agents (not blocking the operator):
 
 ---
 
+## Session 11 — 2026-04-21 (afternoon) · Deep security sweep + agent-liveness / Hermes research
+
+**Trigger:** operator asked three things at once —
+1. How to flip the Cursor Supabase MCP from read-only to read-write.
+2. A deep security scan end-to-end, all integrations.
+3. Research on "keeping the agent conscious so he doesn't fall asleep",
+   plus an evaluation of Hermes for our (not-yet-built) trading-guru.
+
+### What I did
+
+**Cursor MCP answer (no code).** Confirmed the MCP config lives at
+`%USERPROFILE%\.cursor\mcp.json` (user-global). The `supabase` entry
+there passes `--read-only` to `@supabase/mcp-server-supabase@latest`.
+Removing that single arg (or editing it out via Cursor Settings → Cursor
+Settings → Tools & MCP → Supabase → ⋯ → Edit) enables `apply_migration`
+and write-capable `execute_sql`. The operator's existing personal access
+token already has write scope; no token rotation needed.
+
+**Security sweep (writes).** Delegated the initial read-only scan to a
+subagent that produced 43 findings (F1–F43). I triaged and fixed the
+CRITICAL/HIGH items in place:
+
+- `api/positions/route.ts` (F8 CRIT) — added `requireAuth`.
+- `api/settings/route.ts` GET (F9 CRIT) — added `requireAuth`.
+- `api/watchlist/route.ts` GET (F10 HIGH) — added `requireAuth`; fixed
+  stale doc header that claimed "public within SitePin gate" (it wasn't).
+- `api/jupiter/quote/route.ts` (F11 HIGH) — added `requireAuth` so
+  unauthenticated callers can't burn KNIGHT1 transaction quota on public.
+- `api/chart/spot/route.ts` (F12 MED) — added `requireAuth`.
+- `api/token/info/route.ts` (F14 LOW) — added `requireAuth` for consistency.
+- `services/agent-gateway/src/index.ts` (F26 MED) — `/api/warm` is now
+  behind `authenticate` middleware (it triggers Ollama model load; was
+  callable anonymously). `/api/health` stays public by design.
+
+Then I updated every client call site so the existing `authHeaders()`
+Bearer is forwarded on the now-gated GETs:
+
+- `app/page.tsx` — 6 call sites (positions, settings, watchlist ×2, token/info ×2).
+- `components/JupiterTerminal.tsx` — 1 call site (`/api/jupiter/quote`).
+- `lib/ruleEvaluator.ts` — 1 call site (`/api/chart/spot`).
+
+All fixes are additive; `ReadLints` = zero across the nine touched files.
+
+**Documentation.**
+- `docs/SECURITY-FINDINGS-2026-04-21.md` (NEW) — full 43-finding report,
+  resolution log, and reconciliation against the 2026-04-20 file.
+- `docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md` (NEW) —
+  research deliverable: heartbeat pattern, context engineering, anti-drift,
+  three-tier memory; Hermes 3 / Hermes 4 / Hermes Agent v0.10 evaluation;
+  fit matrix for our three agent roles (system / project / trading-guru).
+
+### Findings still open (flagged in the new doc)
+
+- **F13 (MED)** — `api/chart/stream` SSE can't take `Authorization`
+  because `EventSource` doesn't send custom headers. Needs cookie-based
+  PIN gate or `?token=` query-param. Tracked with F5/F6 for the cookie rework.
+- **F22 (MED)** — `services/trading-bot/src/market/price-poller.ts` reads
+  `JUPITER_API_KEY` env vars directly. Should route through a shared
+  package version of `lib/jupiter/keys.ts`. Held until workspace restructure.
+- **F27 (MED)** — agent-gateway `CORS_ORIGIN` still defaults to `*`. Lock
+  when tunnel-exposed (Rail 0.F).
+- **F42 (LOW)** — `.env.example` mentions `ALLOW_UNAUTHED_LOCAL=1` but
+  `api-auth.ts` doesn't read that variable. Doc-vs-code drift; fix on
+  the cookie-rework pass.
+
+### Research verdict (trading-guru)
+
+Short version the operator asked for:
+
+- **System agent and project agent** — keep current models (Qwen 2.5 7B +
+  Groq failover). They need *context engineering* (a start-of-beat
+  context packet with HANDOFF top, CURSOR-MANTRA, recent CURSOR-AGENT
+  entries) more than they need a new model. ~50 LOC fix in
+  `/api/agent/chat` when we're ready.
+- **Trading-guru (when built)** — **Hermes 3 8B** on Ollama for the
+  per-minute beat; **Hermes 4 70B** via OpenRouter as a
+  second-opinion escalation for large trades. The 8B fits on the
+  headless-unit's Ryzen 3 2200G + 32 GB RAM at Q4_K_M.
+- **Hermes Agent v0.10** — study, don't adopt wholesale. Their three-tier
+  persistent memory (Prompt / Episodic SQLite FTS5 / Procedural Skills)
+  maps cleanly onto our existing `agent_memory` hot/warm/cold schema
+  (migration 013). Borrow the compaction rules; keep our storage.
+
+### Lessons — appended
+
+17. **"Public within the SitePin gate" is a lie that survives in doc
+    headers.** `api/watchlist/route.ts` had a header comment stating
+    exactly that, but the SitePin gate is client-side — anyone with
+    the route URL can hit the API directly. If a route comment says
+    "public within X gate," the right move is either to delete the
+    comment or to enforce X on the server. Doc headers that lie quietly
+    are worse than no doc at all.
+18. **`supabaseAdmin` + `GET` + no `requireAuth` is the deadliest combo
+    in this codebase.** Three routes had it (positions, settings, watchlist).
+    The reason is always the same: "GET, so it's just reads, no harm."
+    But service-role key bypasses RLS, and three GETs were enough to
+    leak every trading position, every execution setting, and the full
+    watchlist to unauth callers. Treat service-role reads the same as
+    service-role writes.
+19. **`EventSource` can't send `Authorization`.** When we built the
+    `chart/stream` SSE we implicitly decided it would be unauthenticated
+    because the browser can't send headers on EventSource. That
+    decision needs to be *explicit*, documented, and bounded (IP rate
+    limit + optional query-param token) — not invisible.
+20. **Agent "consciousness" is mostly context engineering, not model
+    choice.** The heartbeat pattern + context packet + 30-min session
+    TTL is ~50 LOC and fixes more forgetting than rotating a 7B for a 70B.
+    Model upgrades are tempting; they're rarely what's actually missing.
+
+### What comes next
+
+- Implement the project-agent "context packet" + 30-min session TTL
+  (see `docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md` §2.2).
+- Cookie-based PIN (closes F5, F6, F13, F38 in one go).
+- Trading-guru scaffold landing next to the Rail 12/13 work.
+- Flip Cursor Supabase MCP to read-write when the operator is ready
+  (see top of this entry for exact location).
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 2.5.0 |
+| CURSOR-AGENT version | 2.6.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 10 follow-up — applied migrations 013→019 via `supabase db push`, closed 14 security advisors, added `docs/runbooks/supabase-migrations.md`) |
+| Last appended | 2026-04-21 (Session 11 — deep security sweep, 7 CRITICAL/HIGH/MEDIUM findings closed in-place, agent-liveness + Hermes research doc shipped) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
 | Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md, docs/TEO-COMMAND-MAP.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |

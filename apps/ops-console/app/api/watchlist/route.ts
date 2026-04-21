@@ -1,13 +1,13 @@
 /**
  * /api/watchlist
  *
- * GET  — list all tokens in the watchlist (public within SitePin gate).
+ * GET  — list all tokens in the watchlist (auth-gated; SitePin/Bearer).
  * POST — add a new token by mint; resolves metadata via /api/tokens/resolve
  *        so the client just hands us a mint address and a tier.
  *
- * Mutations require auth. GET is unauthed for now (matches legacy call
- * sites in app/page.tsx) — callers inside the SitePin gate effectively
- * still can't reach it from outside the screen lock.
+ * Both GET and POST require `Authorization: Bearer <SITE_PIN>` so service-role
+ * reads don't leak to unauthenticated callers (closes F10 from the
+ * 2026-04-21 security scan).
  */
 
 import { NextResponse } from 'next/server';
@@ -31,7 +31,10 @@ function isValidMint(mint: string): boolean {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   // Select full metadata — new columns (name, decimals, logo_uri,
   // metadata_source, updated_at) land from migration 017 onward.
   // Older databases silently return NULL for those columns; clients

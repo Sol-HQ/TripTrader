@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   try {
     const { data, error } = await supabaseAdmin
       .from('positions')

@@ -682,6 +682,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
   if (ctx.confirmBeforeTrade && !ctx.dryRun && rule.trigger !== 'immediate') {
     try {
       const confirmRes = await fetch(`/api/chart/spot?mint=${encodeURIComponent(ctx.tokenMint)}`, {
+        headers: authHeaders(),
         signal: AbortSignal.timeout(3_000),
       });
       if (confirmRes.ok) {

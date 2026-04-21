@@ -114,7 +114,7 @@ export default function TerminalPage() {
     setTokenMetaLoading(true);
     (async () => {
       try {
-        const res = await fetch(`/api/token/info?mint=${activeMint}`);
+        const res = await fetch(`/api/token/info?mint=${activeMint}`, { headers: authHeaders() });
         if (!res.ok) { if (!cancelled) setTokenMeta({ found: false }); return; }
         const data = await res.json();
         if (!cancelled) setTokenMeta(data);
@@ -127,7 +127,7 @@ export default function TerminalPage() {
     // Poll every 30s so liquidity/volume stay fresh
     const iv = setInterval(async () => {
       try {
-        const res = await fetch(`/api/token/info?mint=${activeMint}`);
+        const res = await fetch(`/api/token/info?mint=${activeMint}`, { headers: authHeaders() });
         if (res.ok) {
           const data = await res.json();
           if (!cancelled) setTokenMeta(data);
@@ -390,7 +390,7 @@ export default function TerminalPage() {
    */
   const reloadWatchlist = useCallback(async () => {
     try {
-      const res = await fetch('/api/watchlist');
+      const res = await fetch('/api/watchlist', { headers: authHeaders() });
       if (!res.ok) return;
       const wl: WatchlistItem[] = await res.json();
       setWatchlist(wl);
@@ -499,7 +499,7 @@ export default function TerminalPage() {
     (async () => {
       try {
         addLog('system', 'Loading watchlist...');
-        const wlRes = await fetch('/api/watchlist');
+        const wlRes = await fetch('/api/watchlist', { headers: authHeaders() });
         const wl: WatchlistItem[] = await wlRes.json();
         setWatchlist(wl);
         addLog('system', `Loaded ${wl.length} token(s): ${wl.map((w) => w.symbol).join(', ')}`);
@@ -509,7 +509,7 @@ export default function TerminalPage() {
 
       try {
         addLog('system', 'Loading settings...');
-        const sRes = await fetch('/api/settings');
+        const sRes = await fetch('/api/settings', { headers: authHeaders() });
         const sData = await sRes.json();
         setSettings(sData);
         addLog('system', 'Settings loaded');
@@ -525,7 +525,7 @@ export default function TerminalPage() {
 
       try {
         addLog('system', 'Loading positions...');
-        const pRes = await fetch('/api/positions');
+        const pRes = await fetch('/api/positions', { headers: authHeaders() });
         const pData = await pRes.json();
         const posArr: Position[] = Array.isArray(pData) ? pData : [];
         setPositions(posArr);

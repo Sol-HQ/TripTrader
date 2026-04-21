@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 
 /**
  * /api/token/info?mint=<address>
@@ -44,6 +45,9 @@ const CACHE_MS = 20_000;
 const cache = new Map<string, CacheEntry>();
 
 export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const mint = req.nextUrl.searchParams.get('mint');
   if (!mint) return NextResponse.json({ error: 'mint required' }, { status: 400 });
 
