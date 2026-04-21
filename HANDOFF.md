@@ -15,7 +15,7 @@
 | **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
 | **Migration status** | Phase 0.A complete · 0.B.1 complete (direct-tool endpoint) · 0.B.2 pending (Wallet Setup UI) · Rail 14 (Dual-Jupiter stagger) ✓ shipped |
-| **Supabase schema** | Migrations 001–006, 008–016 applied. **017 pending apply** — adds `name, decimals, logo_uri, metadata_source, updated_at` to `watchlists` + touch trigger. **Operator: apply 017 before first Quick-Add round trip on the new schema.** |
+| **Supabase schema** | Migrations 001–006, 008–019 **all applied** via `supabase db push --linked` this session. Remote remote is in sync with the repo. Advisors: 14 `function_search_path_mutable` WARNs closed by 019; 16 `rls_enabled_no_policy` INFOs remain (expected — service-role-only tables by design). |
 | **Cursor active** | Yes — Opus 4.7, second co-architect |
 | **VS Code/Copilot active** | Dormant (account throttled — see SESSION history) |
 
@@ -125,18 +125,45 @@ silently 1000×'d or 1/1000×'d amounts on those devices.
 - Rail 12 (12-slot token grid) — unchanged.
 - Rail 13 (Sequencer confirm/check) — unchanged.
 
+### Supabase sync — done end-to-end this session
+Operator correction mid-session: "All the Supabase SQLs need to be done
+by you… that's in the flow." Right — the MCP was in read-only mode so
+`apply_migration` failed, but the linked CLI has write access. Pivoted
+to `supabase db push --linked` and closed the full backlog:
+
+- Remote was only at migration 012. 013–016 had been in the repo since
+  2026-04-16 but were never applied. 017 was authored earlier this
+  session and also unapplied.
+- Applied 013 → 019 in order. 014 failed first attempt on a non-IMMUTABLE
+  index expression (`(created_at::date)`); fixed in-place to
+  `((timezone('UTC', created_at))::date)`, retried, green.
+- Added **018** (backfill `decimals` for JUP + BURNIE — Jupiter-verified
+  values — plus a generic seed-symbol ladder for SOL/WSOL/USDC/USDT/JUP/
+  PYTH/BONK/WIF/JTO/RAY, idempotent on re-apply).
+- Added **019** (pin `search_path = public, pg_temp` on all 14 public-schema
+  functions, closing every `function_search_path_mutable` WARN advisor).
+- Advisors rerun: zero WARN, 16 INFO left (all `rls_enabled_no_policy` on
+  service-role-only tables — expected).
+
+**New doc: [`docs/runbooks/supabase-migrations.md`](docs/runbooks/supabase-migrations.md)**
+codifies the "agent applies migrations itself" rule so no future session
+drops back into "please apply 017" mode. Also specifies what the TEO dev
+agent needs to expose (`project.apply_migration` on the direct-tool
+endpoint) to give the operator the same flow from the UI chat.
+
 ### Operator to-do before running tests
-1. **Apply migration 017** to the Supabase project (or run
-   `supabase db push` / the SQL directly). Without it, the new columns don't
-   exist and `POST /api/watchlist` will 500 on a column-not-found error.
-2. Populate `JUPITER_KNIGHT1_API_KEY` and `JUPITER_KNIGHT2_API_KEY` on TEO's
+1. Populate `JUPITER_KNIGHT1_API_KEY` and `JUPITER_KNIGHT2_API_KEY` on TEO's
    `.env.local` and on Vercel (SSE stream reads them). Laptop only needs
    them for local dev against the hot path.
-3. Open Settings → Infrastructure and confirm both KNIGHT1 and KNIGHT2
+2. Open Settings → Infrastructure and confirm both KNIGHT1 and KNIGHT2
    render as "configured ✓" with their org IDs visible on hover.
-4. Test: add a new token via Quick-Add, refresh the page on a different
+3. Test: add a new token via Quick-Add, refresh the page on a different
    browser profile (fresh localStorage), confirm the token renders with
    the correct decimals instead of defaulting to 9.
+4. (Optional, for trust) the operator can flip the Cursor Supabase MCP
+   from read-only to read-write so future agents can use `apply_migration`
+   directly instead of shelling out to the CLI. Either path works — the
+   CLI path was proven this session.
 
 ### What I deliberately did NOT touch
 - `services/agent-gateway/` — TEO's direct-tool endpoint from Session 8 is

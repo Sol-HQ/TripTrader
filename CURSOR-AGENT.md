@@ -824,6 +824,34 @@ actually complete before they run tests. Shipped:
     shipped clean code but skipped the `CURSOR-AGENT.md` / `HANDOFF.md`
     entries. Backfilling two sessions later costs nothing but is a
     reminder — write the session entry before committing, not after.
+13. **Writing a migration is not shipping a migration.** This session I
+    caught myself leaving "operator: apply migration 017" in the handoff
+    as if that were acceptable. The operator flagged it immediately — and
+    he was right. Agents on this repo have CLI write access via the linked
+    `supabase` project (`supabase db push --linked`) and should also have
+    MCP `apply_migration` once the read-only flag is flipped. **Writing the
+    SQL and asking someone else to apply it is a bug**, equivalent to writing
+    code and asking someone else to compile it. Always run the push, verify
+    with `list_migrations` + probing query + advisors, and only then close
+    the session. Documented end-to-end in the new
+    `docs/runbooks/supabase-migrations.md`.
+14. **The remote can drift five migrations behind the repo without anyone
+    noticing.** Remote Supabase was at 012, repo was at 016 (and 017 was
+    about to land). That's ~10 days of schema drift that a single
+    `list_migrations` call would have surfaced on any prior session. Every
+    Supabase-touching session from here on should start with a
+    `list_migrations` sanity check and fix the drift before writing new SQL.
+15. **`(timestamptz::date)` is the classic Postgres index-immutability
+    trap.** The cast uses session TimeZone, which is not IMMUTABLE, which
+    means Postgres rejects it in index expressions with SQLSTATE 42P17. The
+    fix is `((timezone('UTC', created_at))::date)` — pure computation, no
+    session state. Migration 014 hit this exact trap on first push; the
+    fix is in the migration file now so a rebuild starts clean.
+16. **Advisors are cheap insurance.** `get_advisors type=security` took one
+    tool call and surfaced 14 WARN-level `function_search_path_mutable`
+    issues that had been silently accumulating since migration 006.
+    Migration 019 closed all 14 in one ALTER-only pass. Running advisors
+    should be a mandatory post-ship step for any migration session.
 
 ### What comes next
 Ready for operator test pass across the Jupiter stagger + custom-token flow.
@@ -844,9 +872,9 @@ Follow-ups for future agents (not blocking the operator):
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 2.4.0 |
+| CURSOR-AGENT version | 2.5.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 10 — Jupiter KNIGHT1/KNIGHT2 split, staggered polling, Supabase migration 017) |
+| Last appended | 2026-04-21 (Session 10 follow-up — applied migrations 013→019 via `supabase db push`, closed 14 security advisors, added `docs/runbooks/supabase-migrations.md`) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
 | Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md, docs/TEO-COMMAND-MAP.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |

@@ -62,9 +62,13 @@ create table if not exists trade_journal (
 create index if not exists idx_trade_journal_token on trade_journal(token_mint, created_at desc);
 create index if not exists idx_trade_journal_rule on trade_journal(rule_id, created_at desc);
 create index if not exists idx_trade_journal_side on trade_journal(side, created_at desc);
-create index if not exists idx_trade_journal_day on trade_journal(
-  (created_at::date)
-);
+-- Postgres rejects `(created_at::date)` here because the timestamptz→date
+-- cast depends on session TimeZone and therefore isn't IMMUTABLE. Wrapping
+-- in timezone('UTC', …) gives an immutable `timestamp` which casts to
+-- `date` cleanly. Daily-rollup queries use the same expression so the
+-- index is still usable by the planner.
+create index if not exists idx_trade_journal_day
+  on trade_journal (((timezone('UTC', created_at))::date));
 create index if not exists idx_trade_journal_paper on trade_journal(paper_trade) where paper_trade = true;
 
 -- Performance metrics — aggregated per rule, per token, per day
@@ -148,7 +152,7 @@ as $$
     max(net_pnl_sol) as best_trade,
     min(net_pnl_sol) as worst_trade
   from trade_journal
-  where created_at::date = target_date
+  where (timezone('UTC', created_at))::date = target_date
     and exit_at is not null
     and (include_paper or paper_trade = false);
 $$;
