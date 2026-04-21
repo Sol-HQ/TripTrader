@@ -88,4 +88,5 @@ The UI is split into two zones:
 - [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) — TEO-centric two-machine layout.
 - [`docs/TOKEN-INTEGRATION.md`](docs/TOKEN-INTEGRATION.md) — how tokens flow from Quick-Add → registry → every consumer. Required reading when touching any dropdown that lists tokens.
 - [`docs/TIMER-DRIVER-ARCHITECTURE.md`](docs/TIMER-DRIVER-ARCHITECTURE.md) — Master Clock anchors every timer; countdowns store absolute timestamps + durations, never decrementing counters.
+- [`docs/JUPITER-KEYS.md`](docs/JUPITER-KEYS.md) — KNIGHT1 (trade + data fallback) vs KNIGHT2 (DATA ONLY). Required reading before touching any Jupiter call — the resolver throws if a transaction surface requests KNIGHT2.
 - [`docs/BUILD-HISTORY.md`](docs/BUILD-HISTORY.md) — session log of what shipped and why.

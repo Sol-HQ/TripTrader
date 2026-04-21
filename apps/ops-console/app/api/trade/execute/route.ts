@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
 import { PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
 import { SOL_MINT } from '@/lib/tokens';
+import { jupiterAuthHeaders, resolveJupiterKey } from '@/lib/jupiter/keys';
 
 /**
  * POST /api/trade/execute
@@ -125,7 +126,14 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Step 1: Get Jupiter V2 order (quote-only if dryRun, with taker if live) ──
-  const jupiterKey = process.env.JUPITER_API_KEY ?? '';
+  // TRANSACTION surface — pin to KNIGHT1. `resolveJupiterKey` throws if
+  // anyone tries to pass KNIGHT2 here; `jupiterAuthHeaders` below uses
+  // the same guard. If KNIGHT1 is missing we still let the request go
+  // through (keyless), but log a warning so operators notice.
+  const resolvedTx = resolveJupiterKey({ purpose: 'transaction' });
+  if (!resolvedTx.apiKey) {
+    console.warn('[trade/execute] KNIGHT1 not configured — proceeding keyless (rate-limited)');
+  }
 
   // For paper mode, resolve signer early so we can decide whether to include taker
   let signerPublicKey: string | null = null;
@@ -214,8 +222,10 @@ export async function POST(req: NextRequest) {
   // Always pass slippage explicitly — Jupiter default is too high for our needs
   orderUrl.searchParams.set('slippageBps', String(slippage));
 
-  const jupHeaders: Record<string, string> = { 'Accept': 'application/json' };
-  if (jupiterKey) jupHeaders['x-api-key'] = jupiterKey;
+  const jupHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...jupiterAuthHeaders({ purpose: 'transaction' }),
+  };
 
   let order: Record<string, unknown>;
   try {
@@ -403,8 +413,10 @@ export async function POST(req: NextRequest) {
           console.warn('[trade/execute] simulation RPC call failed, proceeding:', (simEx as Error).message);
         }
 
-        const execHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (jupiterKey) execHeaders['x-api-key'] = jupiterKey;
+        const execHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...jupiterAuthHeaders({ purpose: 'transaction' }),
+        };
 
         const execRes = await fetch('https://api.jup.ag/swap/v2/execute', {
           method: 'POST',

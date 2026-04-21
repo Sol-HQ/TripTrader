@@ -1,27 +1,42 @@
 import { NextRequest } from 'next/server';
+import {
+  alternateDataLabel,
+  jupiterAuthHeaders,
+  getJupiterKeys,
+} from '@/lib/jupiter/keys';
 
 /**
- * /api/chart/stream — SSE endpoint streaming Jupiter spot price every 1 second.
+ * /api/chart/stream — SSE endpoint streaming Jupiter spot price.
+ *
+ * Polling strategy (2026-04-20):
+ *   Two Jupiter keys configured (KNIGHT1 + KNIGHT2) → alternate between
+ *   them every tick at a 500ms cadence. Each key sees ~1 req/s, combined
+ *   effective rate ~2 Hz. This keeps both keys safely inside the free
+ *   1 RPS bucket while doubling perceived price freshness on the chart.
+ *
+ *   Only KNIGHT2 configured → all ticks use KNIGHT2 (data-only, safe).
+ *   Only KNIGHT1 configured → all ticks use KNIGHT1.
+ *   Neither configured       → fall back to keyless calls at the slower
+ *                              5s (or fast 1s) cadence.
  *
  * Query params:
  *   mint — token address (required)
+ *   fast — "true" reduces the normal 5s cadence to 1s for trigger-near
+ *          polling. When either stagger is active we drop to 500ms
+ *          regardless of `fast`.
  *
  * Events:
- *   data: { price: number, change24h: number | null, ts: number }
+ *   data: { price: number, change24h: number | null, ts: number,
+ *           src: 'KNIGHT1' | 'KNIGHT2' | 'keyless' }
  */
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const JUPITER_KEY = process.env.JUPITER_API_KEY ?? '';
-const TICK_INTERVAL_MS = 5_000;         // 5 seconds — sufficient for monitoring, saves Jupiter quota
-const TICK_INTERVAL_FAST_MS = 1_000;    // fast mode: 1s polling when price nears trigger
+const TICK_INTERVAL_MS = 5_000;          // no keys: 5s
+const TICK_INTERVAL_FAST_MS = 1_000;     // single key: 1s
+const TICK_INTERVAL_STAGGER_MS = 500;    // both keys: 500ms alternating
 
-/**
- * Dual-bucket stagger: alternate keyed (1 RPS) and keyless (0.5 RPS)
- * ticks to achieve ~1.5x throughput. Keyed ticks send x-api-key for
- * Jupiter Developer Portal tracking; keyless ticks omit it.
- */
 let tickCounter = 0;
 
 export async function GET(req: NextRequest) {
@@ -30,9 +45,20 @@ export async function GET(req: NextRequest) {
     return new Response('mint required', { status: 400 });
   }
 
-  // fast=true: 250ms interval for adaptive polling (when price is near a trigger threshold)
   const fast = req.nextUrl.searchParams.get('fast') === 'true';
-  const intervalMs = fast ? TICK_INTERVAL_FAST_MS : TICK_INTERVAL_MS;
+
+  // Pick cadence based on how many keys we have.
+  const keys = getJupiterKeys();
+  const bothKeys = Boolean(keys.KNIGHT1.apiKey && keys.KNIGHT2.apiKey);
+  const anyKey = Boolean(keys.KNIGHT1.apiKey || keys.KNIGHT2.apiKey);
+
+  const intervalMs = bothKeys
+    ? TICK_INTERVAL_STAGGER_MS
+    : anyKey && fast
+      ? TICK_INTERVAL_FAST_MS
+      : anyKey
+        ? TICK_INTERVAL_FAST_MS
+        : TICK_INTERVAL_MS;
 
   const encoder = new TextEncoder();
   let intervalId: ReturnType<typeof setInterval> | null = null;
@@ -43,13 +69,11 @@ export async function GET(req: NextRequest) {
       async function tick() {
         if (!alive) return;
         try {
-          // Dual-bucket stagger: even ticks use API key, every 3rd tick goes keyless
-          // Pattern: keyed, keyed, keyless, keyed, keyed, keyless... (2:1 ratio)
-          tickCounter++;
-          const useKey = (tickCounter % 3 !== 0);
-
-          const headers: Record<string, string> = {};
-          if (useKey && JUPITER_KEY) headers['x-api-key'] = JUPITER_KEY;
+          const label = alternateDataLabel(tickCounter++);
+          const headers: Record<string, string> = {
+            ...jupiterAuthHeaders({ purpose: 'data', prefer: label }),
+          };
+          const src = headers['x-api-key'] ? label : 'keyless';
 
           const res = await fetch(
             `https://api.jup.ag/price/v3?ids=${encodeURIComponent(mint!)}`,
@@ -66,18 +90,17 @@ export async function GET(req: NextRequest) {
                 price: td.usdPrice,
                 change24h: td.priceChange24h ?? null,
                 ts: Math.floor(Date.now() / 1000),
+                src,
               });
               controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
             }
           }
         } catch {
-          // Skip failed tick — next one will retry
+          // Skip failed tick — next one will retry with the other key.
         }
       }
 
-      // Send initial tick immediately
       tick();
-      // Then every intervalMs
       intervalId = setInterval(tick, intervalMs);
     },
     cancel() {

@@ -24,9 +24,24 @@ type JupiterPriceV3Response = Record<string, JupiterV3TokenEntry>;
 
 /**
  * Fetch spot prices for one or more tokens from Jupiter Price API v3.
- * Uses dual-bucket strategy: keyed (1 RPS) + keyless (0.5 RPS) for ~1.5x throughput.
+ *
+ * Uses the dual-bucket KNIGHT1 / KNIGHT2 strategy. This is DATA-ONLY —
+ * we send whichever key matches the bucket the limiter hands us:
+ *
+ *   bucket === 'knight1' → JUPITER_KNIGHT1_API_KEY  (legacy: JUPITER_API_KEY)
+ *   bucket === 'knight2' → JUPITER_KNIGHT2_API_KEY  (DATA-ONLY)
+ *
+ * If a bucket's key is missing, we still issue the request keyless so
+ * the caller sees a price (Jupiter tolerates low-RPS keyless reads).
  * Returns a map of tokenMint → price (number). Absent = unavailable.
  */
+function readJupiterKey(bucket: 'knight1' | 'knight2'): string {
+  if (bucket === 'knight1') {
+    return (process.env.JUPITER_KNIGHT1_API_KEY ?? process.env.JUPITER_API_KEY ?? '').trim();
+  }
+  return (process.env.JUPITER_KNIGHT2_API_KEY ?? process.env.JUPITER_DATA_API_KEY ?? '').trim();
+}
+
 async function fetchJupiterPrices(
   tokenMints: string[],
   rl: RateLimitManager,
@@ -34,19 +49,16 @@ async function fetchJupiterPrices(
   const result = new Map<string, number>();
   if (tokenMints.length === 0) return result;
 
-  // Dual-bucket: acquire from best available bucket
+  // DATA-ONLY read — the dual-bucket alternates KNIGHT1 and KNIGHT2.
   const { bucket } = await rl.jupiterDual.acquire();
 
   const ids = tokenMints.map(encodeURIComponent).join(',');
   const url = `https://api.jup.ag/price/v3?ids=${ids}`;
-  const jupiterKey = process.env.JUPITER_API_KEY ?? '';
+  const apiKey = readJupiterKey(bucket);
 
   try {
     const headers: Record<string, string> = {};
-    // Only send API key when using the keyed bucket
-    if (bucket === 'keyed' && jupiterKey) {
-      headers['x-api-key'] = jupiterKey;
-    }
+    if (apiKey) headers['x-api-key'] = apiKey;
 
     const res = await fetch(url, {
       headers,
@@ -88,7 +100,7 @@ export interface PricePollerOpts {
 
 export class PricePoller {
   private jupiterTimer: ReturnType<typeof setInterval> | null = null;
-  private jupiterKeylessTimer: ReturnType<typeof setInterval> | null = null;
+  private jupiterKnight2Timer: ReturnType<typeof setInterval> | null = null;
   private opts: PricePollerOpts;
 
   constructor(opts: PricePollerOpts) {
@@ -121,23 +133,24 @@ export class PricePoller {
       });
     };
 
-    // Dual-bucket stagger: keyed polls at jupiterPollMs, keyless fills in halfway
-    // Example: jupiterPollMs=1000 → keyed at 0, 1000, 2000... keyless at 500, 1500, 2500...
-    // Effective poll rate: ~2x with dual buckets, limited by each bucket's RPS
-    const keylessOffset = Math.floor(jupiterPollMs / 2);
+    // Dual-bucket stagger: KNIGHT1 polls at jupiterPollMs, KNIGHT2 fills
+    // in halfway. Example: jupiterPollMs=1000 → KNIGHT1 at 0, 1000, 2000...
+    // KNIGHT2 at 500, 1500, 2500... Effective poll rate: ~2x when both
+    // keys are configured; falls back to a single keyed cadence when only
+    // KNIGHT1 is set. The alternating bucket choice lives inside
+    // rl.jupiterDual.acquire().
+    const knight2Offset = Math.floor(jupiterPollMs / 2);
 
-    console.log(`[price-poller] Jupiter price: keyed every ${jupiterPollMs / 1000}s, keyless stagger at +${keylessOffset}ms`);
+    console.log(`[price-poller] Jupiter price: KNIGHT1 every ${jupiterPollMs / 1000}s, KNIGHT2 stagger at +${knight2Offset}ms`);
     console.log(`[price-poller] Tracking ${tokenMints.length} token(s)`);
 
-    // Fire keyed immediately, then on interval
     pollJupiter();
     this.jupiterTimer = setInterval(pollJupiter, jupiterPollMs);
 
-    // Keyless staggers halfway between keyed ticks
     setTimeout(() => {
       pollJupiter();
-      this.jupiterKeylessTimer = setInterval(pollJupiter, jupiterPollMs);
-    }, keylessOffset);
+      this.jupiterKnight2Timer = setInterval(pollJupiter, jupiterPollMs);
+    }, knight2Offset);
   }
 
   stop(): void {
@@ -145,9 +158,9 @@ export class PricePoller {
       clearInterval(this.jupiterTimer);
       this.jupiterTimer = null;
     }
-    if (this.jupiterKeylessTimer) {
-      clearInterval(this.jupiterKeylessTimer);
-      this.jupiterKeylessTimer = null;
+    if (this.jupiterKnight2Timer) {
+      clearInterval(this.jupiterKnight2Timer);
+      this.jupiterKnight2Timer = null;
     }
     console.log('[price-poller] Stopped');
   }

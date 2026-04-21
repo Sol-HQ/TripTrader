@@ -38,7 +38,7 @@ export interface RateLimitManager {
   /** Single-bucket Jupiter limiter (legacy compat) */
   jupiterApi: RateLimiter;
 
-  /** Dual-bucket Jupiter limiter (keyed + keyless for ~1.5x throughput) */
+  /** Dual-bucket Jupiter limiter (KNIGHT1 trade+data + KNIGHT2 data-only) */
   jupiterDual: DualBucketLimiter;
 
   /** Dump all stats for observability / settings page */
@@ -80,12 +80,17 @@ export function createRateLimitManager(opts: RateLimitManagerOpts): RateLimitMan
     name: 'jupiter-api',
   });
 
-  // Dual-bucket: keyed plan RPS + keyless 0.5 RPS for ~1.5x throughput
-  const keylessRps = JUPITER_PLANS.keyless.rps; // 0.5
+  // Dual-bucket: KNIGHT1 + KNIGHT2 — each at the plan's RPS, alternated
+  // so the effective data-poll rate ≈ 2x the plan RPS when both keys are
+  // configured. KNIGHT2 is enabled only when JUPITER_KNIGHT2_API_KEY is
+  // present; otherwise the bucket falls through to KNIGHT1.
+  const knight2Configured = Boolean(
+    (process.env.JUPITER_KNIGHT2_API_KEY ?? process.env.JUPITER_DATA_API_KEY ?? '').trim(),
+  );
   const jupiterDual = new DualBucketLimiter({
-    keyedRps: jupRps,
-    keylessRps,
-    enableKeyless: opts.jupiterDualBucket !== false,
+    knight1Rps: jupRps,
+    knight2Rps: jupRps,
+    enableKnight2: opts.jupiterDualBucket !== false && knight2Configured,
   });
 
   return {

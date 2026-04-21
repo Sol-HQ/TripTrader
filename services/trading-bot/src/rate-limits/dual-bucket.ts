@@ -1,89 +1,111 @@
 /**
- * Dual-bucket Jupiter rate-limit strategy.
+ * Dual-bucket Jupiter rate-limit strategy — KNIGHT1 + KNIGHT2.
  *
- * Combines a keyed (Free plan, 1 RPS) and keyless (0.5 RPS) bucket
- * to achieve ~1.5 RPS effective throughput for price polling.
+ * Two independent Jupiter API keys, each with its own token bucket:
  *
- * Strategy:
- *   - Primary (keyed):   1 RPS — used for ALL calls, priority for execution-path
- *   - Secondary (keyless): 0.5 RPS — fills gaps between keyed ticks (price polling only)
- *   - acquire() tries keyed first, falls back to keyless if keyed is throttled
- *   - acquireKeyed() forces the keyed bucket (for quote/swap/spot — must send API key)
+ *   KNIGHT1 — full-access Jupiter key (trade + data fallback). 1 RPS free.
+ *   KNIGHT2 — DATA-ONLY Jupiter key. 1 RPS free. Never used for swap/tx.
  *
- * The caller receives which bucket was used, so it knows whether to send the API key.
+ * The acquire() call alternates between buckets, so with both keys at
+ * 1 RPS the effective data-poll throughput is ~2 RPS. If only one key
+ * is present, all acquisitions go to the available bucket.
+ *
+ * Callers receive `{ bucket: 'knight1' | 'knight2' }` so they know which
+ * API key header to send. Transaction-path callers MUST use
+ * `acquireKnight1()` — `acquireKnight2()` is DATA-ONLY by contract.
+ *
+ * Legacy compat: the old bucket names `keyed` / `keyless` remain as
+ * type aliases so existing call sites continue to compile while they
+ * migrate to the KNIGHT naming.
  */
 
 import { RateLimiter } from './limiter.js';
 
-export type BucketKind = 'keyed' | 'keyless';
+export type BucketKind = 'knight1' | 'knight2';
+/** @deprecated use BucketKind ('knight1' | 'knight2') instead. */
+export type LegacyBucketKind = 'keyed' | 'keyless';
 
 export interface DualBucketAcquireResult {
   bucket: BucketKind;
 }
 
 export interface DualBucketOpts {
-  keyedRps: number;     // from JUPITER_PLANS[plan].rps
-  keylessRps: number;   // from JUPITER_PLANS.keyless.rps (0.5)
-  /** Set to false to disable keyless bucket entirely */
-  enableKeyless?: boolean;
+  knight1Rps: number;              // trading key RPS (plan-driven)
+  knight2Rps: number;              // data-only key RPS (plan-driven)
+  /** Disable KNIGHT2 bucket entirely (e.g. key not configured). */
+  enableKnight2?: boolean;
 }
 
 export class DualBucketLimiter {
-  readonly keyed: RateLimiter;
-  readonly keyless: RateLimiter;
-  private readonly keylessEnabled: boolean;
+  readonly knight1: RateLimiter;
+  readonly knight2: RateLimiter;
+  private readonly knight2Enabled: boolean;
+  private alternate = 0;
 
   constructor(opts: DualBucketOpts) {
-    this.keyed = new RateLimiter({
-      rps: opts.keyedRps,
-      burst: opts.keyedRps,
-      name: 'jupiter-keyed',
+    this.knight1 = new RateLimiter({
+      rps: opts.knight1Rps,
+      burst: opts.knight1Rps,
+      name: 'jupiter-knight1',
     });
-    this.keyless = new RateLimiter({
-      rps: opts.keylessRps,
-      burst: Math.max(1, opts.keylessRps),
-      name: 'jupiter-keyless',
+    this.knight2 = new RateLimiter({
+      rps: opts.knight2Rps,
+      burst: Math.max(1, opts.knight2Rps),
+      name: 'jupiter-knight2',
     });
-    this.keylessEnabled = opts.enableKeyless !== false;
+    this.knight2Enabled = opts.enableKnight2 !== false;
   }
 
   /**
-   * Acquire a token from the best available bucket.
-   * Tries keyed first (instant check), then keyless.
-   * If both are empty, waits on keyed (it refills faster).
+   * Acquire a token for a DATA call. Alternates KNIGHT1 and KNIGHT2
+   * to spread load evenly and maximize effective RPS. Falls through
+   * to whichever bucket has capacity if the preferred one is empty.
    */
   async acquire(): Promise<DualBucketAcquireResult> {
-    // Try keyed first (non-blocking)
-    if (this.keyed.tryAcquire()) {
-      return { bucket: 'keyed' };
+    const tryOrder: BucketKind[] =
+      this.alternate++ % 2 === 0
+        ? ['knight1', 'knight2']
+        : ['knight2', 'knight1'];
+
+    for (const label of tryOrder) {
+      if (label === 'knight2' && !this.knight2Enabled) continue;
+      const bucket = label === 'knight1' ? this.knight1 : this.knight2;
+      if (bucket.tryAcquire()) return { bucket: label };
     }
 
-    // Try keyless (non-blocking)
-    if (this.keylessEnabled && this.keyless.tryAcquire()) {
-      return { bucket: 'keyless' };
-    }
-
-    // Both empty — wait on keyed (1 RPS refills fastest)
-    await this.keyed.acquire();
-    return { bucket: 'keyed' };
+    // Both empty (or knight2 disabled and knight1 empty) — wait on knight1.
+    await this.knight1.acquire();
+    return { bucket: 'knight1' };
   }
 
   /**
-   * Force acquisition from the keyed bucket only.
-   * Used for execution-path calls (quote, swap, spot confirm)
-   * that MUST send the API key.
+   * Force acquisition from the KNIGHT1 bucket. MANDATORY for
+   * transaction-path calls (swap/v2/order with taker, swap/v2/execute).
+   * The guard in apps/ops-console/lib/jupiter/keys.ts enforces the
+   * matching API-key policy at the HTTP header layer.
    */
-  async acquireKeyed(): Promise<DualBucketAcquireResult> {
-    await this.keyed.acquire();
-    return { bucket: 'keyed' };
+  async acquireKnight1(): Promise<DualBucketAcquireResult> {
+    await this.knight1.acquire();
+    return { bucket: 'knight1' };
   }
 
-  /** Combined stats from both buckets */
+  /**
+   * Force acquisition from the KNIGHT2 bucket. DATA-ONLY. Callers
+   * must guarantee they are not issuing a transaction request under
+   * this bucket.
+   */
+  async acquireKnight2(): Promise<DualBucketAcquireResult> {
+    if (!this.knight2Enabled) return this.acquireKnight1();
+    await this.knight2.acquire();
+    return { bucket: 'knight2' };
+  }
+
+  /** Combined stats from both buckets. */
   stats() {
     return {
-      keyed: this.keyed.stats(),
-      keyless: this.keylessEnabled ? this.keyless.stats() : null,
-      keylessEnabled: this.keylessEnabled,
+      knight1: this.knight1.stats(),
+      knight2: this.knight2Enabled ? this.knight2.stats() : null,
+      knight2Enabled: this.knight2Enabled,
     };
   }
 }

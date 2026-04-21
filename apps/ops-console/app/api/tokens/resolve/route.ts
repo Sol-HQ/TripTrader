@@ -24,6 +24,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { getConnectionForNetwork } from '@/lib/wallet-manager';
 import { PublicKey } from '@solana/web3.js';
+import { jupiterAuthHeaders } from '@/lib/jupiter/keys';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,12 +58,20 @@ function isValidMint(mint: string): boolean {
 async function fromJupiter(mint: string): Promise<ResolvedToken | null> {
   // Prefer Jupiter's lite-api v2 search endpoint (active API). The older
   // tokens.jup.ag/token/<mint> route is deprecated and often 404s.
+  //
+  // This is DATA — resolves metadata only, no transaction side effects —
+  // so the key resolver prefers KNIGHT2 (data-only) and falls back to
+  // KNIGHT1 if KNIGHT2 isn't set. If no key is configured the call goes
+  // keyless, which lite-api permits at a reduced rate.
   try {
     const res = await fetch(
       `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
       {
         signal: AbortSignal.timeout(4_000),
-        headers: { accept: 'application/json' },
+        headers: {
+          accept: 'application/json',
+          ...jupiterAuthHeaders({ purpose: 'data' }),
+        },
       },
     );
     if (!res.ok) return null;

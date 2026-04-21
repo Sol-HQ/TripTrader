@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { jupiterAuthHeaders } from '@/lib/jupiter/keys';
 
 /* ─── Jupiter V2 Quote Types ─────────────────────── */
 
@@ -52,8 +53,6 @@ export async function GET(req: NextRequest) {
 
   const slippage = Math.min(Math.max(Number(slippageBps) || 10, 1), 5000);
 
-  const jupiterKey = process.env.JUPITER_API_KEY ?? '';
-
   try {
     const url = new URL('https://api.jup.ag/swap/v2/order');
     url.searchParams.set('inputMint', inputMint);
@@ -66,8 +65,14 @@ export async function GET(req: NextRequest) {
       url.searchParams.set('slippageBps', String(slippage));
     }
 
-    const headers: Record<string, string> = { 'Accept': 'application/json' };
-    if (jupiterKey) headers['x-api-key'] = jupiterKey;
+    // TRANSACTION surface — even in quote-only mode this endpoint is
+    // part of the swap flow and lives on the same quota as swap/execute.
+    // Force KNIGHT1; the key resolver will throw if someone tries to
+    // pass KNIGHT2 here.
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...jupiterAuthHeaders({ purpose: 'transaction' }),
+    };
 
     const res = await fetch(url.toString(), {
       headers,

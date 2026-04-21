@@ -171,6 +171,72 @@ compile-time constant — so custom tokens were effectively ghost entries.
 - Add a read-only `GET /api/tokens` endpoint so Vercel mirrors can show
   runtime tokens without needing a client session.
 
+### Session 5 — Jupiter KNIGHT1 / KNIGHT2 split (2026-04-20)
+
+**What:** Second Jupiter API key added (independent free-tier org).
+Split the two keys into hard roles end-to-end so data polling can run
+at 2 Hz without touching the swap quota, and so the data-only key
+physically cannot sign a transaction even if misconfigured.
+
+**Roles (enforced by type + runtime guard):**
+- **KNIGHT1** = `JUPITER_KNIGHT1_API_KEY` (back-compat alias
+  `JUPITER_API_KEY`). Trade + data fallback. Only key permitted on
+  `swap/v2/order` with a taker and `swap/v2/execute`.
+- **KNIGHT2** = `JUPITER_KNIGHT2_API_KEY`. **DATA ONLY.** Used for
+  `price/v3`, `price/v2`, `tokens/v2/search`. The resolver throws if
+  any caller pairs it with `purpose: 'transaction'`.
+
+**New module:** `apps/ops-console/lib/jupiter/keys.ts`
+- `resolveJupiterKey({ purpose: 'data' | 'transaction', prefer? })`
+- `jupiterAuthHeaders(...)` — drop-in `x-api-key` header builder
+- `alternateDataLabel(tick)` — returns `KNIGHT1`/`KNIGHT2` alternately
+- `getJupiterKeyStatus()` — never exposes raw key values, feeds the
+  Settings panel diagnostic endpoint
+
+**Staggered polling:**
+- `app/api/chart/stream/route.ts` now runs at 500 ms when both keys
+  are configured; alternates KNIGHT1 on even ticks, KNIGHT2 on odd.
+  Collapses to 1 s / 5 s cleanly when fewer keys are set.
+- `services/trading-bot/.../dual-bucket.ts` renamed buckets to
+  `knight1`/`knight2`. `DualBucketLimiter.acquire()` alternates
+  bucket choice instead of preferring one. New explicit
+  `acquireKnight1()` for transaction-path callers (when the bot's
+  execution layer goes live) and `acquireKnight2()` for data-only.
+
+**Transaction routes locked down:**
+- `app/api/jupiter/quote/route.ts` → `purpose: 'transaction'`.
+- `app/api/trade/execute/route.ts` (both `/order` and `/execute`
+  calls) → `purpose: 'transaction'`.
+
+**UI:** `SettingsPanel` now shows a KNIGHT1 and KNIGHT2 row under
+Infrastructure. Each row shows `trade + data ✓` or `data only ✓` in
+the correct accent color, plus the org ID on hover. Raw key values
+are never sent to the browser.
+
+**Env example updates:**
+- `apps/ops-console/.env.example` — new KNIGHT1/KNIGHT2 block with
+  placement matrix (TEO vs Vercel vs Laptop).
+- `services/trading-bot/.env.example` — minimal KNIGHT1/KNIGHT2 slots.
+
+**Docs:** `docs/JUPITER-KEYS.md` — naming convention, integration
+map, staggered polling diagram, rotation playbook, security notes,
+and the "adding a third key" procedure.
+
+**Verified:**
+- Grep confirms no `process.env.JUPITER_API_KEY` read remains in
+  `app/api/**` — all routes route through the resolver.
+- Old bucket names (`keyed`/`keyless`) fully retired from live code
+  paths. `LegacyBucketKind` type alias remains for safety.
+
+**Follow-up for future agents:**
+- When the trading-bot's own execution layer (`services/trading-bot/
+  src/execution/jupiter.ts`) starts issuing real HTTP calls, it must
+  use `rl.jupiterDual.acquireKnight1()` and KNIGHT1's env key. Do
+  not plumb KNIGHT2 into that path.
+- Add a server-side smoke test that hits the SettingsPanel keys
+  endpoint and asserts both slots report `configured: true` on
+  staging before deploying a rotation.
+
 ### Session 3 — TEO Setup + Agent Wiring (commits 6f82224 → current)
 
 **What:** Full headless machine bootstrap, SSH setup, agent testing, model upgrade.

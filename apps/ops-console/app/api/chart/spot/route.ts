@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { jupiterAuthHeaders } from '@/lib/jupiter/keys';
 
 /**
  * GET /api/chart/spot?mint=<address>
@@ -6,11 +7,11 @@ import { NextRequest, NextResponse } from 'next/server';
  * Instant spot price check from Jupiter — used for price confirmation
  * before trade execution. Returns { price, ts } or error.
  *
- * This is NOT a stream — single request/response for confirming
- * that a price still holds before submitting a transaction.
+ * Key policy: this is DATA (read-only price), so the key resolver
+ * prefers KNIGHT2 (data-only). If KNIGHT2 isn't configured it falls
+ * through to KNIGHT1 transparently. No transaction side effects are
+ * possible on this endpoint so KNIGHT2 is always safe here.
  */
-
-const JUPITER_KEY = process.env.JUPITER_API_KEY ?? '';
 
 export async function GET(req: NextRequest) {
   const mint = req.nextUrl.searchParams.get('mint');
@@ -19,8 +20,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (JUPITER_KEY) headers['x-api-key'] = JUPITER_KEY;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...jupiterAuthHeaders({ purpose: 'data' }),
+    };
 
     const res = await fetch(
       `https://api.jup.ag/price/v3?ids=${encodeURIComponent(mint)}`,

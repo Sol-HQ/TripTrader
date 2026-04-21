@@ -106,6 +106,13 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
   }
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
   const [health, setHealth] = useState<HealthRow | null>(null);
+  interface JupiterKeyStatus {
+    label: 'KNIGHT1' | 'KNIGHT2';
+    configured: boolean;
+    orgId: string;
+    role: 'trade + data' | 'data only';
+  }
+  const [jupiterKeys, setJupiterKeys] = useState<JupiterKeyStatus[] | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());  // drives live relative timers
   const [purgeStatus, setPurgeStatus] = useState<string>('');
   const [purgeStatusKind, setPurgeStatusKind] = useState<'ok' | 'err' | ''>('');
@@ -126,6 +133,15 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
       const data = await res.json();
       setHealth(data.health ?? null);
     } catch { setHealth(null); }
+  }, []);
+
+  const loadJupiterKeys = useCallback(async () => {
+    try {
+      const res = await fetch('/api/jupiter/keys', { headers: authHeaders() });
+      if (!res.ok) { setJupiterKeys([]); return; }
+      const data = await res.json();
+      setJupiterKeys(Array.isArray(data.keys) ? data.keys : []);
+    } catch { setJupiterKeys([]); }
   }, []);
 
   const runPurge = useCallback(async () => {
@@ -159,12 +175,13 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
     if (!showAdvanced) return;
     if (preview === null) loadPreview();
     if (health === null) loadHealth();
+    if (jupiterKeys === null) loadJupiterKeys();
     const id = setInterval(() => {
       setNowTick(Date.now());
       loadHealth();
     }, 10_000);
     return () => clearInterval(id);
-  }, [showAdvanced, preview, health, loadPreview, loadHealth]);
+  }, [showAdvanced, preview, health, jupiterKeys, loadPreview, loadHealth, loadJupiterKeys]);
 
   return (
     <div className="settings-grid">
@@ -539,6 +556,44 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
               </span>
               <span className="setting-value-label">{settings.jupiter_plan}</span>
             </div>
+
+            {/* Jupiter API keys (KNIGHT1 / KNIGHT2). We never expose the raw key
+                values here — only the configured flag, org ID, and role. */}
+            {jupiterKeys && jupiterKeys.length > 0 && (
+              <>
+                {jupiterKeys.map((k) => (
+                  <div className="setting-row" key={k.label}>
+                    <span className="setting-key">
+                      {k.label}
+                      <Tip
+                        text={
+                          k.label === 'KNIGHT2'
+                            ? 'DATA-ONLY Jupiter key. Used for price/v3, price/v2, tokens/v2/search. NEVER permitted on swap/v2/order (with taker) or swap/v2/execute. Runtime guard throws if any caller tries.'
+                            : 'Full-access Jupiter key. Used for swap/v2/order (quote + taker), swap/v2/execute, and data reads when KNIGHT2 is missing. Keep this key on TEO only.'
+                        }
+                      />
+                    </span>
+                    <span
+                      className="setting-value-label"
+                      style={{
+                        color: k.configured
+                          ? k.label === 'KNIGHT2'
+                            ? '#a855f7'
+                            : '#22c55e'
+                          : '#f59e0b',
+                      }}
+                      title={
+                        k.configured
+                          ? `${k.role}${k.orgId ? ` • org ${k.orgId}` : ''}`
+                          : 'Not configured'
+                      }
+                    >
+                      {k.configured ? `${k.role} ✓` : 'not set'}
+                    </span>
+                  </div>
+                ))}
+              </>
+            )}
             <div className="setting-row">
               <span className="setting-key">
                 Supabase

@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 import { requireAuth } from '@/lib/api-auth';
 import { fetchAllWalletBalances, getWalletConfig } from '@/lib/wallet-manager';
 import { KNOWN_TOKENS, findToken } from '@/lib/tokens';
+import { jupiterAuthHeaders } from '@/lib/jupiter/keys';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, relative } from 'path';
 
@@ -430,7 +431,10 @@ async function executeTool(name: string, args: Record<string, string> = {}): Pro
       const mints = KNOWN_TOKENS.map((t) => t.mint).join(',');
       try {
         const res = await fetch(`https://api.jup.ag/price/v2?ids=${mints}`, {
-          headers: { 'Accept': 'application/json' },
+          headers: {
+            Accept: 'application/json',
+            ...jupiterAuthHeaders({ purpose: 'data' }),
+          },
           signal: AbortSignal.timeout(5000),
         });
         const data = await res.json();
