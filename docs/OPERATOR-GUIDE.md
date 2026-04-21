@@ -148,9 +148,8 @@ Toast fires                             ← if level ≥ PUSH_MIN_LEVEL,
 | Thing | Port | State | Process |
 |---|---|---|---|
 | `agent-gateway` (Express) | 4400 | ✅ running ~20h | Windows scheduled task auto-starts on boot |
-| ops-console (Next.js) | 3100 | ❌ not installed yet | Arrives in Rail 0.C |
+| ops-console (Next.js) | 3100 | ❌ not installed yet | Arrives in Rail 0.C. Port is free (Session 8 confirmed via `/api/tool`) |
 | Ollama (local LLM) | 11434 | 🟡 installed, dormant | Fallback only — Rail 0.D wires it in |
-| Mystery node.exe | 3100 | 🟡 listening, identity TBD | PID 4540 — resolved in Rail 0.B before ops-console service binds :3100 |
 
 ### What TEO has installed
 

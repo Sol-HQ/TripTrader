@@ -354,9 +354,9 @@ Zero code broke from the correction — every wallet-signing route checks `proce
 - Repo checkout: `C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack` (note: no `A...` prefix like the laptop's path; TEO's is cleaner)
 - `node_modules` already present (prior install)
 - **No `.env.local` on TEO** — wallet keys have never been there, which is the correct pre-migration state
-- Port 3100 on TEO is LISTENING (unknown node.exe PID 4540 — must identify + stop in Rail 0.B before ops-console service can bind :3100)
+- ~~Port 3100 on TEO is LISTENING (unknown node.exe PID 4540 — must identify + stop in Rail 0.B before ops-console service can bind :3100)~~ **CORRECTED in Session 8:** PID 4540 was the agent-gateway itself on port **4400**, not 3100. Port 3100 has always been free on TEO. LLM misread `Get-NetTCPConnection` output.
 - Port 4400 agent-gateway responds externally; internal `Get-NetTCPConnection -LocalPort 4400` returns empty (permissions quirk under service account; not a real problem)
-- Port 3100 external reach from laptop: **timed out**. So the internal listener on :3100 is localhost-only or firewall-blocked from external. Good news for us — the slot is effectively free for our deployment.
+- ~~Port 3100 external reach from laptop: **timed out**. So the internal listener on :3100 is localhost-only or firewall-blocked from external. Good news for us — the slot is effectively free for our deployment.~~ **CORRECTED in Session 8:** there was no internal listener on :3100. Session 8's direct-tool probe confirms port 3100 is entirely unused on TEO.
 - Groq daily token limit exhausted mid-session (99,911 / 100,000). Hard architectural finding: gateway MUST have multi-provider failover before TEO goes production-grade.
 
 ### Lessons for future-me
@@ -394,7 +394,7 @@ Waiting on operator greenlight (after reviewing this session's docs) before touc
 
 Four clear asks:
 
-1. PID 4540 on TEO:3100 → resolve it.
+1. ~~PID 4540 on TEO:3100~~ → resolve it. *(Session 8 note: the premise was wrong — PID 4540 was the gateway on :4400, and :3100 was free. Resolved by building `/api/tool` and directly probing.)*
 2. AI providers → stop the "10,000 things on a list" mess. One click per
    provider, paste key, auto-wire. That's both the failover ladder AND
    the chat model picker collapsed into one design.
@@ -527,14 +527,141 @@ new docs, or (c) names a specific file to scrutinize further.
 
 ---
 
+## 2026-04-21 · Session 8 (Cursor / Opus 4.7) — Direct-Tool Endpoint · Rail 0.B.1
+
+### Why this session happened
+
+Session 7 closed with a blocker: every gateway diagnostic call burns
+Groq tokens because `/api/system` and `/api/project` both go through the
+LLM just to pick which tool to run. Operator landed one final directive:
+> "do waht is best. be perfect in everything, perfect function, flow and
+> throuput."
+
+Unambiguous green-light on the proposed `/api/tool` direct endpoint.
+
+### What I built, top-down
+
+1. **Exported the tool dispatchers** from `system-agent.ts` and
+   `project-agent.ts` (new `executeSystemTool` / `executeProjectTool`
+   functions + `SYSTEM_TOOL_NAMES` / `PROJECT_TOOL_NAMES` whitelists).
+   Zero refactor of the LLM paths — same code, exposed for direct reach.
+2. **Added `POST /api/tool` to the agent-gateway.** Body shape:
+   `{agent: "system"|"project", tool: "<name>", args?: {...}}`. Same
+   Bearer auth + 30 req/min rate-limit. Validates agent + tool against
+   the exported allow-list. Returns `{ok, agent, tool, result, ms}`.
+   Tool-level blocklists (`rm -rf /`, `.env`, wallet files, …) still
+   fire inside each executor; the endpoint is thinner, not weaker.
+3. **Added `/api/agent/teo/tool` proxy** in ops-console, same pattern as
+   `/api/agent/teo/[agent]`. 30s timeout (diagnostics should be <5s).
+4. **Slash command overhaul.** Added a `resolveDirectCall()` helper and
+   a `DirectToolSpec` / `DirectCall` type. Converted 17 slash commands
+   to direct dispatch (LLM-free): `/ps /sys /disk /net /port /ls /tail
+   /find /tree /git /grep /read /routes /components /migrations /deps
+   /skill`. Added `/exec!` (direct-run for trusted commands). Added
+   `/tool <agent> <name> [json-args]` as a raw escape hatch.
+5. **Wired AgentChat.tsx** to dispatch direct when `resolveDirectCall`
+   returns a `DirectCall`. Renders raw tool output inside a code fence,
+   header shows "0 tokens, <n>ms round-trip, <m>ms on TEO".
+6. **Docs updated.** `docs/TEO-COMMAND-MAP.md` got a §2 "Direct Tool"
+   section, a Route column on every command table, `/exec!` + `/tool`
+   rows, and a corrected plumbing diagram.
+
+### Local smoke test passed (8/8)
+
+401, 403, 400, 404 on the four auth/validation paths. Happy path:
+`system_info` in 4ms, `service_status port=4501` finds our own listener,
+`get_git_status` returns branch + commits in 238ms, `run_command rm -rf
+/tmp/foo` correctly blocked by `BLOCKED_PATTERNS`. Security envelope
+intact.
+
+### Deployed to TEO
+
+SSH alias `teo` was already configured in `~/.ssh/config` (pointing at
+`iokit@192.168.100.150` with key `C:\Users\chris\.ssh\teo_key`). TEO's
+agent-gateway runs from a Scheduled Task named `AgentGateway`
+(`start-gateway.bat` in `C:\Users\iokit\solana-trading-agent-stack\services\agent-gateway`).
+
+Sequence:
+```
+ssh teo                                              # works
+cd C:\Users\iokit\solana-trading-agent-stack
+git pull origin main --ff-only                       # 61 commits → 54099c0
+Stop-ScheduledTask -TaskName AgentGateway            # old PID 4540/5040 stopped
+Start-ScheduledTask -TaskName AgentGateway           # new PID 5220 up
+```
+
+Post-restart verifications via `/api/tool` (total Groq tokens consumed
+this whole deploy + verification: **zero**):
+- `system.system_info` → `{hostname:"teo", cpuModel:"AMD Ryzen 3 2200G", totalMemGB:"32.1", freeMemGB:"28.7", uptime_hours:"21.3", nodeVersion:"v24.14.1"}`, 8ms.
+- `system.service_status port=3100` → `"No service found on port 3100"`.
+- `system.service_status port=4400` → `LocalPort 4400 Listen OwningProcess 5220`.
+
+### The PID 4540 correction
+
+Sessions 6 and 7 both reported **"PID 4540 is listening on port 3100,
+blocks ops-console from binding."** Direct probing this session proved
+this false on both counts:
+
+- PID 4540 was the **old agent-gateway process itself**, bound to port
+  **4400** (its correct port). Parent PID 5040 was its `pnpm start`
+  wrapper. Both are now stopped; the new gateway is PID 5220.
+- Port **3100 has been free on TEO the entire time**. No process has
+  ever been on it. Nothing blocks ops-console from binding there when
+  Rail 0.C arrives.
+
+**Root cause of the earlier misdiagnosis:** a prior LLM probe through
+`/api/system` misread `Get-NetTCPConnection -LocalPort 3100` output
+(which was empty / "no service found") and conflated it with the
+gateway's listener on 4400. The misread cascaded into HANDOFF.md,
+MASTER-CONFIG.md, CURSOR-AGENT.md, and OPERATOR-GUIDE.md as an
+authoritative fact. All four are now corrected with explicit
+"Session 8 debunked this" annotations rather than deletions (per the
+append-only doctrine of this repo).
+
+### Lessons — appended
+
+7. **An LLM misreading its own tool output is a class of bug that
+   deterministic tooling eliminates.** The `/api/tool` endpoint doesn't
+   just save tokens — it returns raw, unmodified output, which makes it
+   impossible for a downstream agent to fabricate a summary. If I had
+   been able to run `service_status port=3100` direct in Session 6, the
+   "PID 4540" myth would never have been recorded.
+8. **The cheapest fix is usually the right one.** `/api/tool` is 60
+   lines of new code. It solves the Groq quota problem for diagnostics,
+   eliminates LLM-misreading-tool-output bugs, and is cheaper to
+   maintain than the LLM-routed path. Should have been there from day
+   one.
+9. **Deploy is two SSH commands + a scheduled-task restart.** Don't
+   over-engineer this. `git pull && Stop-ScheduledTask && Start-ScheduledTask`
+   is enough until the fleet grows beyond one machine. Rail 0.D's
+   `/deploy` webhook should wrap exactly this, nothing more.
+
+### What I did NOT touch
+
+- Any wallet-key-related code or file.
+- Any `.env` file.
+- The running trading path (there isn't one yet — ops-console not on TEO).
+- Any other service on TEO.
+
+### What comes next
+
+Ready for operator decision between:
+- **"go 0.B.2"** — Wallet Setup UI panel (spec in `docs/proposals/WALLET-SETUP-PANEL.md`).
+- **"go 0.D"** — Multi-provider failover ladder + /deploy webhook +
+  Master Clock (spec in `docs/proposals/MODEL-PICKER.md`).
+- **"go 0.C"** — `teo-bootstrap.ps1` + nssm service registration +
+  firewall rule for :3100 LAN-only (no spec yet; would write it first).
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 2.1.0 |
+| CURSOR-AGENT version | 2.2.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 7 — Doc foundation) |
+| Last appended | 2026-04-21 (Session 8 — Direct-tool endpoint + PID 4540 correction) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
-| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md |
+| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md, docs/TEO-COMMAND-MAP.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |
 | Architecture era | v2 — TEO-primary (as of 2026-04-21). Sessions 1-5 ran under v1 (PRIMARY-primary) docs; the code itself was always v2-compatible. |

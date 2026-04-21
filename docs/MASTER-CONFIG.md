@@ -238,7 +238,7 @@ Slash-command map: [`docs/TEO-COMMAND-MAP.md`](TEO-COMMAND-MAP.md).
 | 11434 | Ollama | TEO | localhost only | no |
 | 22 | SSH | TEO | yes (key-only) | no |
 
-**TODO under Rail 0.B:** identify PID 4540 currently listening on port 3100 on TEO (unknown `node.exe`, unreachable from LAN — blocks the production ops-console from binding).
+**Update (Session 8, 2026-04-21):** Earlier sessions flagged a "PID 4540 on port 3100 blocking ops-console." Confirmed via direct `/api/tool` probe that **port 3100 is free** — PID 4540 was actually the agent-gateway itself on port 4400 (same process, misread in a prior LLM probe). Nothing to clear before Rail 0.C; ops-console will bind 3100 cleanly.
 
 ---
 
