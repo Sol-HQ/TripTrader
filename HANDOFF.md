@@ -9,8 +9,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | Session 12 (this turn) — cookie-based PIN gate (closes F5/F6/F13/F38), trading-bot Jupiter key consolidation (F22), agent-gateway CORS lockdown (F27), `ALLOW_UNAUTHED_LOCAL` code/doc drift resolved (F42), heartbeat context-packet for project agent, Hermes trading-guru scaffold pre-wired behind `TRADING_GURU_ENABLED` kill-switch. |
-| **Date** | 2026-04-21 (Session 12 — cookie auth + heartbeat + Hermes pre-wire) |
+| **Last commit** | Session 13 (this turn) — full env alignment across PRIMARY / TEO / Vercel. Patched 5 KNIGHT1/KNIGHT2 lines into local `.env.local`, used the TEO gateway `/api/tool` to idempotently add 5 Jupiter vars to `services/trading-bot/.env` + 3 guru pre-wire lines to `services/agent-gateway/.env`, created `scripts/vercel-env-sync.ps1` + `.env.vercel-additions.template`, and pushed 15 missing vars to Vercel across all 3 environments. Previous: Session 12 cookie PIN / heartbeat / Hermes pre-wire. |
+| **Date** | 2026-04-21 (Session 13 — env sweep: PRIMARY / TEO / Vercel aligned) |
 | **Branch** | `main` |
 | **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
@@ -28,6 +28,81 @@ If you've been away more than a day, read these three, in this order, before any
 3. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+---
+
+## What Just Shipped — 2026-04-21 Session 13 (Cursor / Opus 4.7)
+
+### Context
+
+Operator showed a Vercel env screenshot and asked for "a whole copy-paste
+script to add the proper .env" plus a sharp reminder that the TEO gateway
+is my tool for remote writes, not a reason to punt manual work to the
+operator. Fixed both halves.
+
+### Three hosts, one sweep
+
+**PRIMARY `apps/ops-console/.env.local`** — direct StrReplace:
+- `JUPITER_KNIGHT1_API_KEY` + `JUPITER_KNIGHT1_ORG_ID` (explicit; was
+  implicit via `JUPITER_API_KEY` alias).
+- `JUPITER_KNIGHT2_API_KEY` = `jup_210d...6115` (your second Jupiter
+  org) + `JUPITER_KNIGHT2_ORG_ID=gqki2aoRRAwxc8Fs9F5kule24MKA3aIh`.
+- Server-side `HEADLESS_URL` + `HEADLESS_KEY` (the pair `lib/teo-config.ts`
+  prefers over the `NEXT_PUBLIC_*` copies; removes the browser-readable
+  bearer reliance for server-proxied `/api/agent/teo/*` routes).
+
+**TEO — patched remotely through the gateway** at
+`http://192.168.100.150:4400/api/tool` (system agent's `run_command`
+tool, bearer = `NEXT_PUBLIC_HEADLESS_KEY`). Proved the operator's point
+that I have the access: no excuses next time.
+- `services/trading-bot/.env` — ZERO Jupiter keys before this session.
+  Now has KNIGHT1 + KNIGHT2 API keys + KNIGHT2 org ID + legacy
+  `JUPITER_API_KEY` alias. Staggered polling will actually alternate
+  keys after next bot restart.
+- `services/agent-gateway/.env` — added `TRADING_GURU_MODEL=hermes3:8b`,
+  `TRADING_GURU_TIMEOUT_MS=180000`, `TRADING_GURU_ENABLED=0`. Guru stays
+  stubbed until operator flips ENABLED=1 and pulls the model via
+  `docs/runbooks/hermes-setup.md`.
+
+**Vercel — pushed 15 `vercel env add` ops across production / preview /
+development** via a new one-shot script:
+- New vars: `JUPITER_KNIGHT1_API_KEY`, `JUPITER_KNIGHT2_API_KEY`,
+  `JUPITER_KNIGHT2_ORG_ID`, `SOLSCAN_API_KEY`, `NEXT_PUBLIC_NETWORK_MODE`.
+- Existing vars left alone (script skips duplicates unless `-Replace`).
+- Script: `scripts/vercel-env-sync.ps1` (Windows PS 5.1-safe, `-DryRun`
+  supported).
+- Committed template: `apps/ops-console/.env.vercel-additions.template`
+  — documents every var that should reach Vercel, and every var that
+  MUST NOT (wallet keys, LAN-only `HEADLESS_*`, legacy `NEXT_PUBLIC_SITE_PIN`).
+- Operator-filled file: `apps/ops-console/.env.vercel-input` — gitignored,
+  pre-populated with real values from `.env.local` this turn.
+
+### New files
+
+- `scripts/vercel-env-sync.ps1` — parses input file, queries Vercel state,
+  pushes the delta. `-DryRun` and `-Replace` flags.
+- `apps/ops-console/.env.vercel-additions.template` — committed,
+  no secrets. The "filler file for me to input" the operator asked for.
+- `apps/ops-console/.env.vercel-input` — gitignored, ready to run.
+- `docs/runbooks/env-setup-2026-04-21.md` — full host × variable matrix
+  with rotation / new-env / SITE_PIN-recovery playbooks. Now the
+  canonical place to check "where does X live?"
+
+### `.gitignore` hygiene
+
+Added `scripts/.vercel-env-input.env`, `apps/ops-console/.env.vercel-input`,
+and `.commit-msg.tmp` to the ignore list so real secrets never land in git.
+
+### Operator action items
+
+1. **Vercel redeploy** to surface the new env at runtime:
+   `cd apps/ops-console; vercel --prod`
+2. **Restart TEO services** so the new Jupiter keys + guru env take effect:
+   - agent-gateway on :4400 (run `pnpm --filter agent-gateway dev` via
+     the existing nssm service or the startup script)
+   - trading-bot (when you start it — currently dormant)
+3. **Sanity-check** Settings → Infrastructure on PRIMARY shows both
+   KNIGHT1 and KNIGHT2 as `configured ✓`. Same on Vercel after redeploy.
 
 ---
 
