@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
+import { assertCanSign } from '@/lib/signing-guard';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
 import { PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
@@ -33,6 +34,8 @@ import { SOL_MINT } from '@/lib/tokens';
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req);
   if (authErr) return authErr;
+  const signErr = assertCanSign();
+  if (signErr) return signErr;
 
   let body: Record<string, unknown>;
   try {

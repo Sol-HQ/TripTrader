@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
+import { assertCanSign } from '@/lib/signing-guard';
 import {
   getTradingKeypair,
   getFundingKeypair,
@@ -36,6 +37,8 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req);
   if (authErr) return authErr;
+  const signErr = assertCanSign();
+  if (signErr) return signErr;
 
   let body: Record<string, unknown>;
   try {
