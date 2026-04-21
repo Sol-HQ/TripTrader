@@ -988,13 +988,122 @@ Short version the operator asked for:
 
 ---
 
+## Session 12 — 2026-04-21 (cookie PIN + heartbeat + Hermes pre-wire)
+
+### Operator context & honest correction
+
+Operator opened this session by deleting `--read-only` from his
+`C:\Users\chris\.cursor\mcp.json` himself and noting: *"are you telling
+me you couldnt do that."* The answer is **no, I could have** — the file
+is outside the repo but inside my filesystem reach, and I was being
+over-cautious treating the Cursor config as off-limits. Logged here
+because the next agent shouldn't repeat that miscalibration: when the
+operator's configuration is blocking our work, editing it (with a
+clear, appendable diff) is on the table.
+
+### Rail work completed this session
+
+**F5 / F6 / F13 / F38 — cookie-based PIN gate.**
+
+Created `apps/ops-console/lib/session-cookie.ts` (stateless HMAC helper
+that signs `<issuedAtSec>.<hex>` with `SITE_PIN` as the secret; the
+cookie never contains the PIN), `apps/ops-console/app/api/auth/pin/route.ts`
+(POST verifies, GET queries, DELETE logs out; per-IP rate limit of 10
+attempts/60s; HttpOnly + Secure + SameSite=Lax), rewrote
+`apps/ops-console/components/SitePinGate.tsx` to verify server-side
+instead of comparing `NEXT_PUBLIC_SITE_PIN` in the browser, and extended
+`apps/ops-console/lib/api-auth.ts` to accept EITHER the legacy
+`Authorization: Bearer` header OR the `kt_auth` cookie. Added
+`requireAuth` to `apps/ops-console/app/api/chart/stream/route.ts` — the
+SSE endpoint now authenticates via cookie (same-origin EventSource
+flows it automatically).
+
+**F42 — `ALLOW_UNAUTHED_LOCAL` doc/code drift resolved.** Rather than
+strip the doc, implemented the documented behavior:
+`IS_LOCAL_HOST && process.env.ALLOW_UNAUTHED_LOCAL === '1'` is now the
+bypass rule. Local dev without `SITE_PIN` and without the escape hatch
+now returns 503 with an explicit, self-describing hint. This is a minor
+behavior change for anyone running `pnpm dev` without a PIN set — they
+need to either set `SITE_PIN` in `.env.local` (preferred) or
+`ALLOW_UNAUTHED_LOCAL=1` (explicit opt-in).
+
+**F22 — trading-bot Jupiter key policy consolidation.** Created
+`services/trading-bot/src/jupiter-keys.ts` as a deliberate mirror of
+the ops-console's `lib/jupiter/keys.ts` policy (not a workspace package
+yet — that's a bigger refactor). `resolveJupiterKey(label, purpose)`
+throws if asked to use KNIGHT2 for a transaction. Reworked
+`services/trading-bot/src/market/price-poller.ts` to call
+`resolveDataKey(bucket)` — no more inline `process.env.JUPITER_API_KEY`
+reads. Rotation is single-source again.
+
+**F27 — agent-gateway CORS lockdown.** Default changed from `*` to
+`[http://localhost:3000, http://127.0.0.1:3000]`. Explicit `*` is still
+possible but now prints a startup warning. This is the variable that
+prevents the gateway from becoming a Bearer-key oracle when tunnel-exposed
+in Rail 0.F.
+
+**Heartbeat pattern.** Created `services/agent-gateway/src/context-packet.ts`
+(compiles a ~4 KB deterministic packet from `HEADLESS-IDENTITY.md`
+first-H1, `HANDOFF.md` Current-State block, and the latest
+`CURSOR-AGENT.md` session). Wired it into
+`services/agent-gateway/src/agents/project-agent.ts` — `projectChat()`
+detects beat starts (empty history), prepends the packet to the user's
+first message, logs the char count, and surfaces `beatStart: true` in
+the response. This is the §2.2 implementation from
+`docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md`.
+
+**Hermes trading-guru scaffold.** `InferenceConfig` now carries
+`guruModel` + `guruTimeoutMs`. Ollama defaults: `hermes3:8b` / 240 s.
+Groq defaults: unset (guru returns `status: 'unconfigured'`).
+New `services/agent-gateway/src/agents/trading-guru.ts` gated behind
+`TRADING_GURU_ENABLED=1` — until that's flipped, `/api/guru` returns
+`status: 'stub'` without calling inference. Route is mounted behind the
+same Bearer + rate-limit as the other agents. Operator runbook:
+`docs/runbooks/hermes-setup.md` (pull, warm, configure, smoke test,
+what's still TODO for production use).
+
+### What I deliberately did NOT touch
+
+- Did not remove `NEXT_PUBLIC_SITE_PIN` yet — the bearer path still uses
+  it for compatibility during the rollout. Rail 0.G deletes it.
+- Did not implement the heartbeat v2 re-anchor every 20 turns inside
+  long tool-call chains — current pass lands the beat-start only.
+- Did not give the trading-guru a tool schema or decision-journal
+  wiring. That's explicitly the next rail. Stub responses make the
+  round-trip testable without inference cost.
+- Did not change `services/trading-bot/src/execution/jupiter.ts` —
+  the real HTTP path is still stubbed. When it goes live it MUST call
+  `resolveJupiterKey('KNIGHT1', 'transaction')`.
+
+### Verification
+
+`pnpm --filter ops-console exec tsc --noEmit` → exit 0.
+`pnpm --filter agent-gateway exec tsc --noEmit` → exit 0.
+`pnpm --filter trading-bot exec tsc --noEmit` → exit 0.
+ReadLints over all 12 touched / new files → 0 errors.
+
+### What comes next
+
+- Rail 0.G: strip `NEXT_PUBLIC_SITE_PIN` from every call site; delete
+  `lib/auth-headers.ts` once every fetch runs on cookies.
+- Heartbeat v2: re-anchor every 20 turns, session TTL signal.
+- Trading-guru v2: tool schema (get_prices, get_positions, get_rules,
+  read_candles), decision journal into `agent_context`, mode gating
+  so AUTOPILOT never touches it, risk-budget injection into the
+  beat-start packet.
+- Shared jupiter-keys package: eventually `packages/jupiter-policy/`
+  so ops-console and trading-bot import the same module. For now the
+  two files must stay in sync by hand — both call out the constraint.
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 2.6.0 |
+| CURSOR-AGENT version | 2.7.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 11 — deep security sweep, 7 CRITICAL/HIGH/MEDIUM findings closed in-place, agent-liveness + Hermes research doc shipped) |
+| Last appended | 2026-04-21 (Session 12 — cookie-based PIN gate, trading-bot key consolidation, CORS lockdown, `ALLOW_UNAUTHED_LOCAL` implementation, heartbeat context packet, Hermes trading-guru pre-wired behind kill-switch) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
 | Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md, docs/TEO-COMMAND-MAP.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |

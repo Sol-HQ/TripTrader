@@ -7,6 +7,7 @@
 
 import type { RateLimitManager } from '../rate-limits/index.js';
 import type { NormalizedTradeEvent } from '../types.js';
+import { resolveDataKey } from '../jupiter-keys.js';
 
 // ── Jupiter Price ──────────────────────────────────────────────
 
@@ -25,23 +26,18 @@ type JupiterPriceV3Response = Record<string, JupiterV3TokenEntry>;
 /**
  * Fetch spot prices for one or more tokens from Jupiter Price API v3.
  *
- * Uses the dual-bucket KNIGHT1 / KNIGHT2 strategy. This is DATA-ONLY —
- * we send whichever key matches the bucket the limiter hands us:
- *
- *   bucket === 'knight1' → JUPITER_KNIGHT1_API_KEY  (legacy: JUPITER_API_KEY)
- *   bucket === 'knight2' → JUPITER_KNIGHT2_API_KEY  (DATA-ONLY)
+ * Uses the dual-bucket KNIGHT1 / KNIGHT2 strategy via the shared
+ * `jupiter-keys.ts` policy module — the SAME policy the ops-console
+ * uses. This is DATA-ONLY; the rate-limiter alternates which bucket
+ * we draw from.
  *
  * If a bucket's key is missing, we still issue the request keyless so
  * the caller sees a price (Jupiter tolerates low-RPS keyless reads).
  * Returns a map of tokenMint → price (number). Absent = unavailable.
+ *
+ * F22 (2026-04-21): previously read `JUPITER_API_KEY` inline, which
+ * bypassed the label system and made rotation error-prone.
  */
-function readJupiterKey(bucket: 'knight1' | 'knight2'): string {
-  if (bucket === 'knight1') {
-    return (process.env.JUPITER_KNIGHT1_API_KEY ?? process.env.JUPITER_API_KEY ?? '').trim();
-  }
-  return (process.env.JUPITER_KNIGHT2_API_KEY ?? process.env.JUPITER_DATA_API_KEY ?? '').trim();
-}
-
 async function fetchJupiterPrices(
   tokenMints: string[],
   rl: RateLimitManager,
@@ -54,7 +50,7 @@ async function fetchJupiterPrices(
 
   const ids = tokenMints.map(encodeURIComponent).join(',');
   const url = `https://api.jup.ag/price/v3?ids=${ids}`;
-  const apiKey = readJupiterKey(bucket);
+  const apiKey = resolveDataKey(bucket);
 
   try {
     const headers: Record<string, string> = {};

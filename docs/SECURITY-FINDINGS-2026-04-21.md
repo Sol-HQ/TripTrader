@@ -213,10 +213,24 @@ client call sites updated to forward the existing Bearer).
 | F14 | `api/token/info/route.ts`         | Added `requireAuth` + `authHeaders()` on two `page.tsx` callers. |
 | F26 | `services/agent-gateway/src/index.ts` | `/api/warm` moved behind `authenticate` middleware. |
 
-**Breakage check:** All fixes are additive. The client `authHeaders()` helper
-already reads `NEXT_PUBLIC_SITE_PIN` and was in use for every mutation and
-most previously-authenticated GETs. `ReadLints` returned zero errors across
-all nine touched files.
+**Session 12 additions (2026-04-21, same day):**
+
+| ID  | Where                                | What changed |
+|-----|--------------------------------------|--------------|
+| F5  | `components/SitePinGate.tsx`         | Rewrote to verify PIN via `POST /api/auth/pin` server-side. No more client-side PIN compare. |
+| F6  | `lib/api-auth.ts`                    | `requireAuth` now accepts `kt_auth` cookie so `NEXT_PUBLIC_SITE_PIN` is no longer required for API calls. Variable marked legacy in `.env.example`; Rail 0.G deletes remaining uses. |
+| F13 | `api/chart/stream/route.ts`          | Added `requireAuth` — same-origin cookie flows through EventSource, so SSE now authenticates without a custom header. |
+| F22 | `services/trading-bot/src/market/price-poller.ts` + new `src/jupiter-keys.ts` | Poller now calls `resolveDataKey(bucket)`; inline `JUPITER_API_KEY` read removed. KNIGHT2-for-transaction is a throw. |
+| F27 | `services/agent-gateway/src/index.ts` | CORS default changed from `*` to localhost allowlist. Explicit `*` now logs a startup warning. |
+| F38 | `api/auth/pin/route.ts` + `api/chart/stream/route.ts` | Server-side PIN verification (`timingSafeEqual`) with 10-attempts-per-60s-per-IP rate limit. SSE auth-gated via cookie closes the companion exposure. |
+| F42 | `lib/api-auth.ts` + `.env.example`   | `ALLOW_UNAUTHED_LOCAL=1` now behaves as documented. Local dev without `SITE_PIN` and without the escape hatch returns 503 with a self-describing hint. |
+
+**Breakage check:** Bearer path is preserved for backward compatibility
+(`authHeaders()` keeps working). The only behavior delta is local dev
+without `SITE_PIN` now requires explicit `ALLOW_UNAUTHED_LOCAL=1`. All
+three workspaces (`ops-console`, `agent-gateway`, `trading-bot`) pass
+`tsc --noEmit` with exit 0. ReadLints returns zero errors across all 12
+touched / new files.
 
 ---
 
@@ -226,16 +240,16 @@ all nine touched files.
 |-----|----------|--------------|
 | F2  | LOW      | Optional `.gitignore` hardening; zero evidence of leakage today. |
 | F4  | MEDIUM   | Tied to Rail 0.G (remove `NEXT_PUBLIC_HEADLESS_*`). |
-| F5  | MEDIUM   | Tied to Cloudflare Access (Rail 0.F) / cookie-based PIN. |
-| F6  | HIGH-op  | Same cookie-based PIN rework. |
-| F13 | MEDIUM   | SSE + EventSource header limitation; needs cookie auth or query-param token. |
-| F22 | MEDIUM   | Trading-bot key-env split needs shared package extraction. |
-| F27 | MEDIUM   | Lock CORS when gateway is tunnel-exposed. |
+| ~~F5~~  | ~~MEDIUM~~   | **RESOLVED Session 12** — server-side verify + HttpOnly cookie. |
+| ~~F6~~  | ~~HIGH-op~~  | **RESOLVED Session 12** — cookie path doesn't need `NEXT_PUBLIC_SITE_PIN`; variable marked legacy pending Rail 0.G removal. |
+| ~~F13~~ | ~~MEDIUM~~   | **RESOLVED Session 12** — SSE authenticates via `kt_auth` cookie. |
+| ~~F22~~ | ~~MEDIUM~~   | **RESOLVED Session 12** — policy mirror in `services/trading-bot/src/jupiter-keys.ts`; poller routed through it. |
+| ~~F27~~ | ~~MEDIUM~~   | **RESOLVED Session 12** — CORS default tightened to localhost allowlist; explicit `*` logs a warning. |
 | F30 | INFO     | Removes itself once Rail 0.G ships. |
 | F36 | LOW      | Add only if abuse shows up in logs. |
-| F38 | MEDIUM   | Tied to F13. |
+| ~~F38~~ | ~~MEDIUM~~   | **RESOLVED Session 12** — server-side verify + per-IP rate limit + SSE gated. |
 | F39 | INFO     | `pnpm audit` + Dependabot as a separate task. |
-| F42 | LOW      | Doc cleanup; no functional impact. |
+| ~~F42~~ | ~~LOW~~      | **RESOLVED Session 12** — `ALLOW_UNAUTHED_LOCAL` wired into `requireAuth`. |
 
 ---
 

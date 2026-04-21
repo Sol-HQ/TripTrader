@@ -20,6 +20,7 @@ import { execSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { getInference } from '../inference.js';
+import { buildContextPacket } from '../context-packet.js';
 
 const PROJECT_ROOT = process.env.PROJECT_ROOT ?? process.cwd();
 
@@ -433,8 +434,32 @@ RULES:
 export async function projectChat(
   message: string,
   history: Array<{ role: string; content: string }>,
-): Promise<{ content: string; model: string; agent: string; provider: string; toolCalls?: string[] }> {
+): Promise<{ content: string; model: string; agent: string; provider: string; toolCalls?: string[]; beatStart?: boolean }> {
   const { client, provider, projectModel } = await getInference();
+
+  // HEARTBEAT PATTERN — when a session starts with no history, this is a
+  // fresh "beat." Prepend a compact, deterministic context packet (built
+  // on-demand from HANDOFF / HEADLESS-IDENTITY / CURSOR-AGENT) so the
+  // agent re-anchors on current project state. See context-packet.ts and
+  // docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md §2.2.
+  const isBeatStart = !history || history.length === 0;
+  let beatStartPacket: string | null = null;
+  if (isBeatStart) {
+    try {
+      beatStartPacket = buildContextPacket();
+      if (beatStartPacket) {
+        console.log(`[project-agent] Beat-start: prepending context packet (${beatStartPacket.length} chars)`);
+      }
+    } catch (err) {
+      // Never fail the chat because the packet builder choked.
+      console.warn('[project-agent] Context packet build failed:', err instanceof Error ? err.message : err);
+      beatStartPacket = null;
+    }
+  }
+
+  const userContent = beatStartPacket
+    ? `${beatStartPacket}\n\n${message}`
+    : message;
 
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -442,7 +467,7 @@ export async function projectChat(
       role: m.role as 'user' | 'assistant',
       content: m.content,
     })),
-    { role: 'user', content: message },
+    { role: 'user', content: userContent },
   ];
 
   const toolsUsed: string[] = [];
@@ -528,5 +553,6 @@ export async function projectChat(
     agent: 'project',
     provider,
     toolCalls: toolsUsed.length > 0 ? toolsUsed : undefined,
+    beatStart: isBeatStart && beatStartPacket !== null,
   };
 }

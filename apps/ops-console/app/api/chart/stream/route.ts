@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import {
   alternateDataLabel,
   jupiterAuthHeaders,
@@ -40,6 +41,12 @@ const TICK_INTERVAL_STAGGER_MS = 500;    // both keys: 500ms alternating
 let tickCounter = 0;
 
 export async function GET(req: NextRequest) {
+  // F13 (2026-04-21): SSE now auth-gated via kt_auth cookie. EventSource
+  // can't send Authorization headers, so we rely on the same-origin
+  // HttpOnly cookie issued by POST /api/auth/pin.
+  const authErr = requireAuth(req);
+  if (authErr) return authErr;
+
   const mint = req.nextUrl.searchParams.get('mint');
   if (!mint) {
     return new Response('mint required', { status: 400 });

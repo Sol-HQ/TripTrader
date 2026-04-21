@@ -2,9 +2,28 @@
 
 import { useState, useEffect, useCallback } from 'react';
 
-const SITE_PIN = process.env.NEXT_PUBLIC_SITE_PIN;
-const SESSION_KEY = 'ktr_site_unlocked';
-const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes idle → re-lock
+/**
+ * Site-wide PIN gate.
+ *
+ * Session model (2026-04-21, F5/F6/F13/F38 rework):
+ *   - PIN is verified server-side by POST /api/auth/pin.
+ *   - Server responds with an HttpOnly `kt_auth` cookie (HMAC over
+ *     SITE_PIN, 24h TTL). JS cannot read the cookie, but same-origin
+ *     requests (fetch, EventSource, <img>) send it automatically.
+ *   - On mount we GET /api/auth/pin to see whether the cookie is valid.
+ *     If it is, we skip the prompt.
+ *   - Idle timeout (5 min) fires DELETE /api/auth/pin to clear the cookie.
+ *
+ * What we no longer do:
+ *   - No longer read NEXT_PUBLIC_SITE_PIN in the client bundle. That
+ *     variable is deprecated (kept as a legacy fallback only during the
+ *     rollout; Rail 0.G removes it entirely).
+ *   - No longer compare PINs in browser JS.
+ *   - No longer store an unlocked flag in sessionStorage — the cookie
+ *     is the single source of truth.
+ */
+
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 
 interface SitePinGateProps {
   children: React.ReactNode;
@@ -12,41 +31,68 @@ interface SitePinGateProps {
 
 export default function SitePinGate({ children }: SitePinGateProps) {
   const [unlocked, setUnlocked] = useState(false);
+  // `required` mirrors whether the server actually enforces a PIN. If
+  // SITE_PIN is unset on the server (local dev with ALLOW_UNAUTHED_LOCAL),
+  // the gate passes through.
+  const [required, setRequired] = useState(true);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
-  // On mount, check sessionStorage
+  // On mount, ask the server whether our cookie is valid.
   useEffect(() => {
-    if (!SITE_PIN) {
-      // No PIN configured → allow through (local dev without PIN)
-      setUnlocked(true);
-      setChecking(false);
-      return;
-    }
-    const stored = sessionStorage.getItem(SESSION_KEY);
-    if (stored === 'true') {
-      setUnlocked(true);
-    }
-    setChecking(false);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/pin', {
+          method: 'GET',
+          credentials: 'same-origin',
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
+          configured?: boolean;
+        };
+        if (cancelled) return;
+        const configured = data.configured ?? true;
+        setRequired(configured);
+        setUnlocked(!!data.authenticated);
+      } catch {
+        if (cancelled) return;
+        setRequired(true);
+        setUnlocked(false);
+      } finally {
+        if (!cancelled) setChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Idle timeout — re-lock after 5 minutes of no interaction
+  // Idle timeout — re-lock after 5 minutes of no interaction.
   useEffect(() => {
-    if (!unlocked || !SITE_PIN) return;
+    if (!unlocked || !required) return;
 
     let timer: ReturnType<typeof setTimeout>;
 
-    const resetTimer = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        sessionStorage.removeItem(SESSION_KEY);
-        setUnlocked(false);
-        setPin('');
-      }, IDLE_TIMEOUT_MS);
+    const lockNow = () => {
+      // Fire-and-forget DELETE so the cookie is gone even if we refresh
+      // before the next render completes. credentials: same-origin is
+      // implicit for same-origin fetches but we're explicit for clarity.
+      void fetch('/api/auth/pin', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      }).catch(() => {});
+      setUnlocked(false);
+      setPin('');
     };
 
-    // Listen for any user activity
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(lockNow, IDLE_TIMEOUT_MS);
+    };
+
     const events = ['mousedown', 'keydown', 'touchstart', 'scroll'] as const;
     events.forEach((e) => window.addEventListener(e, resetTimer, { passive: true }));
     resetTimer();
@@ -55,33 +101,42 @@ export default function SitePinGate({ children }: SitePinGateProps) {
       clearTimeout(timer);
       events.forEach((e) => window.removeEventListener(e, resetTimer));
     };
-  }, [unlocked]);
+  }, [unlocked, required]);
 
   const handleSubmit = useCallback(
-    (e: React.FormEvent) => {
+    async (e: React.FormEvent) => {
       e.preventDefault();
-      if (pin === SITE_PIN) {
-        sessionStorage.setItem(SESSION_KEY, 'true');
-        setUnlocked(true);
-        setError('');
-      } else {
-        setError('Incorrect PIN');
-        setPin('');
+      if (submitting) return;
+      setSubmitting(true);
+      setError('');
+      try {
+        const res = await fetch('/api/auth/pin', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin }),
+        });
+        if (res.ok) {
+          setUnlocked(true);
+          setPin('');
+        } else {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setError(data.error ?? 'Incorrect PIN');
+          setPin('');
+        }
+      } catch {
+        setError('Network error — try again');
+      } finally {
+        setSubmitting(false);
       }
     },
-    [pin],
+    [pin, submitting],
   );
 
-  // Still checking sessionStorage
   if (checking) return null;
-
-  // No PIN set → pass through
-  if (!SITE_PIN) return <>{children}</>;
-
-  // Unlocked → render app
+  if (!required) return <>{children}</>;
   if (unlocked) return <>{children}</>;
 
-  // Locked → show PIN screen
   return (
     <div className="site-pin-gate">
       <div className="site-pin-gate-card">
@@ -102,13 +157,20 @@ export default function SitePinGate({ children }: SitePinGateProps) {
             autoFocus
             autoComplete="off"
             maxLength={8}
+            disabled={submitting}
           />
-          <button className="site-pin-gate-submit" type="submit" disabled={!pin}>
-            Enter
+          <button
+            className="site-pin-gate-submit"
+            type="submit"
+            disabled={!pin || submitting}
+          >
+            {submitting ? 'Checking…' : 'Enter'}
           </button>
         </form>
         {error && <p className="site-pin-gate-error">{error}</p>}
-        <p className="site-pin-gate-note">Session-based — closes with your browser tab</p>
+        <p className="site-pin-gate-note">
+          24-hour server session · re-locks after 5 min idle
+        </p>
       </div>
     </div>
   );

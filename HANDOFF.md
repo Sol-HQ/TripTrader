@@ -9,8 +9,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | Session 11 (this turn) — deep security sweep: 7 API routes auth-gated (positions, settings GET, watchlist GET, jupiter/quote, chart/spot, token/info, gateway /api/warm). New findings in `docs/SECURITY-FINDINGS-2026-04-21.md`. Research deliverable: `docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md`. |
-| **Date** | 2026-04-21 (Session 11 — security hardening + research doc) |
+| **Last commit** | Session 12 (this turn) — cookie-based PIN gate (closes F5/F6/F13/F38), trading-bot Jupiter key consolidation (F22), agent-gateway CORS lockdown (F27), `ALLOW_UNAUTHED_LOCAL` code/doc drift resolved (F42), heartbeat context-packet for project agent, Hermes trading-guru scaffold pre-wired behind `TRADING_GURU_ENABLED` kill-switch. |
+| **Date** | 2026-04-21 (Session 12 — cookie auth + heartbeat + Hermes pre-wire) |
 | **Branch** | `main` |
 | **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
@@ -28,6 +28,128 @@ If you've been away more than a day, read these three, in this order, before any
 3. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+---
+
+## What Just Shipped — 2026-04-21 Session 12 (Cursor / Opus 4.7)
+
+### Auth rework — cookie-based PIN gate (closes F5 + F6 + F13 + F38)
+
+- **`apps/ops-console/lib/session-cookie.ts`** — new. Stateless HMAC
+  session token helper. Signs `"<issuedAtSec>.<hmac(SITE_PIN, ...)>"` so
+  the cookie never carries the PIN itself. 24h TTL, 60s clock skew.
+- **`apps/ops-console/app/api/auth/pin/route.ts`** — new.
+  `POST` verifies the PIN server-side (`timingSafeEqual`, rate-limited
+  10/min per IP), sets HttpOnly/Secure/SameSite=Lax `kt_auth` cookie.
+  `GET` returns `{ authenticated, configured }` for the gate's mount-time
+  check. `DELETE` clears the cookie (logout / idle-timeout relock).
+- **`apps/ops-console/lib/api-auth.ts`** — `requireAuth()` now accepts
+  EITHER `Authorization: Bearer <SITE_PIN>` (legacy) OR the `kt_auth`
+  cookie. Same-origin EventSource/SSE authenticates via the cookie
+  (closes F13 — `/api/chart/stream` auth-gated this session).
+- **`apps/ops-console/components/SitePinGate.tsx`** — no longer reads
+  `NEXT_PUBLIC_SITE_PIN`. Verifies via `POST /api/auth/pin`, mounts
+  against `GET /api/auth/pin`, logs out via `DELETE /api/auth/pin`.
+- **`apps/ops-console/app/api/chart/stream/route.ts`** — `requireAuth`
+  added. Same-origin cookies flow through EventSource automatically;
+  nothing changes in `page.tsx` where the stream is opened.
+
+### F42 — `ALLOW_UNAUTHED_LOCAL` code/doc drift resolved
+
+- `lib/api-auth.ts` now reads the env var as documented. **Behavior
+  change for local dev**: running `pnpm dev` without `SITE_PIN`
+  and without `ALLOW_UNAUTHED_LOCAL=1` now 503s API calls with an
+  explicit hint. Add one or the other to your `.env.local`.
+- `apps/ops-console/.env.example` updated — `NEXT_PUBLIC_SITE_PIN`
+  marked legacy / leave-blank, `ALLOW_UNAUTHED_LOCAL` block clarified.
+
+### F22 — trading-bot Jupiter key policy consolidation
+
+- **`services/trading-bot/src/jupiter-keys.ts`** — new. Mirror of the
+  ops-console's `lib/jupiter/keys.ts` policy. `resolveDataKey(bucket)`
+  replaces the inline `process.env.JUPITER_API_KEY` read.
+  `resolveJupiterKey(label, 'transaction')` throws on KNIGHT2 — the
+  non-negotiable guard travels with the policy.
+- **`services/trading-bot/src/market/price-poller.ts`** — now calls
+  `resolveDataKey(bucket)`. No more inline env reads. Rotation is
+  single-source again.
+
+### F27 — agent-gateway CORS lockdown
+
+- **`services/agent-gateway/src/index.ts`** — `CORS_ORIGIN` default
+  changed from `*` to `[http://localhost:3000, http://127.0.0.1:3000]`.
+  Operator overrides via env: comma-separated list, or `*` with a loud
+  startup warning. When we tunnel-expose in Rail 0.F, this is the
+  variable that stops the gateway from being a Bearer-key oracle.
+- **`services/agent-gateway/.env.example`** updated with the policy
+  and examples.
+
+### Heartbeat pattern — beat-start context packet (Project Agent)
+
+- **`services/agent-gateway/src/context-packet.ts`** — new.
+  Compiles a compact (~4 KB) packet from `HEADLESS-IDENTITY.md`,
+  `HANDOFF.md` (Current State block), and the latest `CURSOR-AGENT.md`
+  session entry. Fail-open: if a file is missing we still return what
+  we have.
+- **`services/agent-gateway/src/agents/project-agent.ts`** —
+  `projectChat()` detects beat starts (empty history), prepends the
+  packet to the first user message, logs the character count, and
+  surfaces `beatStart: true` in the response. This is the full
+  implementation of the liveness research doc's §2.2.
+
+### Hermes trading-guru — scaffold pre-wired (unborn agent)
+
+- **`services/agent-gateway/src/inference.ts`** — `InferenceConfig`
+  now carries `guruModel` + `guruTimeoutMs`. Ollama default:
+  `hermes3:8b` / 240 s. Groq default: unset (guru route returns
+  'unconfigured' when Groq is the active provider).
+- **`services/agent-gateway/src/agents/trading-guru.ts`** — new.
+  Structured response shape:
+  `{ status: 'stub' | 'unconfigured' | 'live', content, model, beatStart }`.
+  Gated behind `TRADING_GURU_ENABLED=1` kill-switch — a typo in
+  `TRADING_GURU_MODEL` cannot accidentally burn inference on malformed
+  prompts. Shares the beat-start context packet with the project agent.
+- **`services/agent-gateway/src/index.ts`** — `POST /api/guru` mounted
+  behind the same Bearer + 30/min rate limit. `/api/health` now reports
+  guru model + enabled + status. Startup banner lists the new route.
+- **`services/agent-gateway/.env.example`** — `TRADING_GURU_MODEL` /
+  `TRADING_GURU_TIMEOUT_MS` / `TRADING_GURU_ENABLED` added with
+  operator guidance.
+- **`docs/runbooks/hermes-setup.md`** — new. Pull the model, warm it,
+  configure the gateway, smoke-test, and the "what's still TODO
+  before production use" checklist (tool schema, decision journal,
+  mode separation, risk budget injection).
+
+### Operator action items from this session
+
+1. **Restart Cursor** so the Supabase MCP picks up the `--read-only`
+   removal. Then future migrations can go via MCP `apply_migration`
+   instead of CLI `supabase db push`.
+2. **Local dev**: set `SITE_PIN=<your PIN>` in
+   `apps/ops-console/.env.local`. If you're mid-migration and just
+   want the old auto-bypass back for 24h, set
+   `ALLOW_UNAUTHED_LOCAL=1` — but prefer the PIN.
+3. **TEO / Vercel**: nothing required — `SITE_PIN` is already set in
+   those environments. The cookie + bearer paths both work; the UI
+   will automatically use the cookie on next reload.
+4. **Hermes guru**: follow `docs/runbooks/hermes-setup.md` when you're
+   ready to take the guru live. Until then `/api/guru` returns
+   `status: 'stub'` safely.
+
+### Still open after this session
+
+- **F22 remaining edge** — when `services/trading-bot/src/execution/jupiter.ts`
+  starts issuing real HTTP calls (Phase 3+), it must use
+  `resolveJupiterKey('KNIGHT1', 'transaction')`. Currently stubbed.
+- **Rail 0.G cleanup** — remove `NEXT_PUBLIC_SITE_PIN` from all call
+  sites and from the `.env.example`, delete `lib/auth-headers.ts`
+  once every fetch is cookie-only.
+- **Heartbeat v2** — add re-anchor every 20 turns inside long tool-call
+  chains; wire a 30-min session TTL signal.
+- **Trading-guru v2** — tool schema, decision journal into
+  `agent_context`, mode gating (OBSERVE only, never AUTOPILOT), risk
+  budget injection into the beat-start packet.
+
 
 ## What Just Shipped — 2026-04-21 Session 11 (Cursor / Opus 4.7) — Security sweep + agent-liveness / Hermes research
 

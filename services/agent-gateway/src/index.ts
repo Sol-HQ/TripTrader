@@ -27,6 +27,7 @@ import {
   executeProjectTool,
   PROJECT_TOOL_NAMES,
 } from './agents/project-agent.js';
+import { tradingGuruChat } from './agents/trading-guru.js';
 import { getInference } from './inference.js';
 
 /* ─── Crash protection ──────────────────────────── */
@@ -50,8 +51,27 @@ if (!API_KEY) {
 /* ─── Middleware ──────────────────────────────────── */
 
 app.use(helmet());
+// F27 (2026-04-21): CORS default is now a LAN-safe localhost list instead
+// of '*'. Operator overrides via CORS_ORIGIN env (comma-separated list
+// or '*' for explicit opt-in). Setting '*' once the gateway is exposed
+// via Cloudflare Tunnel (Rail 0.F) turns the auth wall into a free
+// oracle — any origin could probe the Bearer key. Keep it tight.
+const rawCorsOrigin = (process.env.CORS_ORIGIN ?? '').trim();
+const corsOrigin: string | string[] =
+  rawCorsOrigin === ''
+    ? ['http://localhost:3000', 'http://127.0.0.1:3000']
+    : rawCorsOrigin === '*'
+      ? '*'
+      : rawCorsOrigin.split(',').map((s) => s.trim()).filter(Boolean);
+if (corsOrigin === '*') {
+  console.warn(
+    '[cors] CORS_ORIGIN=* — any origin can call this gateway. Only acceptable on a closed LAN; lock down before tunnel exposure.',
+  );
+} else {
+  console.log(`[cors] Allowed origins: ${JSON.stringify(corsOrigin)}`);
+}
 app.use(cors({
-  origin: process.env.CORS_ORIGIN ?? '*',
+  origin: corsOrigin,
   methods: ['GET', 'POST'],
 }));
 app.use(express.json({ limit: '256kb' }));
@@ -78,6 +98,7 @@ function authenticate(req: express.Request, res: express.Response, next: express
 app.use('/api/system', authenticate);
 app.use('/api/project', authenticate);
 app.use('/api/tool', authenticate);
+app.use('/api/guru', authenticate);
 // F26 (2026-04-21 scan): /api/warm triggers Ollama model load; keep it
 // behind the same Bearer wall so an unauthenticated caller can't cycle
 // the model or inflate resource usage. /api/health stays public because
@@ -106,6 +127,7 @@ function rateLimit(req: express.Request, res: express.Response, next: express.Ne
 app.use('/api/system', rateLimit);
 app.use('/api/project', rateLimit);
 app.use('/api/tool', rateLimit);
+app.use('/api/guru', rateLimit);
 
 /* ─── Routes ─────────────────────────────────────── */
 
@@ -122,8 +144,16 @@ app.get('/api/health', async (_req, res) => {
     agents: {
       system: { model: inf.systemModel },
       project: { model: inf.projectModel },
+      guru: {
+        model: inf.guruModel,
+        enabled: process.env.TRADING_GURU_ENABLED === '1',
+        status: inf.guruModel
+          ? (process.env.TRADING_GURU_ENABLED === '1' ? 'live' : 'stub')
+          : 'unconfigured',
+      },
     },
     timeoutMs: inf.timeoutMs,
+    guruTimeoutMs: inf.guruTimeoutMs,
   });
 });
 
@@ -257,6 +287,46 @@ app.post('/api/project', async (req, res) => {
   }
 });
 
+/**
+ * Trading-Guru Agent — pre-wired scaffold (2026-04-21).
+ *
+ * Gated behind the same Bearer + rate-limit wall as the other agents.
+ * Returns status: 'stub' | 'unconfigured' | 'live' so the UI can render
+ * a meaningful state while the real reasoning loop is still in design.
+ * The `guru` timeout is separate from the project agent's because
+ * Hermes-3-8B on CPU takes noticeably longer for deep trade reasoning.
+ *
+ * See services/agent-gateway/src/agents/trading-guru.ts and
+ * docs/research/AGENT-LIVENESS-AND-HERMES-2026-04-21.md.
+ */
+app.post('/api/guru', async (req, res) => {
+  try {
+    const { message, history } = req.body as {
+      message: string;
+      history?: Array<{ role: string; content: string }>;
+    };
+    if (!message) {
+      res.status(400).json({ error: 'message required' });
+      return;
+    }
+    const { guruTimeoutMs } = await getInference();
+    const timeout = setTimeout(() => {
+      if (!res.headersSent) {
+        res.status(504).json({
+          error: `Trading-guru timed out (${guruTimeoutMs / 1000}s). If the model is cold, call POST /api/warm first.`,
+          agent: 'trading-guru',
+        });
+      }
+    }, guruTimeoutMs);
+    const result = await tradingGuruChat(message, history ?? []);
+    clearTimeout(timeout);
+    if (!res.headersSent) res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    if (!res.headersSent) res.status(500).json({ error: msg, agent: 'trading-guru' });
+  }
+});
+
 /* ─── Ollama check ───────────────────────────────── */
 
 async function checkOllama(): Promise<boolean> {
@@ -309,6 +379,7 @@ app.listen(PORT, '0.0.0.0', async () => {
   console.log('║                                                          ║');
   console.log('║  POST /api/system   — System Agent (LLM, OS control)     ║');
   console.log('║  POST /api/project  — Project Agent (LLM, codebase)      ║');
+  console.log('║  POST /api/guru     — Trading-Guru (scaffold / Hermes)   ║');
   console.log('║  POST /api/tool     — Direct tool call (LLM-free)        ║');
   console.log('║  GET  /api/health   — Health check                       ║');
   console.log('║                                                          ║');
