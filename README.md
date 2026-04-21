@@ -2,15 +2,17 @@
 
 A **private Solana trading terminal** for a small, trusted group — real-time charts, manual swaps, AI-assisted autopilot, and server-signed execution.
 
+> **Architecture v2 (2026-04-21):** TEO is the 24/7 trader (runs ops-console + agent-gateway + signs live trades). Laptop and phone are viewers. Vercel is a read-only mirror. Canonical reference: [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md).
+
 ## Stack
 
-- **Frontend**: Next.js 15 on Vercel (PIN-gated)
-- **AI**: Ollama (local-first) / Groq (cloud fallback) with project knowledge base
-- **Swap**: Jupiter API V2 (server-signed + browser wallet via Jupiter widget)
+- **Frontend**: Next.js 15 served from **TEO (`:3100`)** under v2. Vercel remains deployed as a read-only mirror with no wallet keys.
+- **AI**: Groq (cloud primary) · Ollama (local fallback on TEO) · multi-provider failover ladder planned (Rail 0.D)
+- **Swap**: Jupiter API V2 (server-signed from TEO + browser wallet via Jupiter widget)
 - **Data**: Helius RPC/WebSocket, Birdeye/GeckoTerminal charts, SSE price stream
-- **State**: Supabase (positions, rules, watchlist, settings)
-- **Wallets**: Trading + Funding (server keypairs), Cold (address-only), Browser (Phantom/Backpack)
-- **DevOps**: VS Code + GitHub Copilot, pnpm workspaces
+- **State**: Supabase (positions, rules, watchlist, settings) — TEO writes, viewers read
+- **Wallets**: Trading + Funding keypairs **on TEO only**, Cold (address-only), Browser (Phantom/Backpack via widget)
+- **DevOps**: Cursor (laptop) + GitHub · pnpm workspaces · deploy pipeline TEO-side (Rail 0.D)
 
 ## UI Layout
 
@@ -29,29 +31,36 @@ pnpm install
 # Required: SITE_PIN, TRADING_WALLET_PRIVATE_KEY, HELIUS_RPC_URL, GROQ_API_KEY
 # See apps/ops-console/.env.example for full list
 
-# Dev
+# Dev (laptop)
 pnpm --filter ops-console dev
 
-# Build
-pnpm build
+# Production build (TEO only — serves :3100 24/7)
+pnpm --filter ops-console build && pnpm --filter ops-console start
 ```
 
 ## Env Vars (Required)
 
+> Keys tagged **[TEO]** live only on the TEO machine. **[LAPTOP]** values are
+> safe on the dev workstation. **[VERCEL]** values are safe in the read-only
+> mirror. Never put `[TEO]` keys on Vercel. Full map in
+> [`docs/CONFIG-MAP.md`](docs/CONFIG-MAP.md) (auto-generated) and human-friendly
+> single-source-of-truth in [`docs/MASTER-CONFIG.md`](docs/MASTER-CONFIG.md).
+
 | Variable | Where | Purpose |
 |----------|-------|---------|
-| `SITE_PIN` | Server | PIN gate for UI access |
-| `TRADING_WALLET_PRIVATE_KEY` | Server | Bot execution keypair (base58) |
-| `TRADING_WALLET_ADDRESS` | Server | Trading wallet public key |
-| `FUNDING_WALLET_PRIVATE_KEY` | Server | Reserves keypair (base58) |
-| `FUNDING_WALLET_ADDRESS` | Server | Funding wallet public key |
-| `COLD_WALLET_ADDRESS` | Server | Cold wallet receive address |
-| `HELIUS_RPC_URL` | Server | Helius RPC (with API key) |
-| `NEXT_PUBLIC_HELIUS_RPC_URL` | Client | Helius RPC for Jupiter widget |
-| `NEXT_PUBLIC_NETWORK_MODE` | Client | `devnet` or `mainnet` |
-| `GROQ_API_KEY` | Server | Groq inference fallback |
-| `NEXT_PUBLIC_SUPABASE_URL` | Client | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server | Supabase admin key |
+| `SITE_PIN` | **[TEO] [LAPTOP] [VERCEL]** server | PIN gate for UI access (same value everywhere) |
+| `TRADING_WALLET_PRIVATE_KEY` | **[TEO]** server only | Bot execution keypair (base58) — never on Vercel |
+| `TRADING_WALLET_ADDRESS` | **[TEO]** server | Trading wallet public key |
+| `FUNDING_WALLET_PRIVATE_KEY` | **[TEO]** server only | Reserves keypair (base58) — never on Vercel |
+| `FUNDING_WALLET_ADDRESS` | **[TEO]** server | Funding wallet public key |
+| `COLD_WALLET_ADDRESS` | **[TEO] [VERCEL]** | Cold wallet receive address |
+| `HELIUS_RPC_URL` | **[TEO]** server | Helius RPC (with API key) |
+| `NEXT_PUBLIC_HELIUS_RPC_URL` | **[TEO] [VERCEL]** client | Helius RPC for Jupiter widget |
+| `NEXT_PUBLIC_NETWORK_MODE` | **[TEO] [VERCEL]** client | `devnet` or `mainnet` |
+| `GROQ_API_KEY` | **[TEO]** server | Groq inference (primary provider until failover ships) |
+| `NEXT_PUBLIC_SUPABASE_URL` | **[TEO] [VERCEL]** client | Supabase project URL |
+| `SUPABASE_SERVICE_KEY` | **[TEO]** server only | Supabase admin key |
+| `AGENT_GATEWAY_KEY` | **[TEO]** server · **[LAPTOP]** client | Bearer key for `/api/agent/teo/*` proxy → agent-gateway |
 
 ## API Routes
 
@@ -85,11 +94,12 @@ pnpm build
 
 ## Security
 
-- PIN gate on every page load
-- Private keys server-side only (never in client bundle)
+- PIN gate on every page load (`SITE_PIN` — UI screen-lock)
+- **All private keys on TEO only** — never in client bundle, never in Vercel env
+- Server-side signing gated by `SITE_PIN` (`requireAuth()`) and `assertCanSign()` which fails-closed on Vercel
 - Browser wallet handled by Jupiter widget (no key exposure)
 - External sends restricted to devnet
-- All env secrets in locked secret dashboard (never committed)
+- Full security audit log: [`docs/SECURITY-FINDINGS-2026-04-20.md`](docs/SECURITY-FINDINGS-2026-04-20.md)
 
 ## Design Rules
 
@@ -98,4 +108,4 @@ pnpm build
 3. Use Helius streams for signal intake
 4. Use Jupiter only for route/build/execute
 5. Keep bot wallets tightly constrained with risk limits
-6. Ollama-first for AI inference, Groq as fallback only
+6. Groq is primary AI provider today; multi-provider failover ladder is in design (Rail 0.D)

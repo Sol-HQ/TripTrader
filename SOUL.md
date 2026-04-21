@@ -2,6 +2,8 @@
 
 > The foundational identity document for all agents operating within the KnighTrader system.
 > Every agent — code, ops, research, trading — inherits these principles.
+>
+> **Architecture:** For topology/deployment (TEO-primary under v2), see [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md). This file is architecture-agnostic — it defines *who we are* and *how we behave*, not *where we run*.
 
 ---
 

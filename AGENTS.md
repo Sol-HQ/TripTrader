@@ -1,5 +1,12 @@
 # AGENTS.md
 
+> **Architecture v2 (2026-04-21):** TEO is the primary 24/7 trading machine
+> (holds wallet keys, serves ops-console `:3100`, hosts the agent-gateway
+> `:4400`, signs all live trades). The laptop (Cursor) is a dev workstation
+> and viewer. Vercel is a read-only mirror. Canonical reference:
+> [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md). All contradictions
+> with older docs resolve in favor of v2.
+
 ## Mission
 Build a modern Solana trading assistant that is fast, deterministic, testable, and safe.
 This is a private ops console for a small, trusted group — not a public SaaS.
@@ -24,16 +31,18 @@ The UI is split into two zones:
 
 ### Bottom Half — Agent / Autopilot (AI-Driven)
 - **AutopilotPanel** — strategy slots, dry-run toggle, execution logs
-- **AgentChat** — Ollama-first / Groq-fallback AI assistant with project knowledge base
+- **AgentChat** — AI assistant with project knowledge base (Groq primary; Ollama on TEO as fallback; multi-provider failover ladder in Rail 0.D)
 - **RuleBuilder** — trigger rules (price cross, % change, volume spike)
 - **EventLog** — system event stream
 - **UserAlertsPanel** — user-configurable alerts
 
-### Wallet Architecture
-- **Trading wallet** — server-side keypair for bot execution (env: TRADING_WALLET_PRIVATE_KEY)
-- **Funding wallet** — server-side keypair for reserves (env: FUNDING_WALLET_PRIVATE_KEY)
-- **Cold wallet** — receive-only address for sweeps (env: COLD_WALLET_ADDRESS)
+### Wallet Architecture (v2)
+- **Trading wallet** — server-side keypair on **TEO only** (env: `TRADING_WALLET_PRIVATE_KEY`)
+- **Funding wallet** — server-side keypair on **TEO only** (env: `FUNDING_WALLET_PRIVATE_KEY`)
+- **Cold wallet** — receive-only address for sweeps (env: `COLD_WALLET_ADDRESS`)
 - **Browser wallet** — Phantom/Backpack via Jupiter widget (no private key on server)
+- Wallet keys are added/rotated via the PIN-gated **Wallet Setup UI panel** (Rail 0.B) or the TEO bootstrap script (Rail 0.C) — never via ad-hoc `.env.local` edits
+- Wallet keys MUST NOT exist in Vercel env; `assertCanSign()` fails-closed on Vercel
 - Internal transfers between trading ↔ funding are server-signed
 - External sends (devnet only) require explicit address input
 
@@ -51,12 +60,14 @@ The UI is split into two zones:
 - `/api/wallet/send` — external sends (devnet only)
 - `/api/watchlist` — token watchlist management
 
-### Security Model
-- PIN gate on page load (SITE_PIN env var)
-- Private keys never leave server-side API routes
+### Security Model (v2)
+- PIN gate on page load (`SITE_PIN` env var — UI screen-lock)
+- Private keys live on **TEO only**, never in client bundle, never in Vercel env
+- Server-side API routes gated by `requireAuth()` (server-side PIN check) + `assertCanSign()` (Vercel fail-closed)
 - Browser wallet signing handled entirely by Jupiter widget
-- Vercel deployment with secrets in env vars (never in code)
+- Vercel deployment is a **read-only mirror** — deploy pipeline enforces "no wallet keys"
 - External sends restricted to devnet network mode
+- Full findings log: [`docs/SECURITY-FINDINGS-2026-04-20.md`](docs/SECURITY-FINDINGS-2026-04-20.md)
 
 ## Agent classes
 - **Code agents**: generate and refactor code under repo rules.

@@ -1,12 +1,27 @@
 # Headless Machine Bootstrap — KnighTrader Agent Stack
 
+> ⚠️ **SUPERSEDED 2026-04-21.** This document was written for the v1
+> architecture, where TEO was a "helper" with no keys and no ops-console.
+> Under v2, TEO is the **primary 24/7 trader** that runs both the
+> agent-gateway AND the ops-console, holds wallet keys, and signs trades.
+> Canonical reference: [`docs/ARCHITECTURE-V2.md`](../ARCHITECTURE-V2.md).
+>
+> The v2 bootstrap script is **Rail 0.C** (`scripts/teo-bootstrap.ps1`) —
+> scheduled for the next code session. Until that ships, this v1 runbook
+> still contains useful install steps for Node/Git/pnpm/Ollama; follow only
+> the general-tooling sections and **ignore any step that says "keys stay
+> on PRIMARY"** — under v2 the wallet keys are entered on TEO via the
+> Wallet Setup UI panel (Rail 0.B), not written by hand.
+>
+> All contradictions resolve in favor of `ARCHITECTURE-V2.md`.
+
+## 1. Hardware & OS Requirements (v1 — mostly still applicable)
+
 > Complete zero-to-running guide for the Ryzen headless box. Covers ALL OS-level
 > dependencies, VS Code extensions, background services, cross-machine communication,
 > and project setup. An automated script handles most of this — see Section 2.
 
 ---
-
-## 1. Hardware & OS Requirements
 
 | Component | Minimum | Ryzen Box Actual |
 |-----------|---------|------------------|

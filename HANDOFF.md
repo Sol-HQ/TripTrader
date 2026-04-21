@@ -9,12 +9,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `bd31fd4` (main pushed) · tags: `v1-frozen-2026-04-20` → `384cbc9`, `v2` → `bd31fd4` |
-| **Date** | 2026-04-21 (Session 6 — Architecture flip to TEO-primary) |
+| **Last commit** | *(pending — Rail 0.A.2 doc-foundation pass about to be committed)* · last pushed: `25fa90c` + `bd31fd4` · tags: `v1-frozen-2026-04-20` → `384cbc9`, `v2` → `bd31fd4` |
+| **Date** | 2026-04-21 (Session 7 — Doc foundation completed: audit, MASTER-CONFIG, MODEL-PICKER, WALLET-SETUP-PANEL) |
 | **Branch** | `main` |
 | **Build** | TS clean (apps/ops-console `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
-| **Migration status** | Phase 0.A in progress — docs rewritten, no code or infra changes yet |
+| **Migration status** | Phase 0.A complete (doc foundation) → ready for 0.B (Wallet Setup UI + PID 4540 resolve) |
 | **Cursor active** | Yes — Opus 4.7, second co-architect |
 | **VS Code/Copilot active** | Dormant (account throttled — see SESSION history) |
 
@@ -27,6 +27,82 @@ If you've been away more than a day, read these three, in this order, before any
 3. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+## What Just Shipped — 2026-04-21 Session 7 (Cursor / Opus 4.7) — Doc foundation · Rail 0.A.2
+
+**Scope:** doc-only again — the operator asked for a full doc audit and three new
+authoritative documents (MASTER-CONFIG, MODEL-PICKER proposal, WALLET-SETUP-PANEL
+proposal) before any code touches TEO. "No patching crap, only building gold."
+
+### New docs
+
+- **[`docs/MASTER-CONFIG.md`](docs/MASTER-CONFIG.md)** — NEW, the operator's home-base
+  reference. One place to find: where every secret lives (TEO vs Laptop vs Vercel);
+  wallet-key inventory with env-var names; API-key inventory grouped by provider;
+  complete route map (all 21 API endpoints currently in the tree); port map;
+  sequences for signal→decision→trade, chart→rule→UI, page load, wallet refresh,
+  token add; alert pipeline; deploy pipeline; AI provider ladder; "how to change
+  anything safely" cookbook.
+- **[`docs/proposals/MODEL-PICKER.md`](docs/proposals/MODEL-PICKER.md)** — NEW. Design for the
+  one-click-per-provider UI: tile grid (Groq · GitHub · OpenAI · Anthropic · xAI ·
+  Perplexity · Ollama), inline API-key entry, paste-and-save, automatic failover
+  ladder driven by the agent-gateway, server-side env writer shared with Rail 0.B.
+  Five new routes defined, failover algorithm specified, security model spelled out.
+- **[`docs/proposals/WALLET-SETUP-PANEL.md`](docs/proposals/WALLET-SETUP-PANEL.md)** — NEW. End-to-end
+  spec for the PIN-gated wallet panel (Rail 0.B): stage-then-promote rotation flow
+  with balance sanity check, atomic `.env.local` rename + rollback, graceful nssm
+  restart with 15s health-check window, audit trail to `agent_context`, no key
+  export, fingerprinted preview (not plaintext) in the UI.
+
+### Docs refreshed
+
+- **[`HEADLESS-IDENTITY.md`](HEADLESS-IDENTITY.md)** — **major rewrite** (was the single
+  most dangerous stale doc — it told TEO's own agent "you have no keys, PRIMARY
+  holds them all"). Flipped to v2: TEO is the trader, holds keys, runs ops-console
+  on :3100. v1 file replaced in full; reference list updated.
+- **[`README.md`](README.md)** — v2 architecture note added; env-var table retagged
+  with `[TEO]`/`[LAPTOP]`/`[VERCEL]`; "Ollama-first" design rule replaced with
+  "Groq primary · multi-provider failover (Rail 0.D)".
+- **[`AGENTS.md`](AGENTS.md)** — v2 banner added at top; wallet architecture section
+  re-grounded (keys on TEO only · added/rotated via Wallet Setup UI); security
+  model section updated to reference `assertCanSign()` and findings doc.
+- **[`.github/copilot-instructions.md`](.github/copilot-instructions.md)** — "Vercel hosts
+  the operator console" removed; v2 topology summary added at top of "Architectural
+  truth" block.
+- **[`docs/llm/copilot-context.md`](docs/llm/copilot-context.md)** — reading-order expanded
+  (ARCHITECTURE-V2, SOUL, CURSOR-MANTRA, HEADLESS-IDENTITY, HANDOFF).
+- **[`docs/llm/knightrader-knowledge-base.md`](docs/llm/knightrader-knowledge-base.md)** —
+  v2 architecture prelude added to the file every LLM loads as system context, so
+  Groq/Ollama/GitHub answers stop drifting back to v1 language.
+- **[`STACK.md`](STACK.md)** — kept intact as depth reference; added header note
+  pointing at MASTER-CONFIG.md as the canonical current-state single-source-of-truth
+  and flagging Session-5-and-later routes not yet reflected in the inventory tables.
+- **[`SOUL.md`](SOUL.md)** — no content changes (architecture-agnostic by design);
+  added explicit pointer to ARCHITECTURE-V2.md for topology.
+
+### Docs explicitly marked SUPERSEDED (preserved for history)
+
+- `docs/architecture/cross-machine.md` — v1 two-machine diagram
+- `docs/architecture/deployment-architecture.md` — v1 three-machine topology
+- `docs/runbooks/headless-bootstrap.md` — v1 TEO-as-helper bootstrap (kept for generic install steps)
+- `scripts/HEADLESS-SETUP-PROMPT.md` — v1 pointer file
+- `BUYER-HANDOFF.md` — v1 hypothetical sale document
+
+Each now carries a yellow-banner header pointing at `docs/ARCHITECTURE-V2.md`
+as the authority when in conflict.
+
+### Known open items (rolled into Rail 0.B)
+
+- **PID 4540 on TEO:3100** — tried to probe via `/api/system` this session. Groq
+  daily quota returned 429 (97,758 / 100,000 used, reset in ~14 min at the time).
+  Probe deferred to either (a) post-reset retry or (b) Rail 0.B code work that
+  adds a direct-tool endpoint to the agent-gateway bypassing the LLM for known
+  diagnostic commands. Documented in MASTER-CONFIG.md §5.
+- **Groq daily cap** exposes a single-provider dependency. Multi-provider
+  failover ladder is fully designed in `docs/proposals/MODEL-PICKER.md`; ships
+  under Rail 0.D.
+
+---
 
 ## What Just Shipped — 2026-04-21 Session 6 (Cursor / Opus 4.7) — Architecture flip · Rail 0.A
 

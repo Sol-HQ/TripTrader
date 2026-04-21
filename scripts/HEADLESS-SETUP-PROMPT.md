@@ -1,12 +1,15 @@
 # Headless Setup Prompt
 
-> This file was previously corrupted. See `HEADLESS-IDENTITY.md` (repo root)
-> for the full headless machine awareness prompt, and
-> `scripts/headless-health-check.ps1` for the connectivity verification script.
+> ⚠️ **SUPERSEDED 2026-04-21.** The v2 bootstrap flow is tracked under
+> Rail 0.C (`scripts/teo-bootstrap.ps1`, forthcoming). This file and the
+> scripts it references were written for v1 where TEO was a helper with no
+> keys. Under v2, TEO is the 24/7 trader.
+>
+> Canonical reference: [`docs/ARCHITECTURE-V2.md`](../docs/ARCHITECTURE-V2.md).
 
 Refer to:
-- **`HEADLESS-IDENTITY.md`** — Who this machine is, what it runs, what it can/cannot do
-- **`scripts/headless-health-check.ps1`** — Automated health check (services, keys, connectivity)
-- **`scripts/bootstrap-headless.ps1`** — Full OS-level setup (run once on fresh machine)
-- **`scripts/setup-headless.ps1`** — Remote orchestrated setup from primary machine
-- **`docs/architecture/cross-machine.md`** — Architecture diagram and communication flows
+- **`docs/ARCHITECTURE-V2.md`** — canonical v2 architecture (TEO-primary)
+- **`HEADLESS-IDENTITY.md`** — v2-rewritten; who TEO is and what it runs
+- **`HANDOFF.md`** — latest state, pending rails, next steps
+- **`docs/architecture/cross-machine.md`** — *v1 historical*, superseded
+- **`docs/runbooks/headless-bootstrap.md`** — *v1 historical*, partially applicable for install steps only

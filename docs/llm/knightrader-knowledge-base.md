@@ -2,6 +2,8 @@
 
 > **Purpose**: This document is the single source of truth that ALL AI models (Ollama, Groq, GitHub, OpenAI, etc.) receive as system context.
 > It ensures every model — local or cloud — understands the project, UI, architecture, wallet system, and trading flows deeply enough to answer ANY user question accurately.
+>
+> **Architecture v2 (2026-04-21):** **TEO** (Windows 11 · `192.168.100.150`) is the primary 24/7 trading machine. TEO serves the ops-console on `:3100`, hosts the agent-gateway on `:4400`, holds all wallet keys, and signs every live trade. The operator's laptop (Cursor IDE) is a dev workstation and browser viewer. The operator's phone is a viewer. Vercel is a read-only mirror with no wallet keys. Full architectural reference: [`docs/ARCHITECTURE-V2.md`](../ARCHITECTURE-V2.md). Older references to "PRIMARY holds keys" or "headless has no keys" are v1 and have been flipped.
 
 ---
 

@@ -1,8 +1,15 @@
 # KnighTrader Deployment Architecture
 
-> Last updated: session {{ date }}
+> ⚠️ **SUPERSEDED 2026-04-21.** This document describes the v1 topology
+> (three independent machines with PRIMARY holding keys). The real
+> architecture as of 2026-04-21 is **v2 — TEO is the 24/7 trader, the
+> laptop/phone/Vercel are viewers**. Canonical reference:
+> [`docs/ARCHITECTURE-V2.md`](../ARCHITECTURE-V2.md).
+>
+> This file is preserved as historical context. All contradictions resolve
+> in favor of `ARCHITECTURE-V2.md`.
 
-## Topology — 3 Machines, 3 Roles
+## Topology — 3 Machines, 3 Roles (v1 — historical)
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

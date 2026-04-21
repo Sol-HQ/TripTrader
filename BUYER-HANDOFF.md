@@ -1,6 +1,15 @@
 # BUYER HANDOFF — KnighTrader: Solana Trading Agent Stack
 
-> **Complete system audit, wiring map, env inventory, and setup instructions.**
+> ⚠️ **SUPERSEDED 2026-04-21 (v1 document).** This file was written as a
+> hypothetical sale/handoff document for the v1 architecture. The project
+> is **not currently for sale** and the architecture has moved to v2
+> (TEO-primary — see [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md)).
+>
+> Kept in-tree as a snapshot of v1 completeness. Do not treat any claim in
+> this file as current state without cross-checking `ARCHITECTURE-V2.md`
+> and `HANDOFF.md`.
+
+> **Complete system audit, wiring map, env inventory, and setup instructions (v1 — historical).**
 > Last updated: 2026-04-14 | Branch: `main` | Commit: `3ed0776`
 
 ---

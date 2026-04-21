@@ -1,8 +1,17 @@
 # Cross-Machine Architecture
 
-## Overview
+> ⚠️ **SUPERSEDED 2026-04-21.** This document describes the v1 architecture
+> (PRIMARY holds keys · TEO is a helper). The real architecture as of
+> 2026-04-21 is **v2 — TEO is the 24/7 trader, the laptop/phone/Vercel are
+> viewers**. Canonical reference: [`docs/ARCHITECTURE-V2.md`](../ARCHITECTURE-V2.md).
+>
+> This file is preserved as historical context (how v1 was designed and why
+> the mental model evolved). Do NOT use it as source of truth for current
+> state. All contradictions resolve in favor of `ARCHITECTURE-V2.md`.
 
-KnighTrader runs across **two machines** with shared state via Supabase.
+## Overview (v1 — historical)
+
+KnighTrader originally ran across **two machines** with shared state via Supabase.
 
 ```
 ┌─────────────────────────────────────────────────────┐

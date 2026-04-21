@@ -1,5 +1,14 @@
 # KnighTrader — COMPLETE STACK INVENTORY
 
+> **Note 2026-04-21:** This inventory is still the most complete route/timer/
+> dependency map in the repo, but portions pre-date the v2 architecture flip
+> (TEO is now the primary trader · see [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md)).
+> For the canonical single-source-of-truth on wallets · APIs · routes · sequences,
+> see [`docs/MASTER-CONFIG.md`](docs/MASTER-CONFIG.md). Newer routes added in
+> Session 5 (alerts push, tokens/resolve, watchlist POST/DELETE, clock/solana-time,
+> agent/teo/* proxies) are not yet reflected in the inventory tables below —
+> cross-check with [`docs/CONFIG-MAP.md`](docs/CONFIG-MAP.md) (auto-generated).
+>
 > **Single source of truth** for every route, dependency, timer, sync, trigger, refresh, MCP server, tool, and external service.
 > Updated: Session audit — every file read, every interval tracked, every gap identified.
 

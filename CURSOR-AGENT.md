@@ -388,14 +388,153 @@ Waiting on operator greenlight (after reviewing this session's docs) before touc
 
 ---
 
+## Session 7 · 2026-04-21 · Doc foundation — audit + MASTER-CONFIG + proposals
+
+### What the operator asked for
+
+Four clear asks:
+
+1. PID 4540 on TEO:3100 → resolve it.
+2. AI providers → stop the "10,000 things on a list" mess. One click per
+   provider, paste key, auto-wire. That's both the failover ladder AND
+   the chat model picker collapsed into one design.
+3. Agent gateway + wallet setup → pick the best-security path for me,
+   and document the wallet add/remove flow fully before building it.
+4. Everything else → read and go over every document; make sure we're
+   solid, right, real, true.
+
+The operator was explicit: "perfect work, no patching crap, only
+building gold." Read as: doc foundation must be fully coherent before
+any code in Rail 0.B touches TEO.
+
+### What I did
+
+A full doc audit → grep for v1-stale language (`PRIMARY (has|is|holds)`,
+`three-machine`, `Vercel hosts`, `headless unit`) across every tracked
+markdown file. Isolated ~25 candidate files, read the high-risk ones
+(HEADLESS-IDENTITY, AGENTS, SOUL, STACK, README, copilot-instructions,
+LLM context docs, v1 architecture + runbook files), and took three
+actions per file:
+
+1. **Surgical edit** if the file was mostly v2-compatible with a few
+   stale lines (README, AGENTS, copilot-instructions, knightrader-
+   knowledge-base, STACK, SOUL).
+2. **Major rewrite** if the file was actively v1-contradictory
+   (HEADLESS-IDENTITY — it was telling TEO's own agent the opposite
+   of reality: "you have no keys, PRIMARY holds them all").
+3. **Superseded banner** if the file documented v1 topology but had
+   historical value (`cross-machine.md`, `deployment-architecture.md`,
+   `runbooks/headless-bootstrap.md`, `scripts/HEADLESS-SETUP-PROMPT.md`,
+   `BUYER-HANDOFF.md`). Each got a yellow "⚠️ SUPERSEDED 2026-04-21"
+   header pointing at `docs/ARCHITECTURE-V2.md` as authority.
+
+Then three new docs, each addressing one operator ask:
+
+- `docs/MASTER-CONFIG.md` — the home-base doc. Wallets, API keys,
+  routes (all 21 currently in the tree), ports, sequences, alert
+  pipeline, deploy pipeline, provider ladder, and a "how to change
+  anything safely" cookbook. This IS the single place the operator
+  asked for.
+- `docs/proposals/MODEL-PICKER.md` — tile grid UI spec, failover
+  algorithm in pseudocode, five new API routes, security model.
+  Explicitly addresses operator's "shouldn't be 10,000 things" ask.
+- `docs/proposals/WALLET-SETUP-PANEL.md` — stage→sanity-check→
+  promote→health-probe→rollback flow. Pin-gated. Keys never leave
+  the server. Seven new routes spec'd. Directly answers operator's
+  "clear, secure place to do so" ask.
+
+### What I could NOT do this session (and why)
+
+**PID 4540 identification.** Tried one LLM probe via TEO's
+`/api/system` endpoint. Groq returned 429 — 97,758 / 100,000 TPD used,
+14 min until reset. Every probe through the current agent-gateway
+architecture burns Groq tokens because `/api/system` and
+`/api/project` are both LLM-driven (no direct-tool endpoint exists).
+
+**Conclusion documented in both MASTER-CONFIG.md §5 and HANDOFF.md:**
+PID 4540 investigation is deferred to Rail 0.B. The Rail 0.B code
+pass should also add a small direct-tool endpoint (`/api/tool`) to
+the agent-gateway so future diagnostic probes don't burn LLM quota.
+This is one of those moments where a 30-line code change removes a
+whole class of operational friction — worth doing.
+
+### Architectural insights from this session
+
+1. **The Groq rate-limit finding from Session 6 was not a one-off.**
+   It reoccurred this session while trying to run a simple process
+   lookup. Multi-provider failover (Rail 0.D) is not a nice-to-have,
+   it's a blocker for TEO's operational reliability — designed it
+   fully in `docs/proposals/MODEL-PICKER.md`.
+2. **The env-writer module should be shared** between Wallet Setup
+   (Rail 0.B) and Model Picker (Rail 0.D). Both panels need to
+   append/replace variables in TEO's `.env.local` without clobbering
+   comments or unrelated entries. Designed that way in both proposals.
+3. **HEADLESS-IDENTITY.md was the single most dangerous stale doc.**
+   It was loaded as system context by any TEO-side agent and was
+   actively lying about TEO's role ("you have NO private keys"). If
+   the operator had turned on Rail 0.B-style signing before that
+   rewrite, an agent reading HEADLESS-IDENTITY.md could have refused
+   to sign on the grounds of "my identity doc says I have no keys."
+   This is a class of bug worth naming: **agent-context drift**.
+   Agents trust docs that describe *them*. Docs that describe agent
+   identity are therefore safety-critical.
+4. **Fingerprints over plaintext.** In the wallet panel spec,
+   every displayed key is reduced to `fingerprint = first 8 chars
+   of SHA-256(key)`. Lets the operator recognize "is this the same
+   key I staged" without ever exposing the secret. Same pattern
+   should apply elsewhere.
+
+### Lessons — appended
+
+6. **When you can't probe, DOCUMENT the probe.** PID 4540 couldn't
+   be identified this session due to Groq throttling. Rather than
+   skip it, I documented: (a) the exact slash command to run when
+   quota refreshes, (b) the suggested code add for a direct-tool
+   endpoint, (c) the link in HANDOFF.md so the next session starts
+   with it. A deferred task that's documented is worth ten
+   undocumented completed tasks.
+7. **A "pass" has a definition of done.** Session 7's pass: every
+   top-level persistent-memory file is v2-accurate; three new
+   canonical docs exist; every v1 doc is either current or clearly
+   labeled historical. Done-definition met → commit → push → stop.
+   Resisted the urge to also start coding Rail 0.B inline.
+
+### Triple-check artifacts
+
+- Every file listed in `docs/proposals/` exists (MASTER-CLOCK,
+  MODEL-PICKER, WALLET-SETUP-PANEL).
+- `docs/MASTER-CONFIG.md` exists and cross-references
+  `docs/CONFIG-MAP.md` (auto-generated), `docs/ARCHITECTURE-V2.md`,
+  `STACK.md`, `HEADLESS-IDENTITY.md`.
+- Every "⚠️ SUPERSEDED" banner points at `docs/ARCHITECTURE-V2.md`.
+- HEADLESS-IDENTITY.md now correctly describes TEO as trader +
+  keyholder + ops-console host.
+- No code changes. No TEO modifications. No `.env` touches.
+
+### What I did NOT touch
+
+Same as Session 6: no code in `apps/ops-console/`, `services/*`,
+`packages/*`, `supabase/*`. No `.env` files. No TEO filesystem
+changes. No service restarts.
+
+### What comes next
+
+Commit + push this doc foundation pass. Report back. Operator
+reviews MASTER-CONFIG, MODEL-PICKER, WALLET-SETUP-PANEL. Either
+(a) greenlights Rail 0.B code work (Wallet Setup panel + PID 4540
+resolve + direct-tool endpoint), (b) redlines any of the three
+new docs, or (c) names a specific file to scrutinize further.
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 2.0.0 |
+| CURSOR-AGENT version | 2.1.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 6 — Architecture flip to v2) |
+| Last appended | 2026-04-21 (Session 7 — Doc foundation) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
-| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md |
+| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md, docs/MASTER-CONFIG.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |
 | Architecture era | v2 — TEO-primary (as of 2026-04-21). Sessions 1-5 ran under v1 (PRIMARY-primary) docs; the code itself was always v2-compatible. |
