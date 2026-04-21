@@ -21,7 +21,7 @@
   --accent-cyan: #00d4aa;
   --accent-cyan-dim: rgba(0, 212, 170, 0.12);
 
-  /* ── Neon Signal System ──────────────────────────
+  /* ?? Neon Signal System ??????????????????????????
      GREEN  = GO / LOCKED / ARMED / CONFIRMED / ACTIVE
      RED    = STOP / UNLOCKED / DISARMED / ERROR / CHECK
      YELLOW = YIELD / WAITING / DEPENDENT / PENDING    */
@@ -65,13 +65,13 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* ── Scrollbar ────────────────────────────────────── */
+/* ?? Scrollbar ?????????????????????????????????????? */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--border-active); }
 
-/* ── Layout ───────────────────────────────────────── */
+/* ?? Layout ????????????????????????????????????????? */
 .terminal-root {
   display: grid;
   grid-template-rows: auto 1fr 8px var(--bottom-h, 320px);
@@ -86,7 +86,7 @@ html, body {
   background: var(--border);
 }
 
-/* ── Resize Handle ─── */
+/* ?? Resize Handle ??? */
 .resize-handle {
   grid-area: resize;
   height: 8px;
@@ -174,7 +174,7 @@ body.is-resizing {
   min-height: 180px;
 }
 
-/* ── Header ───────────────────────────────────────── */
+/* ?? Header ????????????????????????????????????????? */
 .header-brand {
   display: flex;
   align-items: center;
@@ -227,18 +227,39 @@ body.is-resizing {
   background: var(--accent-red-dim);
 }
 
-/* Recent blockhash in header */
+/* Recent blockhash in header ? always rendered so operators can see that
+   the field exists even before the first RPC responds. `.pending` state
+   dims it and swaps the hash for dashes. */
 .header-blockhash {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-family: var(--font-mono, monospace);
   font-size: 10px;
   color: var(--text-muted);
-  opacity: 0.6;
   padding: 1px 6px;
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  cursor: default;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: help;
   white-space: nowrap;
+  letter-spacing: 0.3px;
+}
+.header-blockhash.live {
+  opacity: 0.85;
+  border-color: rgba(34, 197, 94, 0.25);
+  color: #9ad2a8;
+}
+.header-blockhash.pending {
+  opacity: 0.5;
+  border-color: rgba(245, 158, 11, 0.25);
+  color: #f59e0b;
+}
+.header-blockhash-label {
+  font-size: 9px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  opacity: 0.7;
 }
 
 .header-status {
@@ -284,7 +305,7 @@ body.is-resizing {
   gap: 6px;
 }
 
-/* Network toggle button — must look clickable, not like a static badge */
+/* Network toggle button ? must look clickable, not like a static badge */
 .network-toggle {
   display: inline-flex;
   align-items: center;
@@ -397,7 +418,7 @@ body.is-resizing {
   color: #ff6666;
 }
 
-/* ── Timeframe Bar ────────────────────────────────── */
+/* ?? Timeframe Bar ?????????????????????????????????? */
 .tf-bar {
   display: flex;
   align-items: center;
@@ -437,7 +458,7 @@ body.is-resizing {
   margin: 0 4px;
 }
 
-/* ── Chart container ──────────────────────────────── */
+/* ?? Chart container ???????????????????????????????? */
 .chart-wrapper {
   flex: 1;
   position: relative;
@@ -467,7 +488,7 @@ body.is-resizing {
   font-size: 13px;
 }
 
-/* ── Sidebar ──────────────────────────────────────── */
+/* ?? Sidebar ???????????????????????????????????????? */
 .sidebar-tabs {
   display: flex;
   border-bottom: 1px solid var(--border);
@@ -500,7 +521,7 @@ body.is-resizing {
   padding: 12px;
 }
 
-/* ── Token Info Panel ─────────────────────────────── */
+/* ?? Token Info Panel ??????????????????????????????? */
 .token-info-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -532,7 +553,7 @@ body.is-resizing {
 .info-value.green { color: var(--accent-green); }
 .info-value.red { color: var(--accent-red); }
 
-/* ── Jupiter Terminal ─────────────────────────────── */
+/* ?? Jupiter Terminal ??????????????????????????????? */
 .jupiter-terminal {
   display: flex;
   flex-direction: column;
@@ -588,7 +609,7 @@ body.is-resizing {
   height: 100%;
 }
 
-/* ── Jupiter wallet selector (self-contained in swap section) ── */
+/* ?? Jupiter wallet selector (self-contained in swap section) ?? */
 .jup-wallet-selector {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
@@ -671,7 +692,7 @@ body.is-resizing {
 .jup-wallet-key-badge.ok { background: rgba(57,255,20,0.1); color: var(--neon-green, #39FF14); }
 .jup-wallet-key-badge.missing { background: rgba(255,0,0,0.1); color: var(--neon-red, #FF3333); }
 
-/* ── Swap mode toggle ── */
+/* ?? Swap mode toggle ?? */
 .jup-mode-toggle {
   display: flex;
   gap: 4px;
@@ -693,7 +714,7 @@ body.is-resizing {
 .jup-mode-btn:hover { border-color: var(--text-secondary); }
 .jup-mode-btn.active { border-color: var(--accent-cyan, #00E5FF); color: var(--accent-cyan, #00E5FF); background: rgba(0,229,255,0.06); }
 
-/* ── Jupiter wallet notices ── */
+/* ?? Jupiter wallet notices ?? */
 .jupiter-wallet-notice {
   font-size: 10px;
   padding: 6px 12px;
@@ -704,7 +725,7 @@ body.is-resizing {
 .jupiter-wallet-notice.browser { background: rgba(57,255,20,0.06); color: var(--neon-green, #39FF14); }
 .jupiter-wallet-notice.disconnected { background: rgba(255,0,0,0.06); color: var(--neon-red, #FF3333); }
 
-/* ── Server swap panel ── */
+/* ?? Server swap panel ?? */
 .jup-server-panel {
   padding: 10px 12px;
   display: flex;
@@ -800,7 +821,7 @@ body.is-resizing {
 .jup-server-result-error { color: var(--neon-red, #FF3333); }
 .jup-server-result-quote { color: var(--text-secondary); font-family: var(--font-mono); }
 
-/* ── Swap direction display ── */
+/* ?? Swap direction display ?? */
 .jup-swap-summary {
   padding: 8px 0;
   text-align: center;
@@ -842,7 +863,7 @@ body.is-resizing {
   color: var(--neon-green, #00FF88);
 }
 
-/* ── Input with unit suffix ── */
+/* ?? Input with unit suffix ?? */
 .jup-input-with-unit {
   position: relative;
   display: flex;
@@ -861,14 +882,14 @@ body.is-resizing {
   pointer-events: none;
 }
 
-/* ── Wallet RPC error ── */
+/* ?? Wallet RPC error ?? */
 .wallet-error-rpc {
   background: rgba(255, 165, 0, 0.15);
   border-color: rgba(255, 165, 0, 0.3);
   color: #ffaa44;
 }
 
-/* ── Live Estimate Box ── */
+/* ?? Live Estimate Box ?? */
 .jup-estimate-box {
   background: var(--surface-alt, rgba(255,255,255,0.03));
   border: 1px solid rgba(255,255,255,0.08);
@@ -920,7 +941,7 @@ body.is-resizing {
   font-family: var(--font-mono);
 }
 
-/* ── Route Details (clean single-column, no overflow) ── */
+/* ?? Route Details (clean single-column, no overflow) ?? */
 .jup-route-details {
   background: var(--surface-alt, rgba(255,255,255,0.02));
   border: 1px solid rgba(255,255,255,0.06);
@@ -1014,7 +1035,7 @@ body.is-resizing {
   margin: 0 2px;
 }
 
-/* ── Slippage Presets ── */
+/* ?? Slippage Presets ?? */
 .jup-slippage-row {
   border-top: 1px solid rgba(255,255,255,0.06);
   padding-top: 8px;
@@ -1054,7 +1075,7 @@ body.is-resizing {
   padding: 3px 30px 3px 6px;
 }
 
-/* ── Quote result lines ── */
+/* ?? Quote result lines ?? */
 .jup-quote-line {
   display: flex;
   justify-content: space-between;
@@ -1090,7 +1111,7 @@ body.is-resizing {
   margin: 8px 0;
 }
 
-/* ── Order panel ──────────────────────────────────── */
+/* ?? Order panel ???????????????????????????????????? */
 .order-panel {
   padding: 12px;
   display: flex;
@@ -1181,7 +1202,7 @@ body.is-resizing {
   cursor: not-allowed;
 }
 
-/* ── Bottom Panel (Settings / Autopilot / Logs) ──── */
+/* ?? Bottom Panel (Settings / Autopilot / Logs) ???? */
 .bottom-tabs {
   display: flex;
   border-bottom: 1px solid var(--border);
@@ -1213,14 +1234,14 @@ body.is-resizing {
   padding: 12px 16px;
 }
 
-/* ── Settings Grid ────────────────────────────────── */
+/* ?? Settings Grid ?????????????????????????????????? */
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
 }
 
-/* ── Hold-to-Confirm Button ───────────────────────── */
+/* ?? Hold-to-Confirm Button ????????????????????????? */
 .hold-confirm-btn {
   --hold-progress: 0;
   position: relative;
@@ -1460,7 +1481,7 @@ body.is-resizing {
   opacity: 0.7;
 }
 
-/* ── Autopilot Panel ──────────────────────────────── */
+/* ?? Autopilot Panel ???????????????????????????????? */
 .autopilot-panel {
   padding: 0;
 }
@@ -1591,7 +1612,7 @@ body.is-resizing {
   color: var(--accent-red);
 }
 
-/* ── Mode Explanation Banner ── */
+/* ?? Mode Explanation Banner ?? */
 .mode-explain-banner {
   padding: 6px 14px;
   font-size: 12px;
@@ -1625,12 +1646,12 @@ body.is-resizing {
   font-weight: 500;
 }
 
-/* ── Header armed count ── */
+/* ?? Header armed count ?? */
 .armed-count {
   font-weight: 600;
 }
 
-/* ── Autopilot Sub-tabs ── */
+/* ?? Autopilot Sub-tabs ?? */
 .autopilot-subtabs {
   display: flex;
   gap: 0;
@@ -1681,7 +1702,7 @@ body.is-resizing {
   50% { opacity: 0.5; }
 }
 
-/* ── Autopilot Control Section ── */
+/* ?? Autopilot Control Section ?? */
 .autopilot-control {
   padding: 10px 12px;
   overflow-y: auto;
@@ -1720,7 +1741,7 @@ body.is-resizing {
   opacity: 0.5;
 }
 
-/* ── Autopilot Bot Log Section ── */
+/* ?? Autopilot Bot Log Section ?? */
 .autopilot-botlog {
   padding: 8px 12px;
   overflow-y: auto;
@@ -1779,7 +1800,7 @@ body.is-resizing {
   border-color: var(--accent-cyan);
 }
 
-/* ── Autopilot Config Section ── */
+/* ?? Autopilot Config Section ?? */
 .autopilot-config {
   padding: 10px 12px;
   overflow-y: auto;
@@ -1797,7 +1818,7 @@ body.is-resizing {
   line-height: 1.4;
 }
 
-/* ── Config tab helper styles ─────────────────────── */
+/* ?? Config tab helper styles ??????????????????????? */
 .info-tip {
   display: inline-flex;
   align-items: center;
@@ -1902,7 +1923,7 @@ body.is-resizing {
   color: var(--text-muted);
 }
 
-/* ── Strategy Slots ───────────────────────────────── */
+/* ?? Strategy Slots ????????????????????????????????? */
 .strategy-slots-view {
   padding: 0;
   overflow-y: auto;
@@ -1952,7 +1973,7 @@ body.is-resizing {
 }
 .strategy-slot-btn.add-slot:hover { color: var(--accent-cyan); border-color: var(--accent-cyan); }
 
-/* ── Strategy Detail ── */
+/* ?? Strategy Detail ?? */
 .strategy-detail {
   padding: 0;
 }
@@ -1979,7 +2000,7 @@ body.is-resizing {
   max-width: 160px;
 }
 
-/* ── Lock Button (Neon Signal System) ── */
+/* ?? Lock Button (Neon Signal System) ?? */
 .strategy-lock-btn {
   padding: 3px 10px;
   border: 1px solid var(--neon-red);
@@ -2078,7 +2099,7 @@ body.is-resizing {
 }
 .strategy-delete-btn:hover { color: var(--accent-red); border-color: var(--accent-red); }
 
-/* ── Strategy sub-tabs ── */
+/* ?? Strategy sub-tabs ?? */
 .strategy-subtabs {
   display: flex;
   gap: 0;
@@ -2110,7 +2131,7 @@ body.is-resizing {
   padding: 0 12px;
 }
 
-/* ── Strategy Rules ── */
+/* ?? Strategy Rules ?? */
 .strategy-rules-content {
   padding: 8px 12px;
   overflow-y: auto;
@@ -2129,7 +2150,7 @@ body.is-resizing {
   margin-bottom: 8px;
 }
 
-/* ── Rule Card (replaces flat rule-row) ── */
+/* ?? Rule Card (replaces flat rule-row) ?? */
 .strategy-rule-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2212,7 +2233,7 @@ body.is-resizing {
   padding: 2px 0;
 }
 
-/* Card swap pair row (FROM → TO) */
+/* Card swap pair row (FROM ? TO) */
 .sr-card-swap-row {
   display: flex;
   align-items: center;
@@ -2325,7 +2346,7 @@ body.is-resizing {
   flex-shrink: 0;
 }
 
-/* ── Inter-Rule Swap Action Card ── */
+/* ?? Inter-Rule Swap Action Card ?? */
 .inter-action-card {
   border: 1px dashed rgba(77,208,225,0.3);
   border-radius: var(--radius-sm);
@@ -2389,7 +2410,7 @@ body.is-resizing {
   background: rgba(77,208,225,0.06);
 }
 
-/* ── Per-Rule Insert Bar (+ Swap / + Send / ⇄ Convert) ── */
+/* ?? Per-Rule Insert Bar (+ Swap / + Send / ? Convert) ?? */
 .sr-insert-bar {
   display: flex;
   align-items: center;
@@ -2441,13 +2462,13 @@ body.is-resizing {
   background: rgba(77,208,225,0.06);
 }
 
-/* ── Swap Card: Target Token Selector ── */
+/* ?? Swap Card: Target Token Selector ?? */
 .sr-target-token {
   border-color: var(--accent-amber) !important;
   font-weight: 600;
 }
 
-/* ── Swap Card: Amount Row (spend/receive mode) ── */
+/* ?? Swap Card: Amount Row (spend/receive mode) ?? */
 .sr-card-amount-row {
   display: flex;
   align-items: center;
@@ -2475,7 +2496,7 @@ body.is-resizing {
   letter-spacing: 0.3px;
 }
 
-/* ── Chain Label (← Prev Output) ── */
+/* ?? Chain Label (? Prev Output) ?? */
 .sr-chain-label {
   flex: 1;
   font-size: 10px;
@@ -2502,7 +2523,7 @@ body.is-resizing {
   border-radius: 3px;
 }
 
-/* ── Swap Summary Line ── */
+/* ?? Swap Summary Line ?? */
 .sr-swap-summary {
   display: flex;
   align-items: center;
@@ -2521,8 +2542,8 @@ body.is-resizing {
   color: var(--text-secondary);
 }
 
-/* ── Swap Math Preview — estimated output row ── */
-/* Shows below the "Watching SOL / USDC→SOL" summary line.
+/* ?? Swap Math Preview ? estimated output row ?? */
+/* Shows below the "Watching SOL / USDC?SOL" summary line.
    Uses TRIGGER price for the primary estimate (what will fire at) and
    live price alongside for comparison. */
 .sr-swap-estimate {
@@ -2557,7 +2578,7 @@ body.is-resizing {
   font-size: 10px;
 }
 .sr-est-live::before {
-  content: '│';
+  content: '?';
   margin-right: 5px;
   opacity: 0.35;
 }
@@ -2568,7 +2589,7 @@ body.is-resizing {
 .sr-est-pct.pos { color: var(--accent-green); }
 .sr-est-pct.neg { color: #ff5555; }
 
-/* ── Dual denomination (USD + SOL equivalent of output) ── */
+/* ?? Dual denomination (USD + SOL equivalent of output) ?? */
 .sr-est-dual {
   color: var(--text-dim);
   font-size: 10px;
@@ -2576,7 +2597,7 @@ body.is-resizing {
   margin-left: 2px;
 }
 
-/* ── SEND Card: In-Order Badge ── */
+/* ?? SEND Card: In-Order Badge ?? */
 .sr-send-order-badge {
   padding: 3px 8px;
   background: rgba(129,199,132,0.08);
@@ -2591,7 +2612,7 @@ body.is-resizing {
   letter-spacing: 0.3px;
 }
 
-/* ── Dependency Fork Indicator (neon color-coded) ── */
+/* ?? Dependency Fork Indicator (neon color-coded) ?? */
 .sr-dep-indicator.fork-alt {
   color: var(--neon-amber);
   font-weight: 600;
@@ -2620,7 +2641,7 @@ body.is-resizing {
   color: var(--neon-amber);
 }
 
-/* ── Launchpad: Balance + Readiness Warnings ── */
+/* ?? Launchpad: Balance + Readiness Warnings ?? */
 .launchpad-warnings {
   padding: 4px 6px;
   margin-bottom: 4px;
@@ -2717,7 +2738,7 @@ body.is-resizing {
 .strategy-add-rule-btn.sell:hover { color: var(--accent-red); border-color: var(--accent-red); }
 .strategy-add-rule-btn.swap:hover { color: var(--accent-amber); border-color: var(--accent-amber); }
 
-/* ── Rule Script Preview ── */
+/* ?? Rule Script Preview ?? */
 .strategy-rule-summary {
   margin-top: 10px;
   padding: 8px 10px;
@@ -2745,7 +2766,7 @@ body.is-resizing {
 .script-swap-label { color: var(--accent-cyan); font-weight: 700; font-size: 10px; margin-right: 4px; }
 .script-dep { color: var(--accent-yellow); margin-right: 2px; }
 
-/* ── Sequential Rule Extras ── */
+/* ?? Sequential Rule Extras ?? */
 .rule-firing-bar {
   display: flex;
   align-items: center;
@@ -2795,7 +2816,7 @@ body.is-resizing {
 .script-loop { color: var(--text-dim); font-size: 10px; }
 .armed-badge-inline { font-size: 9px; font-weight: 700; color: var(--accent-red); background: rgba(255,82,82,0.12); padding: 1px 6px; border-radius: 3px; margin-left: 8px; }
 
-/* ── Armed/Unarmed Status Bars (neon) ── */
+/* ?? Armed/Unarmed Status Bars (neon) ?? */
 .sr-armed-bar {
   font-size: 10px;
   font-weight: 600;
@@ -2819,7 +2840,7 @@ body.is-resizing {
   text-shadow: var(--neon-red-text);
 }
 
-/* ── Target Lock Button (independent trigger lock) ── */
+/* ?? Target Lock Button (independent trigger lock) ?? */
 .sr-target-lock-btn {
   font-size: 14px;
   background: none;
@@ -2842,7 +2863,7 @@ body.is-resizing {
 .sr-target-lock-btn:hover:not(:disabled) { opacity: 1; transform: scale(1.05); }
 .sr-target-lock-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-/* ── Quote Token Lock Button (FROM/TO pair lock) ── */
+/* ?? Quote Token Lock Button (FROM/TO pair lock) ?? */
 .sr-tokens-lock-btn {
   font-size: 14px;
   background: none;
@@ -2867,7 +2888,7 @@ body.is-resizing {
 .sr-tokens-lock-btn:hover:not(:disabled) { opacity: 1; transform: scale(1.05); }
 .sr-tokens-lock-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-/* ── Strategy Lock Error Message ── */
+/* ?? Strategy Lock Error Message ?? */
 .strategy-lock-error {
   background: rgba(255, 80, 80, 0.1);
   border: 1px solid rgba(255, 80, 80, 0.3);
@@ -2883,7 +2904,7 @@ body.is-resizing {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ── Strategy Readiness Progress (inline below identity) ── */
+/* ?? Strategy Readiness Progress (inline below identity) ?? */
 .strategy-readiness {
   display: flex;
   align-items: center;
@@ -2914,7 +2935,7 @@ body.is-resizing {
 .readiness-step.done { color: var(--neon-green); }
 .readiness-step.pending { color: var(--neon-amber); opacity: 0.7; }
 
-/* ── Network Guard Toast ── */
+/* ?? Network Guard Toast ?? */
 .network-toggle-container { position: relative; }
 .network-guard-toast {
   position: absolute;
@@ -2937,7 +2958,7 @@ body.is-resizing {
 }
 .network-toggle-lock { margin-left: 4px; font-size: 12px; }
 
-/* ── Launchpad "Clear for Launch" Checklist ── */
+/* ?? Launchpad "Clear for Launch" Checklist ?? */
 .launch-checklist {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2990,7 +3011,7 @@ body.is-resizing {
   transition: width 0.4s ease;
 }
 
-/* ── Per-rule Notification Toggle ── */
+/* ?? Per-rule Notification Toggle ?? */
 .sr-notify-btn {
   font-size: 11px;
   font-weight: 600;
@@ -3011,7 +3032,7 @@ body.is-resizing {
 .sr-notify-btn:hover:not(:disabled) { opacity: 0.85; }
 .sr-notify-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-/* ── Transaction Hash Display (rule card) ── */
+/* ?? Transaction Hash Display (rule card) ?? */
 .sr-tx-hash {
   font-size: 10px;
   font-family: var(--font-mono);
@@ -3041,7 +3062,7 @@ body.is-resizing {
   animation: neon-pulse-yellow 2s ease-in-out infinite;
 }
 
-/* ── Firing Chain: enhanced script line elements ── */
+/* ?? Firing Chain: enhanced script line elements ?? */
 .script-amount { font-weight: 700; color: var(--text); margin: 0 2px; }
 .script-pair { color: var(--accent-blue, #4fc3f7); margin: 0 4px; font-weight: 600; }
 .script-trigger { margin-left: 4px; }
@@ -3067,7 +3088,7 @@ body.is-resizing {
 }
 .script-notify { margin: 0 2px; font-size: 11px; }
 
-/* ── Strategy Wallet Indicator ── */
+/* ?? Strategy Wallet Indicator ?? */
 .strategy-wallet-indicator {
   font-size: 10px;
   color: var(--text-dim);
@@ -3078,7 +3099,7 @@ body.is-resizing {
   white-space: nowrap;
 }
 
-/* ── Armed Strategy Cards (Rules tab) ── */
+/* ?? Armed Strategy Cards (Rules tab) ?? */
 .armed-strategies-section {
   padding: 8px 0 12px;
   border-bottom: 1px solid var(--border);
@@ -3136,7 +3157,7 @@ body.is-resizing {
 .armed-rule-amount { color: var(--text-dim); }
 .armed-rule-time { font-size: 9px; color: var(--text-dim); margin-left: auto; }
 
-/* ── Ladder Script Extras ── */
+/* ?? Ladder Script Extras ?? */
 .script-step-num { color: var(--text-muted); font-weight: 600; margin-right: 4px; }
 .script-wait { color: var(--accent-yellow); font-size: 10px; margin-right: 6px; opacity: 0.7; }
 .script-filled { color: var(--accent-yellow); font-weight: 600; font-size: 9px; }
@@ -3146,7 +3167,7 @@ body.is-resizing {
 .rule-script-line.confirmed { opacity: 0.5; text-decoration: line-through; }
 .rule-script-line.loop-indicator { border-top: 1px dashed var(--border); margin-top: 4px; padding-top: 4px; }
 
-/* ── Price Ladder ─────────────────────────────────── */
+/* ?? Price Ladder ??????????????????????????????????? */
 .strategy-ladder-content {
   padding: 8px 12px;
   overflow-y: auto;
@@ -3349,20 +3370,20 @@ body.is-resizing {
   font-size: 10px;
 }
 
-/* ── Strategy Config ── */
+/* ?? Strategy Config ?? */
 .strategy-config-content {
   padding: 8px 12px;
   overflow-y: auto;
 }
 
-/* ── Autopilot Armed Badge ── */
+/* ?? Autopilot Armed Badge ?? */
 .autopilot-badge.armed {
   background: var(--accent-green-dim);
   color: var(--accent-green);
   font-size: 10px;
 }
 
-/* ── Launchpad ────────────────────────────────────── */
+/* ?? Launchpad ?????????????????????????????????????? */
 .strategy-launchpad {
   padding: 10px 12px;
   overflow-y: auto;
@@ -3484,7 +3505,7 @@ body.is-resizing {
 .launchpad-status.not-ready { color: var(--text-dim); }
 .launchpad-status.armed-live { color: var(--neon-green); text-shadow: var(--neon-green-text); animation: neon-pulse-green 2s ease-in-out infinite; }
 
-/* Launchpad ARM button — distinctive from the old strategy ARM btn */
+/* Launchpad ARM button ? distinctive from the old strategy ARM btn */
 .launchpad-arm-btn {
   padding: 6px 16px;
   border: 1px solid var(--border-active);
@@ -3582,7 +3603,7 @@ body.is-resizing {
 }
 .launchpad-summary strong { color: var(--text-primary); }
 
-/* ── Positions Panel ──────────────────────────────── */
+/* ?? Positions Panel ???????????????????????????????? */
 .positions-panel {
   padding: 2px 0;
 }
@@ -3652,7 +3673,7 @@ body.is-resizing {
 .positions-pnl.positive { color: var(--green); }
 .positions-pnl.negative { color: var(--red); }
 
-/* ── Agent Chat ───────────────────────────────────── */
+/* ?? Agent Chat ????????????????????????????????????? */
 .agent-chat {
   display: flex;
   flex-direction: column;
@@ -3938,7 +3959,7 @@ body.is-resizing {
   text-decoration: underline;
 }
 
-/* ── Site-wide PIN Gate ──────────────────────────────────────── */
+/* ?? Site-wide PIN Gate ???????????????????????????????????????? */
 .site-pin-gate {
   position: fixed;
   inset: 0;
@@ -4108,13 +4129,23 @@ body.is-resizing {
   30% { transform: translateY(-4px); opacity: 1; }
 }
 
-/* Input row */
+/* Input row
+   NOTE: right padding is oversized on purpose ? the MasterClock widget is
+   position:fixed at bottom-right (width ~260px expanded). This keeps the
+   Send/Clear buttons clear of the clock so nothing ever hides under it. */
 .agent-chat-input-row {
   display: flex;
   gap: 6px;
   padding: 8px 12px;
   border-top: 1px solid var(--border, #333);
   background: var(--bg, #0d0d1a);
+}
+/* Legacy override kept for narrow viewports. The clock now lives top-left,
+   so full-width chat padding is fine on desktop. */
+@media (max-width: 900px) {
+  /* On narrow viewports the clock auto-collapses to a pill; only reserve
+     enough room for that pill (~110px) instead of the full widget. */
+  .agent-chat-input-row { padding-right: 12px; }
 }
 .agent-chat-input {
   flex: 1;
@@ -4162,7 +4193,7 @@ body.is-resizing {
   border-color: var(--red, #e74c3c);
 }
 
-/* ── Event Log ────────────────────────────────────── */
+/* ?? Event Log ?????????????????????????????????????? */
 .event-log {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -4203,7 +4234,7 @@ body.is-resizing {
   word-break: break-word;
 }
 
-/* ── Watchlist ────────────────────────────────────── */
+/* ?? Watchlist ?????????????????????????????????????? */
 .watchlist-item {
   display: flex;
   align-items: center;
@@ -4245,7 +4276,7 @@ body.is-resizing {
 .watchlist-tier.B { color: var(--accent-yellow); background: rgba(243, 156, 18, 0.15); }
 .watchlist-tier.C { color: var(--accent-red); background: var(--accent-red-dim); }
 
-/* ── Rate Limits Bar ──────────────────────────────── */
+/* ?? Rate Limits Bar ???????????????????????????????? */
 .rate-bar {
   display: flex;
   align-items: center;
@@ -4287,7 +4318,7 @@ body.is-resizing {
   flex-shrink: 0;
 }
 
-/* ── Misc ─────────────────────────────────────────── */
+/* ?? Misc ??????????????????????????????????????????? */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -4314,9 +4345,9 @@ body.is-resizing {
   gap: 8px;
 }
 
-/* ── Responsive ───────────────────────────────────── */
+/* ?? Responsive ????????????????????????????????????? */
 
-/* ── Tablet (≤900px) — single-column, scrollable ── */
+/* ?? Tablet (?900px) ? single-column, scrollable ?? */
 @media (max-width: 900px) {
   html, body {
     overflow: auto;
@@ -4407,7 +4438,7 @@ body.is-resizing {
   }
 }
 
-/* ── Phone (≤600px) — compact everything ── */
+/* ?? Phone (?600px) ? compact everything ?? */
 @media (max-width: 600px) {
   .terminal-root {
     grid-template-rows: auto minmax(220px, 40vh) auto auto var(--bottom-h, 260px);
@@ -4494,25 +4525,34 @@ body.is-resizing {
   .bottom-content { padding: 8px; }
 }
 
-/* ── Token Selector (Header) ──────────────────────── */
+/* ?? Token Selector (Header) ?????????????????????????? */
+/* Pills auto-shrink and wrap so the seed tokens + any watchlist-added
+   tokens always fit without overflowing the row. Custom (watchlist)
+   tokens get a subtle purple tint so operators can tell at a glance
+   which pills came from Quick-Add vs. the compiled seed list. */
 .header-token-selector {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 50vw;
+  row-gap: 3px;
 }
 
 .token-pill {
-  padding: 4px 12px;
+  padding: 3px 9px;
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  border-radius: 20px;
+  border-radius: 14px;
   cursor: pointer;
   transition: all 0.15s;
   letter-spacing: 0.3px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .token-pill:hover {
@@ -4527,12 +4567,24 @@ body.is-resizing {
   border-color: var(--accent-cyan);
 }
 
+/* Watchlist-added tokens ? faint purple accent so they read as "custom"
+   without blending in with the seeded (blue-cyan) pills. */
+.token-pill.custom {
+  border-color: rgba(168, 85, 247, 0.45);
+  color: #c4b5fd;
+}
+.token-pill.custom.active {
+  background: rgba(168, 85, 247, 0.18);
+  color: #ddd6fe;
+  border-color: #a855f7;
+}
+
 .header-token-name {
   font-size: 12px;
   color: var(--text-muted);
 }
 
-/* ── Timeframe token label ────────────────────────── */
+/* ?? Timeframe token label ?????????????????????????? */
 .tf-token-label {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -4541,7 +4593,7 @@ body.is-resizing {
   letter-spacing: 0.3px;
 }
 
-/* ── Info Identity Block ──────────────────────────── */
+/* ?? Info Identity Block ???????????????????????????? */
 .info-identity {
   display: flex;
   flex-direction: column;
@@ -4585,7 +4637,7 @@ body.is-resizing {
   color: var(--text-primary);
 }
 
-/* ── Info Sources ─────────────────────────────────── */
+/* ?? Info Sources ??????????????????????????????????? */
 .info-sources {
   margin-top: 12px;
   padding-top: 12px;
@@ -4616,7 +4668,7 @@ body.is-resizing {
   font-family: var(--font-mono);
 }
 
-/* ── Token List (Tokens Tab) ──────────────────────── */
+/* ?? Token List (Tokens Tab) ???????????????????????? */
 .tokens-section-title {
   font-size: 11px;
   font-weight: 700;
@@ -4690,7 +4742,7 @@ body.is-resizing {
 .token-list-change.positive { color: var(--accent-green); }
 .token-list-change.negative { color: var(--accent-red); }
 
-/* ── Order Panel Enhancements ─────────────────────── */
+/* ?? Order Panel Enhancements ??????????????????????? */
 .order-token-header {
   display: flex;
   align-items: center;
@@ -4729,7 +4781,7 @@ body.is-resizing {
   padding: 4px 0;
 }
 
-/* ── Order Panel: Quote Results ───────────────────── */
+/* ?? Order Panel: Quote Results ????????????????????? */
 .order-quote-result {
   padding: 8px 10px;
   background: var(--bg-card);
@@ -4793,7 +4845,7 @@ body.is-resizing {
 .order-quote-btn:hover { opacity: 0.85; }
 .order-quote-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* ── Wallet Panel ─────────────────────────────────── */
+/* ?? Wallet Panel ??????????????????????????????????? */
 .wallet-panel {
   display: flex;
   flex-direction: column;
@@ -4905,7 +4957,7 @@ body.is-resizing {
 .wallet-empty-compact { padding: 16px; }
 .wallet-sub-text { font-size: 11px; }
 
-/* ── Wallet Panel — Multi-Wallet Architecture ─────── */
+/* ?? Wallet Panel ? Multi-Wallet Architecture ??????? */
 .wallet-portfolio-bar {
   display: flex;
   align-items: center;
@@ -5155,7 +5207,7 @@ body.is-resizing {
 .wallet-transfer-btn:hover { opacity: 0.85; }
 .wallet-transfer-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* ── Transfer Confirmation Dialog ── */
+/* ?? Transfer Confirmation Dialog ?? */
 .wallet-confirm-overlay {
   position: fixed;
   inset: 0;
@@ -5228,7 +5280,7 @@ body.is-resizing {
   margin-top: 4px;
 }
 
-/* ── Wallet send/schedule extensions ── */
+/* ?? Wallet send/schedule extensions ?? */
 .wallet-transfer-row-wrap { flex-wrap: wrap; gap: 4px; }
 .wallet-send-from-select { flex: 0 0 auto; min-width: 90px; }
 .wallet-send-dest-input { flex: 1 1 160px; min-width: 160px; }
@@ -5340,7 +5392,7 @@ body.is-resizing {
   font-size: 11px;
 }
 
-/* ── Wallet Dual Layout ─────────────────────────── */
+/* ?? Wallet Dual Layout ??????????????????????????? */
 .wallet-dual-layout {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -5426,7 +5478,7 @@ body.is-resizing {
   font-size: 11px;
 }
 
-/* ─── Copy-to-clipboard Address Button ────────────── */
+/* ??? Copy-to-clipboard Address Button ?????????????? */
 .wallet-addr-actions {
   display: inline-flex;
   align-items: center;
@@ -5472,7 +5524,7 @@ body.is-resizing {
   opacity: 1;
 }
 
-/* ─── Strategy Connection Links (Wallet Panel) ───── */
+/* ??? Strategy Connection Links (Wallet Panel) ????? */
 .wallet-strategy-links {
   border-top: 1px dashed var(--border);
   padding-top: 6px;
@@ -5509,7 +5561,7 @@ body.is-resizing {
   font-size: 10px;
 }
 
-/* ─── Wallet Lock Indicator (Strategy Config) ────── */
+/* ??? Wallet Lock Indicator (Strategy Config) ?????? */
 .strategy-wallet-lock {
   display: inline-flex;
   align-items: center;
@@ -5528,7 +5580,7 @@ body.is-resizing {
   font-weight: 500;
 }
 
-/* ─── Setting Tooltip (ⓘ) ─────────────────────────── */
+/* ??? Setting Tooltip (?) ??????????????????????????? */
 .setting-tip {
   display: inline-flex;
   align-items: center;
@@ -5656,7 +5708,7 @@ body.is-resizing {
   font-weight: 700;
 }
 
-/* ── Rule Builder ─────────────────────────────────── */
+/* ?? Rule Builder ??????????????????????????????????? */
 .rule-builder {
   display: flex;
   flex-direction: column;
@@ -5783,7 +5835,7 @@ body.is-resizing {
 
 .rule-hint-text { font-size: 11px; }
 
-/* ── Toast Notifications ──────────────────────────── */
+/* ?? Toast Notifications ???????????????????????????? */
 .toast-container {
   position: fixed;
   top: 56px;
@@ -5861,7 +5913,7 @@ body.is-resizing {
   to   { opacity: 1; transform: translateX(0); }
 }
 
-/* ── Info Tooltip ─────────────────────────────────── */
+/* ?? Info Tooltip ??????????????????????????????????? */
 .info-tip {
   position: relative;
   display: inline-flex;
@@ -5908,7 +5960,7 @@ body.is-resizing {
   visibility: visible;
 }
 
-/* ─── Tab Badges (alert counts) ──────────── */
+/* ??? Tab Badges (alert counts) ???????????? */
 .tab-badge {
   display: inline-flex;
   align-items: center;
@@ -5929,7 +5981,7 @@ body.is-resizing {
   color: #fff;
 }
 
-/* ─── Bot Alerts Panel ──────────────────── */
+/* ??? Bot Alerts Panel ???????????????????? */
 .bot-alerts-panel {
   height: 100%;
   display: flex;
@@ -6029,7 +6081,7 @@ body.is-resizing {
   word-break: break-word;
 }
 
-/* ─── User Alerts Panel ─────────────────── */
+/* ??? User Alerts Panel ??????????????????? */
 .user-alerts-panel {
   height: 100%;
   display: flex;
@@ -6130,7 +6182,7 @@ body.is-resizing {
   opacity: 0.45;
 }
 
-/* ─── User Alert Test / Diagnostics ──── */
+/* ??? User Alert Test / Diagnostics ???? */
 .user-alert-test {
   padding: 10px 12px;
   display: flex;
@@ -6187,7 +6239,7 @@ body.is-resizing {
   line-height: 1.4;
 }
 
-/* ─── Settings Advanced Toggle ───────── */
+/* ??? Settings Advanced Toggle ????????? */
 .settings-advanced-toggle {
   background: none;
   border: none;
@@ -6215,7 +6267,7 @@ body.is-resizing {
 .setting-value-green { color: var(--accent-green); font-weight: 600; }
 .setting-value.dim { color: var(--text-dim); font-style: italic; }
 
-/* ── Neon Signal System: Per-Rule Controls ──────── */
+/* ?? Neon Signal System: Per-Rule Controls ???????? */
 
 /* Per-rule lock button */
 .sr-lock-btn {
@@ -6304,7 +6356,7 @@ body.is-resizing {
   box-shadow: var(--neon-red-glow);
 }
 
-/* ── Neon Pulse Keyframes ── */
+/* ?? Neon Pulse Keyframes ?? */
 @keyframes neon-pulse-green {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.7; filter: brightness(1.3); }
@@ -6314,7 +6366,7 @@ body.is-resizing {
   50% { opacity: 0.75; filter: brightness(1.2); }
 }
 
-/* ── Jupiter Mainnet-Only Banner ── */
+/* ?? Jupiter Mainnet-Only Banner ?? */
 .jupiter-mainnet-banner {
   display: flex;
   align-items: center;
@@ -6330,7 +6382,7 @@ body.is-resizing {
   text-shadow: var(--neon-yellow-text);
 }
 
-/* ── Header Wallet Selector ── */
+/* ?? Header Wallet Selector ?? */
 .header-wallet-selector {
   display: flex;
   align-items: stretch;
@@ -6431,7 +6483,7 @@ body.is-resizing {
 .header-wallet-dot.disconnected { background: var(--neon-red); box-shadow: var(--neon-red-glow); }
 
 
-/* ── Pipeline health card (replaces the old Log Level row) ── */
+/* ?? Pipeline health card (replaces the old Log Level row) ?? */
 .pipeline-card {
   margin: 4px 0 10px 0;
   padding: 10px 12px;
@@ -6464,7 +6516,7 @@ body.is-resizing {
 .pipeline-grid .k { color: var(--text-dim,#9aa0a6); }
 .pipeline-grid .v { color: var(--text-primary,#e5e7eb); font-variant-numeric: tabular-nums; }
 
-/* ── Per-row oldest-age hint + staged-preview delta ── */
+/* ?? Per-row oldest-age hint + staged-preview delta ?? */
 .setting-age-hint {
   font-size: 10px;
   color: var(--text-dim,#9aa0a6);
@@ -6497,16 +6549,16 @@ body.is-resizing {
   font-style: italic;
 }
 
-/* Network switch row (Settings → Live Status) */
+/* Network switch row (Settings ? Live Status) */
 .network-switch-group {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-/* ═══════════════════════════════════════════════════
+/* ???????????????????????????????????????????????????
    SEQUENCE SIMULATOR
-   ═══════════════════════════════════════════════════ */
+   ??????????????????????????????????????????????????? */
 
 .sim-panel {
   padding: 12px;
@@ -6848,9 +6900,9 @@ body.is-resizing {
   color: #ff7043;
 }
 
-/* ═══════════════════════════════════════════════════ */
-/* ── Firing Pin Rail + Chain Swap Grouping ───────── */
-/* ═══════════════════════════════════════════════════ */
+/* ??????????????????????????????????????????????????? */
+/* ?? Firing Pin Rail + Chain Swap Grouping ????????? */
+/* ??????????????????????????????????????????????????? */
 
 /* Container: rule list becomes a 2-column layout (rail | cards) */
 .firing-pin-container {
@@ -6859,7 +6911,7 @@ body.is-resizing {
   position: relative;
 }
 
-/* Left rail — vertical column of colored dots */
+/* Left rail ? vertical column of colored dots */
 .firing-pin-rail {
   display: flex;
   flex-direction: column;
@@ -6891,7 +6943,7 @@ body.is-resizing {
   justify-content: center;
   /* Each dot should align vertically with its corresponding card */
   margin-bottom: 2px;
-  min-height: 48px; /* approximate card height — will flex with CSS */
+  min-height: 48px; /* approximate card height ? will flex with CSS */
   flex: 1;
   z-index: 1;
 }
@@ -6928,7 +6980,7 @@ body.is-resizing {
   box-shadow: none;
 }
 
-/* Chain bracket — vertical connector between chain-start and chain-end */
+/* Chain bracket ? vertical connector between chain-start and chain-end */
 .chain-bracket-line {
   position: absolute;
   left: 50%;
@@ -6942,7 +6994,7 @@ body.is-resizing {
   opacity: 0.6;
 }
 
-/* Dependency connector — thin line from this dot up to the one above */
+/* Dependency connector ? thin line from this dot up to the one above */
 .dep-connector-line {
   position: absolute;
   left: 50%;
@@ -6961,14 +7013,14 @@ body.is-resizing {
   min-width: 0;
 }
 
-/* ── Chain Swap Group Visual ─────────────────────── */
+/* ?? Chain Swap Group Visual ??????????????????????? */
 
 /* Wrapper for chain-grouped rule cards */
 .chain-group-wrapper {
   position: relative;
 }
 
-/* Chain group header — sits above the paired cards */
+/* Chain group header ? sits above the paired cards */
 .chain-group-header {
   display: flex;
   align-items: center;
@@ -6992,7 +7044,7 @@ body.is-resizing {
   font-family: var(--font-mono);
 }
 
-/* Chain card visual — amber left border bracket */
+/* Chain card visual ? amber left border bracket */
 .strategy-rule-card.chain-card {
   border-left: 3px solid var(--accent-amber) !important;
   margin-left: 0;
@@ -7025,7 +7077,7 @@ body.is-resizing {
   background: rgba(255,183,77,0.08);
 }
 
-/* ── Firing Chain Summary — pin dots + chain labels ── */
+/* ?? Firing Chain Summary ? pin dots + chain labels ?? */
 .script-pin-dot {
   display: inline-block;
   width: 8px;
@@ -7141,11 +7193,11 @@ body.is-resizing {
   margin-right: 2px;
 }
 .sticky-spawner .cat-btn {
-  min-width: 26px;
-  height: 24px;
-  font-size: 11px;
+  min-width: 24px;
+  height: 22px;
+  font-size: 10px;
   font-weight: 700;
-  padding: 0 6px;
+  padding: 0 5px;
   background: rgba(255, 255, 255, 0.06);
   color: var(--text-secondary, #9aa8b6);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -7156,11 +7208,11 @@ body.is-resizing {
 
 .sticky-note {
   position: fixed;
-  min-width: 140px;
-  min-height: 80px;
+  min-width: 120px;
+  min-height: 26px;
   max-width: 80vw;
   max-height: 80vh;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -7169,10 +7221,13 @@ body.is-resizing {
   font-family: var(--font-mono, 'Courier New', monospace);
 }
 .sticky-note.minimized { overflow: visible; }
+/* Slim one-line strip: header compresses, text area sits inline */
+.sticky-note.slim .sticky-note-header { height: 20px; }
+.sticky-note.slim .sticky-note-text { padding: 2px 6px; font-size: 11px; line-height: 1.2; }
 .sticky-note-header {
   height: 22px;
   padding: 2px 4px;
-  background: rgba(0, 0, 0, 0.12);
+  background: rgba(0, 0, 0, 0.25);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -7211,12 +7266,14 @@ body.is-resizing {
   padding: 6px 8px;
   font-family: inherit;
   font-size: 12px;
-  color: inherit;
+  color: #0a0a0a;
+  font-weight: 500;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
   resize: none;
   outline: none;
   line-height: 1.35;
 }
-.sticky-note-text::placeholder { color: rgba(0, 0, 0, 0.35); }
+.sticky-note-text::placeholder { color: rgba(0, 0, 0, 0.5); }
 .sticky-note-resize {
   position: absolute;
   right: 0; bottom: 0;
@@ -7224,6 +7281,210 @@ body.is-resizing {
   cursor: nwse-resize;
   background: linear-gradient(135deg, transparent 50%, rgba(0, 0, 0, 0.3) 50%);
   touch-action: none;
+}
+
+
+/* -- Clock Timers (User Pilot + Autopilot shared UI) - */
+.clock-timers-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  font-size: 12px;
+}
+.clock-timer-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+}
+.clock-timer-kind-toggle {
+  display: inline-flex;
+  gap: 2px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+  padding: 2px;
+}
+.clock-timer-kind-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #9aa8b6);
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.clock-timer-kind-btn.active {
+  background: var(--accent, #c9a227);
+  color: #111;
+  font-weight: 700;
+}
+.clock-timer-label {
+  flex: 1;
+  min-width: 140px;
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #333);
+  color: var(--text, #e0e0e0);
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 4px;
+}
+.clock-timer-value {
+  width: 110px;
+  background: var(--bg-card, #1a1a2e);
+  border: 1px solid var(--border, #333);
+  color: var(--text, #e0e0e0);
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 4px;
+  font-family: var(--font-mono, monospace);
+}
+.clock-timer-create-btn {
+  background: var(--accent, #c9a227);
+  color: #111;
+  border: none;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.clock-timer-create-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.clock-timer-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted, #9aa8b6);
+  padding: 4px 2px 2px;
+}
+.clock-timer-section-title--muted { opacity: 0.65; }
+.clock-timer-count {
+  background: rgba(201, 162, 39, 0.2);
+  color: var(--accent, #c9a227);
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.clock-timer-clear-btn {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-muted, #9aa8b6);
+  padding: 2px 8px;
+  font-size: 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.clock-timer-clear-btn:hover { color: #f87171; border-color: rgba(248,113,113,0.4); }
+
+.clock-timer-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--text-muted, #9aa8b6);
+  font-size: 11px;
+  opacity: 0.7;
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+
+.clock-timer-list { display: flex; flex-direction: column; gap: 4px; }
+
+.clock-timer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.clock-timer-row.disabled { opacity: 0.5; }
+.clock-timer-row.overdue {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.08);
+}
+.clock-timer-kind { font-size: 14px; flex-shrink: 0; }
+.clock-timer-label-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.clock-timer-row-label {
+  color: var(--text, #e0e0e0);
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clock-timer-meta {
+  color: var(--text-muted, #9aa8b6);
+  font-size: 10px;
+  opacity: 0.75;
+}
+.clock-timer-countdown {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: #22d3ee;
+  min-width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.clock-timer-countdown.overdue { color: #f59e0b; }
+.clock-timer-snooze-btn {
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  color: #22d3ee;
+  padding: 3px 6px;
+  font-size: 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.clock-timer-snooze-btn:hover {
+  background: rgba(34, 211, 238, 0.2);
+}
+
+.clock-timer-history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.clock-timer-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-muted, #9aa8b6);
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 3px;
+}
+.clock-timer-history-time { color: #22d3ee; min-width: 70px; }
+.clock-timer-history-icon { font-size: 13px; }
+.clock-timer-history-label {
+  flex: 1;
+  color: var(--text, #e0e0e0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 
@@ -7782,7 +8043,7 @@ body.is-resizing {
   color: #ff9a9a;
 }
 /* ------------------------------------------------------------------- */
-/* Sequence Simulator � strategy banner + link-amounts + roundtrip OK */
+/* Sequence Simulator ? strategy banner + link-amounts + roundtrip OK */
 /* ------------------------------------------------------------------- */
 .sim-strategy-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;

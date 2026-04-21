@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback } from 'react';
-import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
+import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
 import { authHeaders } from '@/lib/auth-headers';
 import type { StrategySlot, StrategyRule } from '@/components/AutopilotPanel';
 import { resolveRuleUnits } from '@/lib/ruleLabels';
@@ -18,6 +18,10 @@ interface Props {
 export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, armedStrategies = [] }: Props) {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Merged seed tokens + watchlist. Adding a token via the sidebar Quick-Add
+  // makes it available here without any code edit.
+  const tokens = useTokenRegistry();
 
   // Form state
   const [formMint, setFormMint] = useState(activeMint);
@@ -112,8 +116,10 @@ export default function RuleBuilder({ rules, activeMint, onRulesChange, addLog, 
           <div className="rule-form-row">
             <label className="rule-form-label">Token</label>
             <select className="setting-select" title="Select token" value={formMint} onChange={(e) => setFormMint(e.target.value)}>
-              {KNOWN_TOKENS.map((t) => (
-                <option key={t.mint} value={t.mint}>{t.symbol}</option>
+              {tokens.map((t) => (
+                <option key={t.mint} value={t.mint}>
+                  {t.symbol}{t.custom ? ' •' : ''}
+                </option>
               ))}
             </select>
           </div>

@@ -1,10 +1,25 @@
 /**
  * Unified token registry — single source of truth for all token metadata.
  *
- * Every part of the UI (header, chart, sidebar, trade panel, watchlist)
- * resolves token info from this registry. When you add a new token,
- * add it here and it flows everywhere automatically.
+ * Two layers:
+ *   1. `KNOWN_TOKENS`  — compile-time seeds (the pill row you always want).
+ *   2. Runtime registry — additive tokens pushed in from the watchlist
+ *      (Supabase `watchlists` table) on page load and every Quick-Add.
+ *
+ * Every UI surface that lists tokens (header pills, Autopilot dropdowns,
+ * User Pilot alert dropdowns, RuleBuilder, agent prompts) consumes the
+ * *merged* list via `useTokenRegistry()` / `getAllTokens()`. That means
+ * adding a mint through the `+ Add Token` form in the sidebar makes the
+ * token appear everywhere without a code change.
+ *
+ * Server-side code (API routes, tool handlers) that only needs the
+ * compile-time seeds keeps importing `KNOWN_TOKENS` directly — runtime
+ * registration is a client-only concept and is a no-op on the server.
+ *
+ * See docs/TOKEN-INTEGRATION.md for the full integration map.
  */
+
+import { useEffect, useState } from 'react';
 
 export interface TokenInfo {
   mint: string;
@@ -13,7 +28,17 @@ export interface TokenInfo {
   decimals: number;
   /** Used for chart iframe embeds on GeckoTerminal */
   coingeckoId: string;
-
+  /**
+   * Marks tokens that came from the runtime watchlist (not the compile-time
+   * seeds). Useful if a surface wants to show a small badge for "custom"
+   * tokens, or exclude them from the seed-only header row.
+   */
+  custom?: boolean;
+  /**
+   * Watchlist tier (A blue-chip, B mid, C risky). Only set for runtime
+   * tokens — seeded tokens are implicitly tier A by convention.
+   */
+  tier?: 'A' | 'B' | 'C';
 }
 
 /** Native SOL mint address — used across wallet, swap, and rule logic */
@@ -75,14 +100,87 @@ export const KNOWN_TOKENS: TokenInfo[] = [
   },
 ];
 
-/** Look up a token by mint address */
-export function findToken(mint: string): TokenInfo | undefined {
-  return KNOWN_TOKENS.find((t) => t.mint === mint);
+/* ─────────────────────────────────────────────────────────────────────
+ * Runtime registry (client-only)
+ *
+ * Mirrors the pub/sub pattern used by StickyNotes and clock-timers so that
+ * every component re-renders when the set of tokens changes — e.g. when a
+ * user adds BURNIE through the sidebar.
+ * ──────────────────────────────────────────────────────────────────── */
+
+let _runtimeTokens: TokenInfo[] = [];
+const _registryListeners = new Set<(tokens: TokenInfo[]) => void>();
+
+function _emitRegistry() {
+  const merged = getAllTokens();
+  _registryListeners.forEach((l) => l(merged));
 }
 
-/** Look up a token by symbol (case-insensitive) */
+/**
+ * Replace the runtime-registered token list.
+ *
+ * Call once after the watchlist loads and any time it changes (add/remove).
+ * Seeded tokens are never overwritten — if a watchlist entry's mint
+ * collides with a `KNOWN_TOKENS` entry, the seed wins (prevents the
+ * watchlist symbol from overriding canonical metadata like SOL decimals).
+ */
+export function registerRuntimeTokens(tokens: TokenInfo[]): void {
+  const seedMints = new Set(KNOWN_TOKENS.map((t) => t.mint));
+  _runtimeTokens = tokens
+    .filter((t) => !seedMints.has(t.mint))
+    .map((t) => ({ ...t, custom: true }));
+  _emitRegistry();
+}
+
+/** Subscribe to runtime registry changes. Returns an unsub function. */
+export function subscribeTokenRegistry(
+  listener: (tokens: TokenInfo[]) => void,
+): () => void {
+  _registryListeners.add(listener);
+  listener(getAllTokens());
+  return () => {
+    _registryListeners.delete(listener);
+  };
+}
+
+/** Merged token list: seeds first, then watchlist-added tokens. */
+export function getAllTokens(): TokenInfo[] {
+  return [...KNOWN_TOKENS, ..._runtimeTokens];
+}
+
+/**
+ * React hook — subscribe to the merged registry.
+ *
+ * Usage:
+ *   const tokens = useTokenRegistry();
+ *   tokens.map((t) => <option value={t.mint}>{t.symbol}</option>)
+ */
+export function useTokenRegistry(): TokenInfo[] {
+  const [tokens, setTokens] = useState<TokenInfo[]>(() => getAllTokens());
+  useEffect(() => {
+    return subscribeTokenRegistry(setTokens);
+  }, []);
+  return tokens;
+}
+
+/**
+ * Look up a token by mint address across both seeds and runtime registry.
+ *
+ * Safe to call from server-side code — on the server `_runtimeTokens` is
+ * always `[]`, so this reduces to a seed lookup.
+ */
+export function findToken(mint: string): TokenInfo | undefined {
+  const seed = KNOWN_TOKENS.find((t) => t.mint === mint);
+  if (seed) return seed;
+  return _runtimeTokens.find((t) => t.mint === mint);
+}
+
+/** Look up a token by symbol (case-insensitive) across seeds + runtime. */
 export function findTokenBySymbol(symbol: string): TokenInfo | undefined {
-  return KNOWN_TOKENS.find((t) => t.symbol.toLowerCase() === symbol.toLowerCase());
+  const target = symbol.toLowerCase();
+  const seed = KNOWN_TOKENS.find((t) => t.symbol.toLowerCase() === target);
+  if (seed) return seed;
+  return _runtimeTokens.find((t) => t.symbol.toLowerCase() === target);
 }
 
 /** Format a mint address for display: first 4...last 4 */

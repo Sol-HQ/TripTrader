@@ -2,12 +2,14 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
-import { findToken, shortMint, KNOWN_TOKENS } from '@/lib/tokens';
+import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
 import { resolveRuleUnits } from '@/lib/ruleLabels';
 import { solscanTx } from '@/lib/solscan';
 import { showToast } from '@/lib/toast';
 import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
+import ClockTimers from '@/components/ClockTimers';
+import { useClockTimers } from '@/lib/clock-timers';
 
 const SequenceSimulator = dynamic(() => import('./SequenceSimulator'), { ssr: false });
 
@@ -301,7 +303,7 @@ interface Props {
   onStrategiesChange?: (strategies: StrategySlot[]) => void;
 }
 
-type SubView = 'slots' | 'botlog' | 'launchpad' | 'simulator';
+type SubView = 'slots' | 'botlog' | 'launchpad' | 'simulator' | 'timers';
 
 const LEVEL_LABELS: Record<string, string> = {
   info: 'INFO', warn: 'WARN', error: 'ERR', trade: 'TRADE', system: 'SYS',
@@ -320,6 +322,18 @@ export default function AutopilotPanel({
   const [subView, setSubView] = useState<SubView>('slots');
   const [logFilter, setLogFilter] = useState<string>('all');
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // Clock timers — shared store with User Pilot. Mounting the hook here
+  // starts the 1-second fire driver as soon as the Autopilot panel is
+  // rendered (bottom tab usually visible on load), so timers fire even
+  // when the operator isn't sitting on the Timers sub-view.
+  const { timers: clockTimers } = useClockTimers();
+  const activeTimerCount = clockTimers.filter((t) => t.enabled).length;
+
+  // Token registry — merged seed list + watchlist. All strategy and swap
+  // dropdowns below iterate over this so any token the operator adds via
+  // the sidebar Quick-Add immediately becomes tradable via bot rules.
+  const allTokens = useTokenRegistry();
 
   // Strategy slots (persisted in localStorage)
   const [strategies, setStrategies] = useState<StrategySlot[]>(() => {
@@ -843,7 +857,21 @@ export default function AutopilotPanel({
         <button className={`autopilot-subtab ${subView === 'simulator' ? 'active' : ''}`} onClick={() => setSubView('simulator')}>
           Simulator
         </button>
+        <button
+          className={`autopilot-subtab ${subView === 'timers' ? 'active' : ''}`}
+          onClick={() => setSubView('timers')}
+          title="Clock timers & alarms — the same store as User Pilot → Timers. Fire at a wall-clock time or every N seconds. Timers keep firing even when this sub-tab isn't visible."
+        >
+          ⏰ Timers{activeTimerCount > 0 && <span className="tab-badge">{activeTimerCount}</span>}
+        </button>
       </div>
+
+      {/* ── TIMERS VIEW ──────────────────────── */}
+      {subView === 'timers' && (
+        <div className="autopilot-timers-view">
+          <ClockTimers variant="full" />
+        </div>
+      )}
 
       {/* ════════════════════════════════════════ */}
       {/* ── STRATEGIES VIEW ──────────────────── */}
@@ -1110,7 +1138,7 @@ export default function AutopilotPanel({
                                             title="Which token price to monitor — the bot pings this token"
                                             onChange={(e) => updateRule(activeStrategy.id, r.id, { target_token: e.target.value })}>
                                             <option value="">Watch...</option>
-                                            {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                            {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>)}
                                           </select>
                                           <span className="sr-dollar">$</span>
                                           <input className="sr-value" type="number" placeholder={targetTok ? `${targetTok.symbol} price` : 'price'}
@@ -1141,7 +1169,7 @@ export default function AutopilotPanel({
                                             updateRule(activeStrategy.id, r.id, patch);
                                           }}>
                                           <option value="">Select...</option>
-                                          {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                          {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>)}
                                         </select>
                                       </div>
                                       <span className="sr-arrow">→</span>
@@ -1157,8 +1185,8 @@ export default function AutopilotPanel({
                                             updateRule(activeStrategy.id, r.id, patch);
                                           }}>
                                           <option value="">Select...</option>
-                                          {KNOWN_TOKENS.filter((t) => t.mint !== r.trade_token).map((t) => (
-                                            <option key={t.mint} value={t.mint}>{t.symbol}</option>
+                                          {allTokens.filter((t) => t.mint !== r.trade_token).map((t) => (
+                                            <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>
                                           ))}
                                         </select>
                                       </div>
@@ -1305,7 +1333,7 @@ export default function AutopilotPanel({
                                           disabled={activeStrategy.locked || r.locked} title="Token to send"
                                           onChange={(e) => updateRule(activeStrategy.id, r.id, { trade_token: e.target.value })}>
                                           <option value="">Select token...</option>
-                                          {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                          {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>)}
                                         </select>
                                       </div>
                                       <div className="sr-setting-group">
@@ -1510,13 +1538,13 @@ export default function AutopilotPanel({
                                       <select className="sr-token-select" value={ia.from_token}
                                         disabled={activeStrategy.locked} title="Swap from token"
                                         onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { from_token: e.target.value })}>
-                                        {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                        {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>)}
                                       </select>
                                       <span className="inter-action-arrow">→</span>
                                       <select className="sr-token-select" value={ia.to_token}
                                         disabled={activeStrategy.locked} title="Swap to token"
                                         onChange={(e) => updateInterAction(activeStrategy.id, ia.id, { to_token: e.target.value })}>
-                                        {KNOWN_TOKENS.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                        {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}{t.custom ? ' •' : ''}</option>)}
                                       </select>
                                       <select className="sr-denom-select" value={ia.amount_type}
                                         disabled={activeStrategy.locked} title="Swap amount type"

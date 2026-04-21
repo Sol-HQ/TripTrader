@@ -21,7 +21,15 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { requestNotificationPermission, showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
-import { KNOWN_TOKENS, findToken, shortMint, SOL_MINT, type TokenInfo } from '@/lib/tokens';
+import {
+  KNOWN_TOKENS,
+  findToken,
+  shortMint,
+  SOL_MINT,
+  registerRuntimeTokens,
+  useTokenRegistry,
+  type TokenInfo,
+} from '@/lib/tokens';
 import type { Rule, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 /* ─── Types ──────────────────────────────────────── */
@@ -148,9 +156,11 @@ export default function TerminalPage() {
     fundingSol: number;
     coldSol: number;
     recentBlockhash: string | null;
+    /** ms epoch of the last successful blockhash refresh (null = never). */
+    blockhashTs: number | null;
   }
   const [headerWallet, setHeaderWallet] = useState<HeaderWalletInfo>({
-    tradingSol: 0, fundingSol: 0, coldSol: 0, recentBlockhash: null,
+    tradingSol: 0, fundingSol: 0, coldSol: 0, recentBlockhash: null, blockhashTs: null,
   });
 
   // Full wallet snapshot (single source of truth, shared with WalletPanel)
@@ -287,14 +297,46 @@ export default function TerminalPage() {
 
   /* ─── Derived from unified token registry ──────── */
 
+  /**
+   * Push the watchlist into the runtime token registry so every downstream
+   * consumer (Autopilot dropdowns, UserAlertsPanel, RuleBuilder, header
+   * pills, agent `get_prices`) sees custom tokens without touching the
+   * hardcoded `KNOWN_TOKENS` seed list.
+   *
+   * The cached metadata from `/api/tokens/resolve` (via `readCachedMeta`)
+   * supplies the `name` and `decimals` — without this, dropdowns would
+   * show only the symbol and swap quotes would use decimals=0 and blow
+   * up in ruleEvaluator.
+   */
+  useEffect(() => {
+    const runtimeTokens: TokenInfo[] = watchlist.map((w) => {
+      const cached = readCachedMeta(w.token_mint);
+      return {
+        mint: w.token_mint,
+        symbol: w.symbol || cached?.symbol || shortMint(w.token_mint),
+        name: cached?.name || w.symbol || shortMint(w.token_mint),
+        // decimals default to 9 (the Solana norm) if we never resolved it —
+        // this is safer than 0 which would silently truncate to 1-unit
+        // trades on any rule that sizes by decimals.
+        decimals: typeof cached?.decimals === 'number' && cached.decimals >= 0 ? cached.decimals : 9,
+        coingeckoId: '',
+        tier: (w.token_tier as 'A' | 'B' | 'C') || 'C',
+      };
+    });
+    registerRuntimeTokens(runtimeTokens);
+  }, [watchlist]);
+
+  /** Merged list used by the header pill row (seeds + watchlist). */
+  const allTokens = useTokenRegistry();
+
   // Active token resolution order:
-  //   1. KNOWN_TOKENS (hardcoded blessed list)
+  //   1. Registry (seeds + runtime watchlist merge)
   //   2. Watchlist row (carries at least a symbol)
   //   3. localStorage cache of resolved metadata from Quick-Add
   //   4. Fallback to SOL so the UI never crashes
   const activeToken: TokenInfo = useMemo(() => {
-    const fromKnown = findToken(activeMint);
-    if (fromKnown) return fromKnown;
+    const fromRegistry = findToken(activeMint);
+    if (fromRegistry) return fromRegistry;
     const wlRow = watchlist.find((w) => w.token_mint === activeMint);
     const cached = readCachedMeta(activeMint);
     if (wlRow || cached) {
@@ -486,11 +528,15 @@ export default function TerminalPage() {
         const data = await res.json();
         if (cancelled) return;
         const wallets: WalletBalance[] = Array.isArray(data.wallets) ? data.wallets : [];
-        setHeaderWallet({
-          tradingSol: wallets.find((w) => w.role === 'trading')?.solBalance ?? 0,
-          fundingSol: wallets.find((w) => w.role === 'funding')?.solBalance ?? 0,
-          coldSol: wallets.find((w) => w.role === 'cold')?.solBalance ?? 0,
-          recentBlockhash: data.recentBlockhash ?? null,
+        setHeaderWallet((prev) => {
+          const nextBh = data.recentBlockhash ?? null;
+          return {
+            tradingSol: wallets.find((w) => w.role === 'trading')?.solBalance ?? 0,
+            fundingSol: wallets.find((w) => w.role === 'funding')?.solBalance ?? 0,
+            coldSol: wallets.find((w) => w.role === 'cold')?.solBalance ?? 0,
+            recentBlockhash: nextBh,
+            blockhashTs: nextBh ? Date.now() : prev.blockhashTs,
+          };
         });
         setWalletSnapshot({
           wallets,
@@ -1075,14 +1121,14 @@ export default function TerminalPage() {
           KnighTrader
         </div>
 
-        {/* ── Token Selector: pill buttons for each known token ── */}
+        {/* ── Token Selector: pill buttons, seeds + watchlist merged ── */}
         <div className="header-token-selector">
-          {KNOWN_TOKENS.map((t) => (
+          {allTokens.map((t) => (
             <button
               key={t.mint}
-              className={`token-pill ${activeMint === t.mint ? 'active' : ''}`}
+              className={`token-pill ${activeMint === t.mint ? 'active' : ''} ${t.custom ? 'custom' : ''}`}
               onClick={() => switchToken(t.mint)}
-              title={`${t.name} (${t.mint})`}
+              title={`${t.name} (${t.mint})${t.custom ? ` · watchlist tier ${t.tier ?? 'C'}` : ''}`}
             >
               {t.symbol}
             </button>
@@ -1099,11 +1145,19 @@ export default function TerminalPage() {
               {activeChange >= 0 ? '+' : ''}{activeChange.toFixed(2)}%
             </span>
           )}
-          {headerWallet.recentBlockhash && (
-            <span className="header-blockhash" title={headerWallet.recentBlockhash}>
-              Block: {headerWallet.recentBlockhash.slice(0, 8)}…{headerWallet.recentBlockhash.slice(-4)}
-            </span>
-          )}
+          <span
+            className={`header-blockhash ${headerWallet.recentBlockhash ? 'live' : 'pending'}`}
+            title={
+              headerWallet.recentBlockhash
+                ? `${headerWallet.recentBlockhash}\nLast refresh: ${headerWallet.blockhashTs ? new Date(headerWallet.blockhashTs).toLocaleTimeString('en-US', { hour12: false }) : '—'}\nAuto-refreshes with wallet balances every 30s.`
+                : 'No blockhash yet — the wallet balance poll fetches one every 30s. A dash here means the RPC has not responded (check network and HELIUS_*_RPC_URL env vars).'
+            }
+          >
+            <span className="header-blockhash-label">Block</span>
+            {headerWallet.recentBlockhash
+              ? `${headerWallet.recentBlockhash.slice(0, 8)}…${headerWallet.recentBlockhash.slice(-4)}`
+              : '— — — — — —'}
+          </span>
         </div>
 
         <div className="header-status">

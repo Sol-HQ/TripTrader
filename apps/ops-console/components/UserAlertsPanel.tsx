@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { KNOWN_TOKENS, findToken, shortMint } from '@/lib/tokens';
+import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
 import { showToast, requestNotificationPermission } from '@/lib/toast';
 import { TRIGGER_OPTIONS, TRIGGER_LABELS, type Rule } from '@/types/trading';
+import ClockTimers from '@/components/ClockTimers';
+import { useClockTimers } from '@/lib/clock-timers';
 
 /**
  * User Alerts — create, manage, and review personal price alerts.
@@ -33,7 +35,7 @@ interface Props {
   addLog: (source: string, msg: string) => void;
 }
 
-type SubTab = 'create' | 'active' | 'history' | 'test';
+type SubTab = 'create' | 'active' | 'timers' | 'history' | 'test';
 
 export default function UserAlertsPanel({
   alerts, rules, activeMint, onClear, onCreateRule, onDeleteRule, onToggleRule, addLog,
@@ -57,6 +59,15 @@ export default function UserAlertsPanel({
   // Only alert-mode rules are user alerts
   const alertRules = rules.filter((r) => r.mode === 'alert');
   const activeAlertRules = alertRules.filter((r) => r.enabled);
+
+  // Surface timer count in the sub-tab so the operator can see at a glance
+  // whether any clock timers are armed without opening the sub-tab.
+  const { timers } = useClockTimers();
+  const activeTimerCount = timers.filter((t) => t.enabled).length;
+
+  // Merged seeds + watchlist. Any token the operator adds via the sidebar
+  // Quick-Add form appears in the alert-token dropdown immediately.
+  const tokens = useTokenRegistry();
 
   const handleQuickCreate = useCallback(async () => {
     if (!formThreshold || Number(formThreshold) <= 0) return;
@@ -109,6 +120,9 @@ export default function UserAlertsPanel({
         <button className={`autopilot-subtab ${subTab === 'active' ? 'active' : ''}`} onClick={() => setSubTab('active')}>
           Active ({activeAlertRules.length})
         </button>
+        <button className={`autopilot-subtab ${subTab === 'timers' ? 'active' : ''}`} onClick={() => setSubTab('timers')} title="Clock timers & alarms — fire at a specific time or every N seconds">
+          ⏰ Timers{activeTimerCount > 0 && <span className="tab-badge">{activeTimerCount}</span>}
+        </button>
         <button className={`autopilot-subtab ${subTab === 'history' ? 'active' : ''}`} onClick={() => setSubTab('history')}>
           History {alerts.length > 0 && <span className="tab-badge">{alerts.length}</span>}
         </button>
@@ -117,6 +131,11 @@ export default function UserAlertsPanel({
         </button>
       </div>
 
+      {/* ── Timers Sub-Tab ── */}
+      {subTab === 'timers' && (
+        <ClockTimers variant="full" addLog={addLog} />
+      )}
+
       {/* ── Create Alert Sub-Tab ── */}
       {subTab === 'create' && (
         <div className="user-alert-create">
@@ -124,8 +143,10 @@ export default function UserAlertsPanel({
             <div className="rule-form-row">
               <label className="rule-form-label">Token</label>
               <select className="setting-select" title="Select token" value={formMint} onChange={(e) => setFormMint(e.target.value)}>
-                {KNOWN_TOKENS.map((t) => (
-                  <option key={t.mint} value={t.mint}>{t.symbol}</option>
+                {tokens.map((t) => (
+                  <option key={t.mint} value={t.mint}>
+                    {t.symbol}{t.custom ? ' •' : ''}
+                  </option>
                 ))}
               </select>
             </div>

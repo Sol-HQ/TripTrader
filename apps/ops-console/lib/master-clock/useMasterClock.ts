@@ -123,13 +123,18 @@ export function useMasterClock(opts: UseMasterClockOptions = {}): MasterClockSta
 
   return useMemo<MasterClockState>(() => {
     const localDate = new Date(now);
+    // Always emit a ticking solana time. Before the first RPC sample arrives
+    // (or while it's failing) we fall back to the local clock and mark it
+    // `solanaEstimated` so the UI can annotate. Drift is shown as "—" in
+    // that mode since we have no real sample to measure against.
     const solanaDate = sync
       ? new Date(sync.solanaUtcMs + (now - sync.sampledAtMs))
-      : null;
+      : localDate;
     return {
       local: localDate,
       utc: localDate,
       solana: solanaDate,
+      solanaEstimated: !sync,
       sync,
       healthy: sync?.healthy ?? false,
       reason,

@@ -29,12 +29,32 @@ interface Note {
 const STORAGE_KEY = 'sticky-notes-v1';
 const COLORS = ['#fff59d', '#ffab91', '#a5d6a7', '#90caf9', '#ce93d8', '#e0e0e0'];
 const SIZES = {
-  s: { w: 180, h: 140 },
-  m: { w: 260, h: 200 },
-  l: { w: 360, h: 280 },
+  xs: { w: 220, h: 36 },  // one-line strip: slots between price cells, wallet rows, token pills
+  s: { w: 180, h: 120 },
+  m: { w: 260, h: 180 },
+  l: { w: 360, h: 260 },
 } as const;
 
 type Size = keyof typeof SIZES;
+
+// Default background alpha for note bodies. 0.3 = mostly see-through so
+// anything falling behind a note stays visible, per operator's Session-9 ask.
+const NOTE_BG_ALPHA = 0.3;
+
+/**
+ * Convert "#rrggbb" or "#rgb" to an rgba() string with the given alpha.
+ * Falls back to the raw hex if the input isn't a recognized hex triplet.
+ */
+function hexToRgba(hex: string, alpha: number): string {
+  let h = hex.trim();
+  if (h.startsWith('#')) h = h.slice(1);
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return hex;
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 // ── Shared state (module-level pub/sub so spawner + host stay in sync) ──
 
@@ -135,6 +155,7 @@ export function StickyNotesSpawner() {
   return (
     <div className="sticky-spawner" role="toolbar" aria-label="Add sticky note">
       <span className="sticky-spawner-label">📝</span>
+      <button className="cat-btn" onClick={() => addNote('xs')} title="Add slim one-line sticky note (fits between rows)">XS</button>
       <button className="cat-btn" onClick={() => addNote('s')} title="Add small sticky note">S</button>
       <button className="cat-btn" onClick={() => addNote('m')} title="Add medium sticky note">M</button>
       <button className="cat-btn" onClick={() => addNote('l')} title="Add large sticky note">L</button>
@@ -192,8 +213,9 @@ function StickyNote({ note }: { note: Note }) {
   const onResizePointerMove = (e: React.PointerEvent) => {
     const st = resizeState.current;
     if (!st) return;
-    const w = Math.max(140, st.startW + (e.clientX - st.startX));
-    const h = Math.max(80, st.startH + (e.clientY - st.startY));
+    const w = Math.max(120, st.startW + (e.clientX - st.startX));
+    // Allow note to shrink down to one-line strip height (~26px ≈ header only).
+    const h = Math.max(26, st.startH + (e.clientY - st.startY));
     updateNote(note.id, { w, h });
   };
   const onResizePointerUp = () => { resizeState.current = null; };
@@ -209,13 +231,16 @@ function StickyNote({ note }: { note: Note }) {
   return (
     <div
       ref={ref}
-      className={`sticky-note ${note.minimized ? 'minimized' : ''}`}
+      className={`sticky-note ${note.minimized ? 'minimized' : ''} ${note.h <= 40 ? 'slim' : ''}`}
       style={{
         left: note.x,
         top: note.y,
         width: note.w,
-        height: note.minimized ? 28 : note.h,
-        background: note.color,
+        height: note.minimized ? 26 : note.h,
+        background: hexToRgba(note.color, NOTE_BG_ALPHA),
+        backdropFilter: 'blur(6px)',
+        WebkitBackdropFilter: 'blur(6px)',
+        borderLeft: `3px solid ${hexToRgba(note.color, 0.85)}`,
         zIndex: 900 + note.z,
       }}
       onPointerDown={() => bringToFront(note.id)}

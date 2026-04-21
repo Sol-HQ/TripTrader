@@ -83,3 +83,9 @@ The UI is split into two zones:
 - Converting alert-only logic into auto-execute by default.
 - Exposing private keys in client-side code or logs.
 - Enabling external sends on mainnet without explicit approval.
+
+## Key architecture docs (read these before large refactors)
+- [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) — TEO-centric two-machine layout.
+- [`docs/TOKEN-INTEGRATION.md`](docs/TOKEN-INTEGRATION.md) — how tokens flow from Quick-Add → registry → every consumer. Required reading when touching any dropdown that lists tokens.
+- [`docs/TIMER-DRIVER-ARCHITECTURE.md`](docs/TIMER-DRIVER-ARCHITECTURE.md) — Master Clock anchors every timer; countdowns store absolute timestamps + durations, never decrementing counters.
+- [`docs/BUILD-HISTORY.md`](docs/BUILD-HISTORY.md) — session log of what shipped and why.

@@ -117,6 +117,60 @@
 - Architecture docs: agent-wiring.md, cross-machine.md, STACK-DEPENDENCIES.md
 - bundle-secrets.ps1 for secure .env.local transfer
 
+### Session 4 — Dynamic Token Registry + UI Layout Sweep (2026-04-20)
+
+**What:** Fixed "newly added tokens don't appear anywhere" (BURNIE was in
+Supabase `watchlists` but invisible to bot dropdowns, alert forms, and
+the header pill row). Also repositioned the Master Clock, shrank header
+pills, and landed the Clock Timers feature.
+
+**Why this mattered:** The previous implementation used a hardcoded
+`KNOWN_TOKENS` array as the single source of truth for every dropdown.
+Adding a token via the sidebar Quick-Add form wrote to Supabase and
+showed up in the sidebar, but every other surface read from the
+compile-time constant — so custom tokens were effectively ghost entries.
+
+**Changes:**
+
+1. `apps/ops-console/lib/tokens.ts` — now a two-layer registry:
+   - Seeds: compile-time `KNOWN_TOKENS` (SOL, USDC, JUP, BONK, RENDER, JTO, PYTH).
+   - Runtime: `registerRuntimeTokens()` + pub/sub + `useTokenRegistry()`
+     hook, populated from the Supabase `watchlists` table.
+   - `findToken()` / `findTokenBySymbol()` check both layers.
+2. `apps/ops-console/app/page.tsx` — new `useEffect` mirrors the
+   watchlist state into the runtime registry on every change.
+3. `components/AutopilotPanel.tsx`, `components/UserAlertsPanel.tsx`,
+   `components/RuleBuilder.tsx` — switched all `KNOWN_TOKENS.map` calls
+   to `useTokenRegistry()`. Custom tokens render with a purple-accent
+   pill and a ` •` badge in dropdowns.
+4. `components/MasterClock.tsx` — anchored top-left. Collapsed state
+   snaps below the header; expanded state overlays the KnighTrader logo
+   area (semi-transparent + backdrop-blur so the logo still reads).
+   Removes the clock from the right side where it was overlapping
+   trade/swap buttons.
+5. `app/globals.css` — `.token-pill` shrunk (font 12→11, padding
+   4px12→3px9), `.header-token-selector` set to `flex-wrap: wrap` so
+   N+1 tokens always fit. `.token-pill.custom` purple styling. Removed
+   the obsolete `padding-right: 280px` on `.agent-chat-input-row`.
+6. Clock Timers: `lib/clock-timers.ts` + `components/ClockTimers.tsx`
+   shipped as Rail 11. Wired into both User Pilot and Autopilot as an
+   ⏰ Timers sub-tab. Shared store → no duplicate fires.
+7. Docs: new `docs/TOKEN-INTEGRATION.md` (full flow + checklist for
+   adding/removing a token), new `docs/TIMER-DRIVER-ARCHITECTURE.md`
+   (explains how every timer slaves to the Master Clock's
+   `Date.now()` anchor — countdowns/stopwatches store absolute start
+   timestamps + durations, never decrementing counters).
+
+**Verified:** `pnpm --filter ops-console exec tsc --noEmit` → exit 0.
+`ReadLints` across all touched files → no errors.
+
+**Follow-up for future agents:**
+- Server-side `agent/chat` tool `get_prices` still uses seed-only tokens.
+  Merge it with `watchlists` to give the agent visibility into custom
+  tokens (rail: Session 5).
+- Add a read-only `GET /api/tokens` endpoint so Vercel mirrors can show
+  runtime tokens without needing a client session.
+
 ### Session 3 — TEO Setup + Agent Wiring (commits 6f82224 → current)
 
 **What:** Full headless machine bootstrap, SSH setup, agent testing, model upgrade.

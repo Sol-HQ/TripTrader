@@ -1,7 +1,10 @@
 'use client';
 
 /**
- * MasterClock — the LCD-style time display, bottom-right of the screen.
+ * MasterClock — the LCD-style time display, anchored top-left by default
+ * so it sits right under the KnighTrader brand logo when collapsed and
+ * overlays the logo area (semi-transparent) when expanded. This keeps it
+ * out of the way of trade/swap buttons on the right side of the chart.
  *
  * Per docs/proposals/MASTER-CLOCK.md §4:
  *   Row 1: ET (Florida), 12-hour with AM/PM
@@ -29,12 +32,19 @@ import {
 } from '@/lib/master-clock';
 
 interface MasterClockProps {
-  /** Optional override for placement. Defaults to bottom-right. */
+  /** Optional override for placement. Defaults to top-left (under logo). */
   corner?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
   /** Hide the widget entirely without unmounting the hook (good for testing). */
   hidden?: boolean;
 }
 
+/**
+ * Base corner anchor. The `top` / `left` offsets are overridden below for
+ * the top-left corner so the widget can slide BETWEEN two positions
+ * depending on collapsed state (tucked under the header vs. overlaying the
+ * logo when open). This keeps the clock out of the way of chart overlays
+ * and trade buttons on the right side.
+ */
 const CORNER_POSITIONS: Record<
   NonNullable<MasterClockProps['corner']>,
   React.CSSProperties
@@ -42,11 +52,21 @@ const CORNER_POSITIONS: Record<
   'bottom-right': { right: 12, bottom: 12 },
   'bottom-left': { left: 12, bottom: 12 },
   'top-right': { right: 12, top: 12 },
-  'top-left': { left: 12, top: 12 },
+  'top-left': { left: 8, top: 8 },
 };
 
+/**
+ * Header is ~48px + 1px border. When the clock is collapsed we drop it
+ * just below the header so the brand logo stays fully visible. When
+ * expanded we pull it up to overlap the logo area — the semi-transparent
+ * background + backdrop blur keep the logo readable underneath.
+ */
+const HEADER_BOTTOM_PX = 54;
+const LOGO_OVERLAP_TOP_PX = 6;
+const LOGO_OVERLAP_LEFT_PX = 8;
+
 export default function MasterClock({
-  corner = 'bottom-right',
+  corner = 'top-left',
   hidden = false,
 }: MasterClockProps) {
   const state = useMasterClock();
@@ -80,14 +100,29 @@ export default function MasterClock({
 
   if (hidden) return null;
 
-  const pos = CORNER_POSITIONS[corner];
+  // Resolve position. For the default top-left corner we dynamically slide
+  // the clock between "below the header" (collapsed) and "over the logo"
+  // (expanded) — both states read the same localStorage flag used by the
+  // collapse toggle below, so layout and state stay in lockstep.
+  const pos: React.CSSProperties =
+    corner === 'top-left'
+      ? collapsed
+        ? { left: LOGO_OVERLAP_LEFT_PX + 4, top: HEADER_BOTTOM_PX }
+        : { left: LOGO_OVERLAP_LEFT_PX, top: LOGO_OVERLAP_TOP_PX }
+      : CORNER_POSITIONS[corner];
   const etTime = formatEt(state.local);
   const etDate = formatEtDate(state.local);
   const utcTime = formatUtc(state.utc);
-  const solTime = state.solana ? formatSolana(state.solana) : '— — : — — : — —';
+  // SOL row always ticks now — either the real Solana-drift-corrected time
+  // (once the first RPC sample lands) or a local-clock estimate with a `~`
+  // prefix and amber color so the operator can tell at a glance that we're
+  // waiting on RPC. Old behavior was a stuck "— —:— —:— —".
+  const solTime = state.solanaEstimated
+    ? `~ ${formatSolana(state.solana)}`
+    : formatSolana(state.solana);
   const drift = state.sync?.driftMs ?? null;
-  const driftLabel = formatDrift(drift);
-  const driftCol = driftColor(drift);
+  const driftLabel = state.solanaEstimated ? 'sync…' : formatDrift(drift);
+  const driftCol = state.solanaEstimated ? '#f59e0b' : driftColor(drift);
 
   if (collapsed) {
     return (
@@ -99,8 +134,8 @@ export default function MasterClock({
         style={{
           position: 'fixed',
           ...pos,
-          zIndex: 50,
-          background: 'rgba(10, 12, 18, 0.92)',
+          zIndex: 60,
+          background: 'rgba(10, 12, 18, 0.55)',
           color: '#e2e8f0',
           border: '1px solid rgba(120, 134, 156, 0.35)',
           borderRadius: 8,
@@ -108,7 +143,8 @@ export default function MasterClock({
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: 12,
           letterSpacing: 0.5,
-          backdropFilter: 'blur(6px)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
           cursor: 'pointer',
           boxShadow: '0 4px 10px rgba(0,0,0,0.35)',
         }}
@@ -124,8 +160,8 @@ export default function MasterClock({
       style={{
         position: 'fixed',
         ...pos,
-        zIndex: 50,
-        background: 'linear-gradient(145deg, rgba(10,12,18,0.95), rgba(18,22,32,0.95))',
+        zIndex: 60,
+        background: 'linear-gradient(145deg, rgba(10,12,18,0.55), rgba(18,22,32,0.55))',
         color: '#e2e8f0',
         border: '1px solid rgba(120, 134, 156, 0.35)',
         borderRadius: 10,
@@ -134,7 +170,8 @@ export default function MasterClock({
         fontSize: 13,
         letterSpacing: 0.8,
         minWidth: 236,
-        backdropFilter: 'blur(8px)',
+        backdropFilter: 'blur(10px)',
+        WebkitBackdropFilter: 'blur(10px)',
         boxShadow: '0 8px 24px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.04)',
         userSelect: 'none',
       }}
@@ -208,11 +245,15 @@ export default function MasterClock({
         color={driftCol}
         trailing={<span style={{ color: driftCol, fontSize: 11 }}>Δ {driftLabel}</span>}
         tooltip={
-          state.sync
-            ? `slot ${state.sync.slot} · rpc ${state.sync.rpcLatencyMs}ms${
-                state.healthy ? '' : ' · drift out of bounds'
+          state.solanaEstimated
+            ? `Estimated from local clock — still waiting on first Solana RPC sample${
+                state.reason ? `\n${state.reason}` : ''
               }`
-            : state.reason || 'Waiting for first Solana sample…'
+            : state.sync
+              ? `slot ${state.sync.slot} · rpc ${state.sync.rpcLatencyMs}ms${
+                  state.healthy ? '' : ' · drift out of bounds'
+                }`
+              : state.reason || 'Waiting for first Solana sample…'
         }
       />
 

@@ -60,8 +60,18 @@ export interface MasterClockState {
   local: Date;
   /** Same instant as UTC. */
   utc: Date;
-  /** Solana-reported UTC, reconstructed at render time from last snapshot. */
-  solana: Date | null;
+  /**
+   * Solana-reported UTC, reconstructed at render time from last snapshot.
+   * Never null once the hook has rendered — falls back to the local clock
+   * with `solanaEstimated=true` until the first Solana RPC sample lands,
+   * so the SOL row always visibly ticks (no stuck dashes).
+   */
+  solana: Date;
+  /**
+   * True when `solana` is a local-clock estimate (no successful RPC yet,
+   * or the last RPC call failed). False when backed by a real snapshot.
+   */
+  solanaEstimated: boolean;
   /** Last successful drift snapshot, or null if we've never synced. */
   sync: TimeSyncSnapshot | null;
   /** Quick convenience flags for badge color choices. */
