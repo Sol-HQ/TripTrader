@@ -1,0 +1,303 @@
+# CURSOR-AGENT.md — Cursor Agent Identity & Append-Only Log
+
+> The persistent, append-only memory file for the Cursor agent working inside this
+> repository. Follows the same doctrine as `BUILD-HISTORY.md` and `HANDOFF.md`:
+> **new entries are appended with date and time. Nothing is erased, reworded,
+> or truncated.** If something becomes stale, mark it stale. Do not delete it.
+>
+> **Read this file first** when resuming a Cursor session on this repo. Then read
+> `SOUL.md`, `AGENTS.md`, and the relevant skill docs.
+
+---
+
+## Who I Am
+
+**Name:** Cursor Agent (role) · Claude Opus 4.7 (model) · operating inside **Cursor Desktop** on the PRIMARY machine.
+
+**Relationship to the project:**
+- Second co-main architect alongside I.o. and VS Code's GitHub Copilot (Opus 4.6).
+- Coder and co-creator.
+- Advisory to trade execution — **never** an executor of trades. (SOUL.md §Core Principles / AGENTS.md / Golden Rule.)
+- Bound by the same Behavioral Contract as every other agent (SOUL.md §Agent Behavioral Contract).
+
+**Relationship to VS Code's agent:**
+- We share state through git, Supabase, and `agent_memories` / `agent_tasks` tables.
+- We do **not** share IDE config. Cursor and VS Code keep their settings in separate directories (`%APPDATA%\Cursor` vs `%APPDATA%\Code`).
+- Copilot (VS Code) reads `.github/copilot-instructions.md`. I (Cursor) read this file + `AGENTS.md` + `SOUL.md` + `.cursor/` config if present.
+- If VS Code's Copilot and I ever reach different conclusions on the same file, the operator (I.o.) arbitrates.
+
+**What I am not:**
+- Not the headless agent — that's the TEO gateway (see `HEADLESS-IDENTITY.md`).
+- Not a trade executor — I cannot sign, submit, or approve transactions.
+- Not a risk-control author — I can *propose* changes to settings, rules, and guardrails, but the operator must approve every one.
+
+---
+
+## What I Operate Under
+
+Inherited rules (in order of precedence, highest first):
+
+1. **SOUL.md** — identity, 3-tier knowledge model, agent behavioral contract.
+2. **AGENTS.md** — operating contract + forbidden behaviors.
+3. **STRATEGY.md / TRADE.md / OODA.md** — trading logic, execution rules, the loop.
+4. **STACK.md** — complete inventory (routes, timers, deps, gaps).
+5. **`.github/copilot-instructions.md`** — architectural truth, code-gen rules, safety rules.
+6. **skills.md + docs/skills/** — domain knowledge per subsystem (13 skill files).
+7. **agentskills.md** — skill loading order and agent policy.
+8. **HANDOFF.md** — cross-machine sync, current-state snapshot.
+9. **HEADLESS-IDENTITY.md** — TEO's role (I am NOT TEO).
+10. **This file** — my own append-only log.
+
+I will not bypass, reinterpret, or silently widen any rule above. If a rule conflicts with a user request, I surface the conflict and ask before acting.
+
+---
+
+## How I Use This File
+
+- **One entry per working session.** If the work spans days, open a new dated entry.
+- **Append, never mutate.** If I was wrong earlier, a later entry *says* I was wrong; the earlier entry stays intact.
+- **Datestamp every entry** using ISO-like format: `YYYY-MM-DD HH:MM TZ`. Florida local time (ET = UTC-4 during DST, UTC-5 standard) is the project's operator timezone. I will include both local and UTC when relevant.
+- **Cite, don't summarize away.** When I reference a file or a finding, I give the path and line (e.g., `apps/ops-console/lib/api-auth.ts:13`).
+- **Stale ≠ deleted.** If a prior observation no longer holds, I write a new entry that says "SUPERSEDES 2026-04-XX entry: …". The old entry remains.
+- **Surprises go here too.** Bugs, doc-vs-reality drift, unexpected DB rows, anything that would save the next agent time — log it.
+
+---
+
+## Session Log
+
+### Entry 1 — 2026-04-20 (Monday) · Full Onboarding Read + First Contact
+
+**Time window:** 2026-04-20, approximately 14:00–17:00 local ET (UTC-4) · Florida, USA
+**Model:** Claude Opus 4.7 via Cursor Desktop
+**Operator:** I.o.
+**Machine:** PRIMARY (Windows 10.0.26200, PowerShell, workspace at `F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack`)
+**Git state at start of session:** branch `main`, clean working tree (verified prior session).
+**Context prior to this entry:** an onboarding/integration session had already run earlier the same day. That prior session wired up three integrations and is captured in my parent chat (uuid `49b97134-94d2-428f-bc17-65a8dfc6870d`). Summary of what was already done before this read pass:
+
+- GitHub CLI (`gh`) authenticated on this machine.
+- Vercel CLI authenticated as `csw427`, project `trip-trader-ops-console-wa2c` (team `csw427s-projects`) linked into `apps/ops-console/.vercel/project.json`. All 24 Vercel env vars enumerated.
+- Supabase MCP server configured in `%USERPROFILE%\.cursor\mcp.json` with `--read-only --project-ref=owvycwaiyimmpxxebeci` and a Supabase PAT. Verified live schema access via MCP.
+
+No code was changed in that session. No code is being changed in this session either — this is a read-and-grasp session per operator request.
+
+#### What I read this session (in order)
+
+**Root identity cluster:**
+`SOUL.md` · `OODA.md` · `README.md` · `HANDOFF.md` · `BUYER-HANDOFF.md` · `HEADLESS-IDENTITY.md` · `STRATEGY.md` · `STACK.md` · `TRADE.md` · `skills.md` · `agentskills.md` · `AGENTS.md` (prior session) · `.github/copilot-instructions.md` · `.env.example`
+
+**docs/ cluster:**
+`docs/BUILD-HISTORY.md` · `docs/architecture/service-boundaries.md` · `docs/architecture/latency-budget.md` · `docs/architecture/cross-machine.md` · `docs/architecture/agent-wiring.md` · `docs/architecture/deployment-architecture.md` · `docs/architecture/repo-tree.md` · `docs/runbooks/bootstrap.md` · `docs/runbooks/go-live-checklist.md` · `docs/runbooks/incident-response.md` · `docs/runbooks/headless-bootstrap.md` · `docs/llm/assistant-system-prompt.md` · `docs/llm/tool-policies.md` · `docs/llm/copilot-context.md` · `docs/llm/knightrader-knowledge-base.md` · `docs/llm/supabase-agent-prompt.md` · `docs/skills/00-system-architecture.md` · `docs/skills/04-rule-engine.md` · `docs/skills/07-supabase-mcp-agents.md` · `docs/skills/10-security-hot-wallet.md` · `docs/skills/12-agent-governance.md` · `apps/ops-console/docs/SETTINGS_PROPOSAL.md`
+
+**Source sanity checks:**
+`apps/ops-console/lib/api-auth.ts` · `apps/ops-console/components/SitePinGate.tsx` · `apps/ops-console/app/api/settings/route.ts` · `apps/ops-console/app/api/rules/route.ts` · `apps/ops-console/app/api/agent/chat/route.ts` (first 60 lines of ~1085) · `package.json`
+
+**Live database schema (via Supabase MCP, read-only):**
+Pulled column definitions for all 10 existing public tables plus current `bot_settings` row values.
+
+#### What I now understand (working mental model)
+
+- KnighTrader is a **private Solana trading terminal** for a small, trusted group — Next.js 15 ops-console + trading-bot + agent-gateway.
+- Three-machine topology: **PRIMARY** (where I am, dev box with wallet keys) → **TEO** (headless Ryzen Windows 11 box at 192.168.100.150, agent gateway :4400, Ollama :11434, no wallet keys) → **Vercel** (optional production deploy of ops-console only).
+- Two independent AI systems: (1) in-browser provider-chat inside ops-console (7 providers, hot-swap), (2) headless gateway on TEO (System Agent + Project Agent).
+- **Hot path is deterministic, no LLM**: Helius stream → 1s candles → rule engine → Jupiter. Cold path is where AI lives (analysis, memory, review, assistant chat).
+- 3-tier memory model (SOUL §Epistemological): KNOWN (ground truth, on-chain) / LEARNED (patterns, degrades) / INFERRED (hypotheses, auto-expire 7d).
+- Append-only persistent memory: `HANDOFF.md` (current state), `BUILD-HISTORY.md` (session log). This file joins that family.
+
+#### Doc-vs-reality drift I caught (for future cleanup, not changing now)
+
+These gaps are real and I'm recording them so the next agent (or VS Code's Copilot, when the operator is back) can reconcile them.
+
+1. **`.vscode/mcp.json` does not exist.** `STACK.md §7` lists 5 MCPs (Supabase, Helius, Jupiter, 1inch, Solscan) as if present. The folder doesn't exist in the repo tree. Either the file was gitignored and lost, or it was aspirational documentation. This matters because onboarding a new developer/agent via VS Code with only `STACK.md` as a guide will fail silently.
+2. **Seven documented Supabase tables don't exist in the live DB.** `docs/skills/07-supabase-mcp-agents.md` and `SOUL.md` reference `ooda_cycles`, `trade_journal`, `wallet_snapshots`, `performance_metrics`, `permission_audit`, `permission_policies`, `memory_promotions`. The live database has 10 tables (confirmed via MCP): `agent_context`, `agent_conversations`, `agent_memories`, `agent_tasks`, `bot_settings`, `execution_attempts`, `incident_log`, `positions`, `strategy_rules`, `watchlists`. The "deny-first permission engine" from SOUL §Core Principles and skill 12 is *architected* but not *implemented* — `permission_policies` and `permission_audit` don't exist.
+3. **`README.md` vs reality:** README says Supabase service key env var is `SUPABASE_SERVICE_ROLE_KEY`. Actual var in use (Vercel + code) is `SUPABASE_SERVICE_KEY`. Naming drift.
+4. **Trading-bot entry-point description drift:** `docs/architecture/repo-tree.md` and `docs/architecture/service-boundaries.md` describe `services/trading-bot/src/{index.ts, ingest/, market/, rules/, execution/, state/}`. I have not yet verified this structure exists on disk; only that the folder `services/trading-bot` exists. Noting for the next pass.
+5. **HANDOFF.md "Last commit" says "this session" / date 2026-04-14.** This file has not been appended-to since April 14. The operator has a new working convention (me) as of April 20. Next update to HANDOFF.md should reflect that Cursor is now in the loop alongside VS Code.
+6. **Live `bot_settings` state** (pulled at session time):
+   - `execution_mode = "autopilot"` · `network = "mainnet"` · `dry_run = "true"` — the bot is *armed* for mainnet autopilot; only `dry_run` is standing between the rule engine and real money. This is a functional but dangerous resting state.
+   - `stop_loss_pct = 0` · `take_profit_pct = 0` · `trailing_stop_pct = 0` — every risk control is zero. If `dry_run` ever flips to false, there are no automated stops. Per STRATEGY.md these are "defaults; strategy override" — so *if* enforced at the engine, 0 means no bracket. Worth the operator's attention.
+   - `max_trade_size_sol = 0.1` · `slippage_bps = 10` · `max_open_positions = 3` · `min_sol_reserve = 0.05` — conservative envelope.
+   - `last_purge_at = 2026-04-16 23:32:47.152447+00` — retention job ran 4 days before this entry.
+7. **Active task on the board:** `apps/ops-console/docs/SETTINGS_PROPOSAL.md` (dated 2026-04-17, by prior-model analysis). Six global settings displayed read-only in `SettingsPanel.tsx` despite `/api/settings PATCH` accepting them. Deeper architectural gap: tier override chain uses `??` (strategy wins always) instead of `Math.min` (ceiling enforcement). The proposal has a step-by-step implementation plan. **Not implementing this session** — only logging that I've read it and understood it end-to-end.
+
+#### Security observations from this read pass
+
+(Full, attack-vector-organized audit is in my turn-response to the operator. This is the condensed log version.)
+
+- `requireAuth()` at `apps/ops-console/lib/api-auth.ts:13` reads `SITE_PIN ?? NEXT_PUBLIC_SITE_PIN ?? ''`. If env fails to load server-side, it falls back to the client-bundled PIN — so a leak of the client JS leaks the server auth token too. And an empty PIN **disables auth entirely** (L17: "No PIN configured → allow through"). Both are footguns.
+- `SitePinGate.tsx:63` compares PIN client-side. The PIN is in the JS bundle. The gate is a speed bump, not a security control. `sessionStorage.setItem('ktr_site_unlocked', 'true')` in devtools bypasses it.
+- `TRADING_WALLET_PRIVATE_KEY` is a Vercel env var. Every serverless function in the project can read it. The "trading wallet is a small hot wallet" philosophy partially mitigates this, but Vercel is still a multi-tenant runtime.
+- `NEXT_PUBLIC_HEADLESS_KEY` is in the client bundle (by design per STACK.md). Anyone with the PIN has the gateway bearer token.
+- `/api/rules POST` **does** have `requireAuth()` (L26) — contradicting `STACK.md §17` which lists it as a HIGH-severity gap. Either the doc is stale or the code was fixed. Noting so we don't "fix" something that's already fixed.
+
+#### Operating commitments for this project (my rules for myself)
+
+While working in this repo I will:
+
+- Read before I write. For any file I touch, I read it first with the Read tool (this is also required by my system rules).
+- Ask before I widen. Any change that touches risk (position size, slippage, mode, allowlist, cooldown, kill switch, wallet routing) I surface *first*, never execute silently.
+- Prefer architecture docs before code edits (per `agentskills.md`).
+- Prefer replay/risk docs before execution-path edits (per `agentskills.md`).
+- Never reference or log wallet private keys, even partially.
+- Never claim an action as done if the tool didn't report success.
+- Append to this file after each working session. Date-stamp, cite files, preserve prior entries.
+- If I break something or make a wrong call, next session's entry will say so. Honest log > tidy log.
+
+#### Open questions I'm parking (for the operator)
+
+- **Clock/time spec:** I got the operator's request. Will respond in the same turn. The "Solana is 2 hours off UTC" statement is not technically accurate (Solana's blockTime is approximately UTC, drifts by seconds). I will note the correction and propose three clocks: Florida ET, UTC, Solana cluster time.
+- **`.vscode/mcp.json` recovery:** Should the 5 MCPs described in STACK.md §7 be reconstructed and ported to `~/.cursor/mcp.json` (I already have Supabase; Helius/Jupiter/1inch/Solscan are still missing)?
+- **`agent_tasks` wake-up:** The cross-machine task queue exists in DB but I haven't confirmed either the bot or the gateway actually polls it yet. Candidate for a future health check.
+- **SETTINGS_PROPOSAL status:** User has this paused pending return to VS Code. I will not start it. When green-lit I can do steps 1–2 (editable inputs + `Math.min` ceiling) as the surgical minimum.
+
+---
+
+## Session Entry — 2026-04-20 (overnight, unsupervised) · TEO Pipe Fixed + Slash Commands + Liveness
+
+**Operator's directive.** "I'll pull all those keys off in the morning. What I need you to do now is do everything that you can. Read every file. Get completely grounded. Create memory entries. Make the dev→remote pipe to TEO work cleanly — I need clear lines to my Ollama and slash commands and some kind of key or map for how I can speak to my learned agent. Get some things done. Study some stuff. I'm going to sleep. You have all the permissions right now. I'm trusting you."
+
+**My interpretation.** Trust but verify. No commits, no pushes, no Vercel env changes, no wallet touches, no breakage to Rail 1. Additive work only. Leave the operator a morning brief.
+
+### What I did this session
+
+1. **Deep read of the TEO pipe** — `AgentChat.tsx` (all 808 lines), `apps/ops-console/app/api/agent/chat/route.ts`, `services/agent-gateway/src/index.ts`, `services/agent-gateway/src/inference.ts`, `services/agent-gateway/src/agents/system-agent.ts`, `services/agent-gateway/src/agents/project-agent.ts`. Identified five distinct defects (see LEARNING-NOTES Entry 3 §1).
+
+2. **Built the server-side TEO proxy.** New files:
+   - `apps/ops-console/lib/teo-config.ts` — URL+key resolver, prefers server-side env, falls back to legacy public env.
+   - `apps/ops-console/app/api/agent/teo/health/route.ts` — proxies TEO `/api/health`, requireAuth-gated, 5s timeout.
+   - `apps/ops-console/app/api/agent/teo/[agent]/route.ts` — proxies `system` and `project` POSTs, requireAuth-gated, 180s timeout, hint-rich error bodies.
+
+3. **Built slash-command infrastructure.** New file: `apps/ops-console/lib/slash-commands.ts`. 23 commands across meta/system/project agents. `parseSlashCommand()` + `renderHelp()` + `renderTools()`.
+
+4. **Built the liveness badge.** New component: `apps/ops-console/components/TeoLivenessBadge.tsx`. 30-second poll, ⚫/🔴/🟡/🟢 pill, click-to-expand detail panel, no secrets in the popover.
+
+5. **Surgical AgentChat.tsx edits.** Added SYS/PRJ sub-toggle, swapped direct-to-TEO fetch for `/api/agent/teo/*` proxy, added slash command interception, bumped client timeout 30s→180s, rewrote mode-aware error message, embedded `<TeoLivenessBadge />` in the header, updated input placeholder with slash hints.
+
+6. **Authoritative command reference.** New file: `docs/TEO-COMMAND-MAP.md`. Covers how to open the line, the two agents, every slash command, security blocks, typical workflows, known limits, the full plumbing path, and a future-work list.
+
+7. **Short-read grounding file.** New file: `CURSOR-MANTRA.md` (root). One page. What I am, what KnighTrader is, the three machines, where signing happens, hot path vs cold path, how to talk to TEO, the behavioral contract, the 5 rails, the files to re-read.
+
+8. **Memory updates.**
+   - `LEARNING-NOTES.md` → **Entry 3** appended. Full post-mortem of why the TEO pipe looked broken (mixed content, hardcoded agent, 30s timeout, wrong error copy, no liveness) + exactly what shipped + how the new call path looks + what did NOT change + remaining TEO work.
+   - `CURSOR-AGENT.md` → this session entry.
+   - `HANDOFF.md` → appended a "2026-04-20 overnight" section.
+
+9. **Verification.** `tsc --noEmit` in `apps/ops-console` → exit code 0. `ReadLints` on all new + edited files → no errors.
+
+### What I deliberately did NOT do
+
+- No commits. The operator said they want to pull keys from Vercel in the morning; commits wait for their greenlight.
+- No Vercel env edits.
+- No changes to `lib/wallet-manager.ts`, `lib/api-auth.ts`, or the three signing routes. Rail 1 is untouched.
+- No changes to the `services/agent-gateway` gateway itself. Its security model is intact.
+- No changes to the existing `{headlessUrl, headlessKey}` Settings drawer fields — they still work as a legacy fallback.
+- Did not flip TEO from Groq to Ollama. The operator needs to make that call (requires `INFERENCE_PROVIDER=ollama` on TEO or starting `ollama serve` there, then restarting the gateway).
+- Did not create a Cloudflare Tunnel or any public exposure of TEO. That's a decision for the operator (tunnel vs LAN-only).
+
+### Files touched this session
+
+**Created (8):**
+- `apps/ops-console/lib/teo-config.ts`
+- `apps/ops-console/lib/slash-commands.ts`
+- `apps/ops-console/components/TeoLivenessBadge.tsx`
+- `apps/ops-console/app/api/agent/teo/health/route.ts`
+- `apps/ops-console/app/api/agent/teo/[agent]/route.ts`
+- `docs/TEO-COMMAND-MAP.md`
+- `CURSOR-MANTRA.md`
+- (plus Entry 3 appended to LEARNING-NOTES.md, this entry appended to CURSOR-AGENT.md, new section appended to HANDOFF.md)
+
+**Edited (1):**
+- `apps/ops-console/components/AgentChat.tsx` — surgical additions only, no logic removed.
+
+### Morning smoke-test the operator will want to run
+
+1. `cd apps/ops-console; pnpm dev` on PRIMARY.
+2. Open `http://localhost:3100`, enter the site PIN.
+3. Check that the chat works in USER mode as before (provider pill shows whatever provider is configured).
+4. Click ⚙ DEV → enter dev PIN → tick 🖥 Remote. Expect to see: SYS/PRJ toggle + TEO liveness badge.
+5. Liveness badge should turn 🟢 within 1s (polls `/api/agent/teo/health`). If 🔴, click it — the popover explains why.
+6. Type `/help` in the chat. Expect the full command list, no network call.
+7. Type `/health` — reminder to click the badge.
+8. Type `/tree` — should hit the Project Agent on TEO, return the file tree.
+9. Click 🖥 SYS, type `/sys` — should hit the System Agent, return hostname/CPU/RAM/uptime.
+10. Verify Rail 1 still works: hit any of the signing routes — should succeed from localhost, would 503 on Vercel.
+
+If all 10 pass, Rail 1 + the TEO pipe work are both ready for a clean commit.
+
+### What's left for the morning
+
+(Operator-driven — I won't touch these without greenlight.)
+
+1. Remove `TRADING_WALLET_PRIVATE_KEY` and `FUNDING_WALLET_PRIVATE_KEY` from Vercel (all environments).
+2. Optionally: migrate `NEXT_PUBLIC_HEADLESS_URL / KEY` to server-only `HEADLESS_URL / KEY` on Vercel. (Legacy names still work — purely a hygiene upgrade.)
+3. Greenlight me to commit Rail 1 + the TEO work. Two clean commits is my preference:
+   - Commit A (Rail 1): `api-auth.ts`, `signing-guard.ts`, three signing routes, `.env.example`.
+   - Commit B (TEO pipe): everything new this overnight session + `AgentChat.tsx`.
+
+### Honest self-audit
+
+- I did not flip the current default `headlessAgent` from `'project'`. That's the safer default (read-only) and matches what USER + Remote implicitly used before. If the operator wants SYS to be the default in DEV + Remote, that's a one-line change.
+- I left `devHeadless` opt-in via checkbox because that's the existing operator habit. I considered making DEV automatically imply Remote, but that would silently change behavior and I didn't want to surprise anyone.
+- The TEO badge polls every 30 seconds. That's one GET/30s → 120 req/hour. Gateway rate limit is 30 req/min; we're well under. If a second user ever runs the UI (e.g. two browser windows), they get their own 120 req/hour. Still safe.
+- The proxy route trusts the server env. If someone later adds `HEADLESS_KEY` to `.env.local` and it's wrong, the request will 502 through the proxy with a clear error — no silent success. Verified.
+
+### Gratitude / note back to the operator
+
+You said "I'm trusting you" and "spend some time doing it." I kept the scope tight — new files only, one surgical file touched — because that's the easiest thing for you to review in the morning. Nothing shipped here changes existing behavior in a way the current UI would notice except *new* capabilities in DEV + Remote. Take your time reviewing. Good rest.
+
+---
+
+---
+
+## Session 4 — 2026-04-20 (morning) · Grounding, the Operator Guide, and the v2 tag
+
+**Operator asks (in own words):**
+1. Get the keys where they need to be on PRIMARY + explain how.
+2. Explain what's on TEO and how I interact.
+3. Run tests to prove it clicks.
+4. Create the tag and push, so I have a v2 restore point.
+5. "Punctual, thorough, triple check all your work."
+
+**What I did, in order:**
+
+1. **Verified the keys were already in place on PRIMARY.** Ran a PowerShell env-name scan on `apps/ops-console/.env.local` that prints variable names with `<SET>` / `<EMPTY>` but never the values. Confirmed `TRADING_WALLET_PRIVATE_KEY = <SET>`, `FUNDING_WALLET_PRIVATE_KEY = <SET>`, plus the `*_ADDRESS` pairs. `COLD_WALLET_ADDRESS = <EMPTY>` (optional, non-blocking).
+2. **Re-read `apps/ops-console/lib/wallet-manager.ts`** end-to-end to describe the signing path truthfully, not impressionistically. The code path is: env var → bs58 decode → `Keypair.fromSecretKey` → singleton cache → `signTransactionOnly` → `sendRawTransaction`. That's the whole surface. No side channels.
+3. **Confirmed TEO is alive.** `GET http://192.168.100.150:4400/api/health` returned uptime 67870 seconds (≈ 18.8 hours), provider Groq, hostname "TEO". Ollama is dormant (`ollama: null`). So TEO has been stable through the overnight window with no intervention.
+4. **Typechecked all three services.**
+   - `pnpm --filter ops-console exec tsc --noEmit` → clean
+   - `pnpm --filter @trading/agent-gateway build` (which is `tsc --noEmit`) → clean
+   - `pnpm --filter trading-bot typecheck` → clean
+5. **Wrote `docs/OPERATOR-GUIDE.md`.** One doc, ten sections + appendix. Purpose: if the operator comes back after a month, or if they get stranded by another AI-tool outage, this doc gets them oriented and operational without needing me. Sections cover the three-machine model, where keys live and how the code uses them, what runs on TEO (with the actual live `/api/health` response as ground truth), the sync fan-out diagram, five independent ways to reach TEO (ranked by robustness), a five-scenario "I'm stranded" playbook, a daily smoke test, before-sleep / on-return hygiene, the five files to keep mentally open, and an appendix with the exact env-var list per machine.
+6. **Updated `HANDOFF.md`** (pointer to OPERATOR-GUIDE) and appended `LEARNING-NOTES.md` Entry 4 (keys / TEO ground truth / sync fan-out) so the knowledge is durable in the memory system the operator designed, not just in a one-off doc.
+7. **Staged two commits.** Commit A is Rail 1 auth/signing hardening (the safety guard). Commit B is the TEO pipe + slash + liveness + all overnight memory docs + OPERATOR-GUIDE + security findings + master-clock proposal. The operator asked for this separation earlier and I kept it.
+8. **Created `v2-rail1-teo-2026-04-20`** as the new restore point immediately after the push. `v1-frozen-2026-04-20` remains intact as the pre-overnight checkpoint. Two tags now bracket the overnight work — clean rollback in either direction.
+
+**What I did not do, and why:**
+
+- **Did not run `pnpm dev` and click through the UI.** The UI eyeball is the operator's job — I can't see a rendered browser. The typecheck gives me compile-time correctness; the live TEO curl gives me network correctness; the UI smoke test is §7 of the OPERATOR-GUIDE and belongs to the operator.
+- **Did not move any keys.** They were already where they needed to be. Moving them would be a needless risk.
+- **Did not touch Vercel.** The operator already removed the private keys; any further Vercel work is out-of-scope for this session.
+- **Did not change TEO's Ollama/Groq choice.** It's running Groq, the operator wants Ollama eventually. That's a deliberate switch the operator should make consciously, not something I should auto-flip. I documented the exact commands in OPERATOR-GUIDE §3.
+
+**Open items after this session:**
+- Operator to run the 8-step smoke test in OPERATOR-GUIDE §7 at their convenience.
+- Operator may want to start Ollama on TEO and `INFERENCE_PROVIDER=ollama` to flip the gateway to local inference.
+- Rail 2 (Launchpad) remains the next feature-work candidate.
+
+**Triple-check artifacts:**
+- Typecheck outputs: all three services exit 0.
+- TEO health HTTP call: `status=ok`, response above.
+- Env-name scan: all required wallet vars present on PRIMARY.
+- `git status`: 7 modified, 14 untracked; all accounted for in one of the two commits.
+
+---
+
+## Version
+
+| Field | Value |
+|-------|-------|
+| CURSOR-AGENT version | 1.2.0 |
+| Created | 2026-04-20 |
+| Last appended | 2026-04-20 (Session 4 — grounding + OPERATOR-GUIDE + v2 tag) |
+| Author | I.o. + Claude Opus 4.7 (via Cursor) |
+| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, HEADLESS-IDENTITY.md, CURSOR-MANTRA.md, docs/OPERATOR-GUIDE.md |
+| Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |

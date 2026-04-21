@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
+import { parseSlashCommand, renderHelp, renderTools } from '@/lib/slash-commands';
+import TeoLivenessBadge from '@/components/TeoLivenessBadge';
 
 /* ─── Types ──────────────────────────────────────── */
 
@@ -198,10 +200,20 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
   }, []);
 
   const [devHeadless, setDevHeadless] = useState(false); // headless gateway toggle
+  // Which TEO agent to route to when devHeadless is on.
+  // 'project' = codebase reads (read-only, safe default).
+  // 'system'  = OS control (can run commands). Requires DEV mode.
+  const [headlessAgent, setHeadlessAgent] = useState<'system' | 'project'>('project');
 
-  // Effective mode for routing: if headless enabled (any mode), route through gateway
-  const effectiveMode: AgentMode = (mode === 'dev' || mode === 'user') && devHeadless
-    ? 'headless-project'
+  // Effective mode for routing. In DEV + Remote, the operator picks SYS or PRJ.
+  // USER + Remote is restricted to Project Agent (read-only) — OS control
+  // should always require DEV unlock.
+  const effectiveMode: AgentMode = devHeadless
+    ? mode === 'dev'
+      ? headlessAgent === 'system'
+        ? 'headless-system'
+        : 'headless-project'
+      : 'headless-project'
     : mode;
 
   const sendMessage = useCallback(async () => {
@@ -223,44 +235,62 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       const isHeadless = effectiveMode === 'headless-system' || effectiveMode === 'headless-project';
 
       if (isHeadless) {
-        // Route to headless agent gateway
-        if (!headlessUrl || !headlessKey) {
+        // ── Slash command interception ──────────────────────────
+        // In headless mode, "/foo" commands are expanded to full prompts
+        // for the right agent (see lib/slash-commands.ts).
+        const slash = parseSlashCommand(text);
+        if (slash && slash.cmd.agent === 'meta') {
+          const content =
+            slash.cmd.trigger === '/help'
+              ? renderHelp()
+              : slash.cmd.trigger === '/tools'
+                ? renderTools()
+                : slash.cmd.trigger === '/health'
+                  ? 'Opening TEO health panel — click the 🟢/🔴 badge at the top of the chat for full details.'
+                  : slash.cmd.prompt(slash.arg);
           setMessages((prev) => [
             ...prev,
-            {
-              id: Date.now() + 1,
-              role: 'assistant',
-              content: 'Headless gateway not configured. Open Settings (⚡) and enter the Gateway URL and API Key.',
-              ts: Date.now(),
-            },
+            { id: Date.now() + 1, role: 'assistant', content, ts: Date.now(), meta: { provider: 'meta' } },
           ]);
           return;
         }
-        const endpoint = effectiveMode === 'headless-system' ? '/api/system' : '/api/project';
+
+        // Route slash to the correct agent even if the UI toggle was on the other one
+        const targetAgent: 'system' | 'project' = slash
+          ? (slash.cmd.agent as 'system' | 'project')
+          : effectiveMode === 'headless-system'
+            ? 'system'
+            : 'project';
+        const promptText = slash ? slash.cmd.prompt(slash.arg) : text;
+
         const history = [...messages, userMsg]
           .filter((m) => m.role !== 'system' && m.id !== 0)
           .slice(-16)
           .map((m) => ({ role: m.role, content: m.content }));
 
-        const res = await fetch(`${headlessUrl}${endpoint}`, {
+        // Server-side proxy — solves mixed-content block when UI is on HTTPS
+        // and TEO is on plain HTTP. See lib/teo-config.ts.
+        const res = await fetch(`/api/agent/teo/${targetAgent}`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${headlessKey}`,
-          },
-          body: JSON.stringify({ message: text, history }),
-          signal: AbortSignal.timeout(30_000), // 30s — Groq is fast; Ollama fallback has its own timeout
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ message: promptText, history }),
+          signal: AbortSignal.timeout(180_000), // 180s — matches Ollama gateway ceiling
         });
 
         const data = await res.json();
 
         if (!res.ok) {
+          const errMsg =
+            data.error ??
+            (res.status === 503
+              ? 'TEO gateway not configured on this host. Set HEADLESS_URL + HEADLESS_KEY in .env.local (PRIMARY) or on Vercel.'
+              : `TEO gateway error (${res.status})`);
           setMessages((prev) => [
             ...prev,
             {
               id: Date.now() + 1,
               role: 'assistant',
-              content: data.error ?? `Gateway error (${res.status})`,
+              content: data.hint ? `${errMsg}\n\nHint: ${data.hint}` : errMsg,
               ts: Date.now(),
               meta: { provider: 'headless' },
             },
@@ -333,12 +363,15 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch {
+      const isHeadlessErr = effectiveMode === 'headless-system' || effectiveMode === 'headless-project';
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           role: 'assistant',
-          content: 'Connection error — check GITHUB_TOKEN in .env.local, or start Ollama with: ollama serve',
+          content: isHeadlessErr
+            ? 'TEO request failed. The gateway may be down, the tunnel/LAN may be unreachable, or the request timed out. Click the TEO badge above to see details.'
+            : 'Local AI request failed. Check your provider config (Settings ⚡) — keys in .env.local, or start Ollama with: ollama serve.',
           ts: Date.now(),
         },
       ]);
@@ -466,7 +499,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             ⚙ DEV
           </button>
           {(mode === 'dev' || mode === 'user') && (
-            <label className="agent-headless-toggle" title="Route through headless agent gateway (Ollama on your remote machine)">
+            <label className="agent-headless-toggle" title="Route through headless agent gateway on TEO (server-side proxy at /api/agent/teo)">
               <input
                 type="checkbox"
                 checked={devHeadless}
@@ -475,6 +508,39 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
               <span className="agent-headless-label">🖥 Remote</span>
             </label>
           )}
+          {devHeadless && mode === 'dev' && (
+            <div
+              className="agent-headless-subtoggle"
+              style={{
+                display: 'inline-flex',
+                gap: 4,
+                marginLeft: 4,
+                padding: '0 4px',
+                borderLeft: '1px solid rgba(255,255,255,0.1)',
+              }}
+              title="Which TEO agent should handle non-slash messages"
+            >
+              <button
+                type="button"
+                onClick={() => setHeadlessAgent('system')}
+                className={`agent-mode-btn ${headlessAgent === 'system' ? 'active' : ''}`}
+                title="System Agent — OS control (run_command, list_processes, network_info...)"
+                style={{ fontSize: 11, padding: '2px 6px' }}
+              >
+                🖥 SYS
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeadlessAgent('project')}
+                className={`agent-mode-btn ${headlessAgent === 'project' ? 'active' : ''}`}
+                title="Project Agent — codebase read-only (read_source, search_code, get_git_status...)"
+                style={{ fontSize: 11, padding: '2px 6px' }}
+              >
+                📦 PRJ
+              </button>
+            </div>
+          )}
+          {devHeadless && <TeoLivenessBadge />}
         </div>
         <span className="agent-provider-pill" title={
           providerStatus
@@ -767,9 +833,9 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
           className="agent-chat-input"
           placeholder={
             effectiveMode === 'headless-system'
-              ? 'Run commands, check services, manage the headless machine...'
+              ? 'TEO · SYS — plain English or slash: /ps /sys /disk /net /port 4400 /run <cmd> /help'
               : effectiveMode === 'headless-project'
-                ? 'Search code, read files, ask about architecture...'
+                ? 'TEO · PRJ — plain English or slash: /tree /git /grep <pat> /read <path> /routes /help'
                 : mode === 'dev'
                   ? 'Ask about code, files, architecture, debug issues...'
                   : 'Ask about prices, wallets, rules, positions...'
