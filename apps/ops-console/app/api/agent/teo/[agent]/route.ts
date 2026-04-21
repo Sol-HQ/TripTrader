@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
-import { getTeoConfig } from '@/lib/teo-config';
+import { getTeoConfig, lanFromVercelHint } from '@/lib/teo-config';
 
 /**
  * POST /api/agent/teo/system   → proxies to TEO /api/system   (OS-level agent)
@@ -114,14 +114,18 @@ export async function POST(
     const latencyMs = Date.now() - t0;
     const msg = e instanceof Error ? e.message : 'unknown error';
     const isTimeout = msg.toLowerCase().includes('aborted') || msg.toLowerCase().includes('timeout');
+    const vercelHint = lanFromVercelHint(cfg.url);
     return NextResponse.json(
       {
         error: isTimeout
           ? `TEO ${agent} agent timed out (180s). If using Ollama on a slow CPU, consider warming the model (POST /api/warm on TEO) or switching the gateway to Groq.`
-          : `TEO unreachable: ${msg}`,
+          : vercelHint
+            ? `TEO unreachable from Vercel (LAN IP is not routable from the public internet).`
+            : `TEO unreachable: ${msg}`,
         agent,
         latencyMs,
         hint:
+          vercelHint ||
           'Check that the gateway is running on TEO (port 4400) and HEADLESS_URL is reachable from this host.',
       },
       { status: 502 },

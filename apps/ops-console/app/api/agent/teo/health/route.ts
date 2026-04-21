@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
-import { getTeoConfig } from '@/lib/teo-config';
+import { getTeoConfig, lanFromVercelHint } from '@/lib/teo-config';
 
 /**
  * GET /api/agent/teo/health
@@ -70,13 +70,17 @@ export async function GET(req: Request) {
   } catch (e) {
     const latencyMs = Date.now() - t0;
     const msg = e instanceof Error ? e.message : 'unknown error';
+    const vercelHint = lanFromVercelHint(cfg.url);
     return NextResponse.json(
       {
         ok: false,
         source: 'unreachable',
         latencyMs,
-        error: `TEO unreachable: ${msg}`,
+        error: vercelHint
+          ? 'TEO unreachable from Vercel (LAN IP is not routable)'
+          : `TEO unreachable: ${msg}`,
         hint:
+          vercelHint ||
           'Check that the gateway is running on TEO (port 4400), that HEADLESS_URL is reachable from this host, and that any tunnel/firewall is up.',
       },
       { status: 200 },

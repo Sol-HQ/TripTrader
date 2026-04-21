@@ -364,13 +364,16 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       setMessages((prev) => [...prev, assistantMsg]);
     } catch {
       const isHeadlessErr = effectiveMode === 'headless-system' || effectiveMode === 'headless-project';
+      const onVercel = typeof window !== 'undefined' && !/^(localhost|127\.|0\.0\.0\.0|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(window.location.hostname);
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           role: 'assistant',
           content: isHeadlessErr
-            ? 'TEO request failed. The gateway may be down, the tunnel/LAN may be unreachable, or the request timed out. Click the TEO badge above to see details.'
+            ? onVercel
+              ? 'TEO cannot be reached from this Vercel URL because HEADLESS_URL points to your home LAN (192.168.x.x), which is only reachable from your home network.\n\nFix: open the UI on PRIMARY instead — run `pnpm dev` in apps/ops-console, then use http://localhost:3100.\nLong-term: expose TEO through a Cloudflare Tunnel / Tailscale / ngrok and set HEADLESS_URL on Vercel to the tunnel URL.'
+              : 'TEO request failed. The gateway may be down, the tunnel/LAN may be unreachable, or the request timed out. Click the TEO badge above to see details.'
             : 'Local AI request failed. Check your provider config (Settings ⚡) — keys in .env.local, or start Ollama with: ollama serve.',
           ts: Date.now(),
         },
@@ -454,7 +457,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     }
   }, [providerOverride, providerKeys, providerModels]);
 
-  // Provider status pill
+  // Provider status pill (compact, for the header)
   const providerPill = (() => {
     if (effectiveMode.startsWith('headless')) {
       return headlessUrl ? `🖥 Headless (${effectiveMode === 'headless-system' ? 'SYS' : 'PRJ'})` : '🔴 No Gateway';
@@ -468,6 +471,44 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
     const status = providerStatus[def.statusKey];
     const model = status && typeof status === 'object' ? (status as { model?: string }).model : undefined;
     return `${def.icon} ${def.name.split(' ')[0]} · ${getModelLabel(ap, model)}`;
+  })();
+
+  // Full "Talking to" banner — always visible so the operator knows exactly
+  // which brain they're addressing (mode + target + provider + model). Persists
+  // in every state: USER, DEV (local), DEV+Remote+SYS, DEV+Remote+PRJ, USER+Remote.
+  const talkingTo = (() => {
+    const isHeadless = effectiveMode === 'headless-system' || effectiveMode === 'headless-project';
+    if (isHeadless) {
+      const agent = effectiveMode === 'headless-system' ? 'System Agent' : 'Project Agent';
+      const icon = effectiveMode === 'headless-system' ? '🖥' : '📦';
+      return {
+        icon,
+        title: `TEO · ${agent}`,
+        subtitle: 'Headless remote · via server-side proxy',
+      };
+    }
+    if (!providerStatus) {
+      return { icon: '⏳', title: mode === 'dev' ? 'KnighTrader DEV' : 'KnighTrader AI', subtitle: 'Checking provider…' };
+    }
+    const ap = providerStatus.activeProvider;
+    const def = PROVIDERS.find((p) => p.id === ap);
+    const status = providerStatus[ap as keyof ProviderStatus];
+    const model = status && typeof status === 'object' ? (status as { model?: string }).model : undefined;
+    const modelLabel = getModelLabel(ap, model);
+    if (ap === 'ollama') {
+      return {
+        icon: '🟢',
+        title: mode === 'dev' ? 'KnighTrader DEV · Ollama (local)' : 'KnighTrader AI · Ollama (local)',
+        subtitle: `Model: ${modelLabel}`,
+      };
+    }
+    return {
+      icon: def?.icon ?? '⚔',
+      title: mode === 'dev'
+        ? `KnighTrader DEV · ${def?.name ?? ap}`
+        : `KnighTrader AI · ${def?.name ?? ap}`,
+      subtitle: `Model: ${modelLabel}`,
+    };
   })();
 
   return (
@@ -556,6 +597,27 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         </button>
       </div>
 
+      {/* ── Talking-to banner — always visible, no ambiguity about which brain ── */}
+      <div
+        className="agent-talking-banner"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '6px 10px',
+          borderBottom: '1px solid rgba(255,255,255,0.06)',
+          background: 'rgba(255,255,255,0.02)',
+          fontSize: 11,
+          lineHeight: 1.4,
+        }}
+        title="This is the brain your next message goes to. Switch modes in the header to change it."
+      >
+        <span style={{ fontSize: 14 }}>{talkingTo.icon}</span>
+        <span style={{ opacity: 0.6 }}>Talking to:</span>
+        <strong style={{ fontSize: 12 }}>{talkingTo.title}</strong>
+        <span style={{ opacity: 0.55, marginLeft: 'auto' }}>{talkingTo.subtitle}</span>
+      </div>
+
       {/* ── DEV Mode PIN Gate ── */}
       {mode === 'dev' && !devUnlocked && (
         <div className="agent-pin-gate">
@@ -635,17 +697,44 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             const status = providerStatus?.[p.statusKey];
             const available = status && typeof status === 'object' ? (status as { available?: boolean }).available : false;
             const currentModel = status && typeof status === 'object' ? (status as { model?: string }).model : undefined;
+            const isActive = providerStatus?.activeProvider === p.id;
             return (
               <div key={p.id}>
-                <div className="agent-settings-provider-block">
+                <div
+                  className="agent-settings-provider-block"
+                  style={isActive ? { outline: '1px solid #10b981', borderRadius: 6 } : undefined}
+                >
                   <div className="agent-settings-provider-header">
                     <span className="agent-settings-provider-icon">{p.icon}</span>
-                    <span className="agent-settings-provider-name">{p.name}</span>
+                    <span className="agent-settings-provider-name">
+                      {p.name}
+                      {isActive && (
+                        <span
+                          style={{
+                            marginLeft: 6,
+                            fontSize: 10,
+                            padding: '1px 6px',
+                            borderRadius: 8,
+                            background: '#10b981',
+                            color: '#04120a',
+                            fontWeight: 700,
+                            letterSpacing: 0.3,
+                          }}
+                        >
+                          ✓ ACTIVE
+                        </span>
+                      )}
+                    </span>
                     <span className={`agent-settings-status ${available ? 'on' : ''}`}>
                       {available ? '● Connected' : '○ No key'}
                     </span>
                     <span className="agent-settings-tier">{p.tier}</span>
                   </div>
+                  {isActive && currentModel && (
+                    <div style={{ fontSize: 11, opacity: 0.7, padding: '2px 0 4px 26px' }}>
+                      Currently running: <strong>{getModelLabel(p.id, currentModel)}</strong>
+                    </div>
+                  )}
                   <div className="agent-settings-row">
                     <label className="agent-settings-label">{p.keyLabel}</label>
                     <input
@@ -666,7 +755,9 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
                       title={`Select ${p.name} model`}
                     >
                       {KNOWN_MODELS[p.id].map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
+                        <option key={m.id} value={m.id}>
+                          {m.id === currentModel ? '✓ ' : '    '}{m.label}
+                        </option>
                       ))}
                     </select>
                   </div>
