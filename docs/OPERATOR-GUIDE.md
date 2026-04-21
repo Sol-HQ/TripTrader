@@ -1,481 +1,372 @@
-# KnighTrader Operator Guide
+# KnighTrader — Operator Guide
 
-**Purpose.** This is the single document I.o. reads to understand *exactly* what the project has, where it lives, and how to control it — including when every AI assistant is offline.
-
-**Last updated:** 2026-04-20 (overnight session).
+**Who this is for.** I.o. (the operator, the repo owner, the only user).
+**What it is.** The single document you read to understand *exactly* what the project has, where everything lives, and how to control it — even when every AI assistant is offline.
+**Last rewritten:** 2026-04-21 (Session 6 — architecture v2, TEO-primary).
 
 ---
 
-## 1. The three machines at a glance
+## The shape of the thing
 
-| | **PRIMARY** | **TEO** (headless) | **Vercel** |
+**One sentence:** TEO runs the trader 24/7; everything else is a browser that looks at it.
+
+Details, diagrams, dataflow, port assignments, secret-location table → [`docs/ARCHITECTURE-V2.md`](ARCHITECTURE-V2.md). This guide is the operator's **how-to**; ARCHITECTURE-V2 is the **what-and-why**.
+
+---
+
+## 1. The two roles (not three machines any more)
+
+| Role | Where it runs | Has keys? | What it does |
 |---|---|---|---|
-| Physical | Your dev PC (where you run Cursor) | Ryzen 3 2200G, Win 11, no monitor | Cloud (serverless) |
-| Network | Local | `192.168.100.150` (LAN) | Public HTTPS |
-| Has wallet keys? | ✅ **Yes** (only place) | ❌ No — never | ❌ No (removed 2026-04-20) |
-| Runs UI (ops-console) | ✅ `pnpm dev` → :3100 | ❌ | ✅ auto-deploy from `main` |
-| Runs trading bot? | ✅ (on demand) | ❌ | ❌ (refused by signing-guard) |
-| Runs agent-gateway? | ❌ | ✅ :4400 | ❌ |
-| Runs Ollama? | ❌ | 🟡 Installed, currently dormant | ❌ |
-| Signs transactions? | ✅ Only machine that can | ❌ | ❌ (runtime 503) |
+| **Trader** | TEO (`192.168.100.150`) | ✅ Yes — the only place | ops-console :3100, agent-gateway :4400, signs all trades, never sleeps |
+| **Viewer** | This laptop (browser) · Phone (browser) · Vercel mirror | ❌ Never | Opens a browser pointed at TEO, clicks buttons, types into chat |
 
-**The only rule you need to remember:** PRIMARY has the keys. TEO has no keys. Vercel has no keys. That's the safety model.
+This laptop is for **dev work** (editing code in Cursor, pushing to GitHub) and for **viewing the trader** (browser tab open to TEO's URL). It holds no wallet keys; it does no signing.
 
 ---
 
-## 2. Where your wallet keys live (and how the code uses them)
+## 2. How to actually reach TEO — three layered paths
 
-### The file
+All three end up at the same place. Use whichever is convenient.
+
+### Path A — LAN (when home)
 ```
-F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack\apps\ops-console\.env.local
+http://192.168.100.150:3100      ← full UI
+http://192.168.100.150:3100/agent ← minimal chat-only UI (good on phone)
+http://192.168.100.150:4400/api/health ← gateway health probe
 ```
+Enter `SITE_PIN` when prompted. Fastest path, zero added layers, physical proximity only.
 
-This file is **gitignored** — it never gets committed, never leaves this machine. Verified by `.gitignore` and confirmed by `git check-ignore .env.local`.
-
-### The variables that matter
+### Path B — Tailscale (recommended for phone + laptop off-LAN)
+After Tailscale is installed (Rail 0.E):
 ```
-TRADING_WALLET_PRIVATE_KEY=<bs58 string>
-TRADING_WALLET_ADDRESS=<base58 public key>
-FUNDING_WALLET_PRIVATE_KEY=<bs58 string>
-FUNDING_WALLET_ADDRESS=<base58 public key>
-COLD_WALLET_ADDRESS=<optional base58 public key>
+http://<teo-tailscale-ip>:3100          ← e.g. http://100.64.12.45:3100
+http://<teo-tailscale-ip>:3100/agent
 ```
+Install client on laptop + phone; both join your tailnet; TEO gets a `100.x.x.x` address. Encrypted WireGuard mesh, no public exposure, low latency.
 
-`*_PRIVATE_KEY` is the secret. `*_ADDRESS` is the public wallet address (safe to share).
-
-### How the code loads them
-`apps/ops-console/lib/wallet-manager.ts:82` — `getTradingKeypair()`:
-
-```ts
-const pk = process.env.TRADING_WALLET_PRIVATE_KEY;
-const decoded = bs58.decode(pk.trim());
-_tradingKeypair = Keypair.fromSecretKey(decoded);
+### Path C — Cloudflare Tunnel (fallback / sharing)
+After `cloudflared` is set up on TEO (Rail 0.F):
 ```
+https://teo.<yourdomain>.com           ← full UI, HTTPS
+https://teo.<yourdomain>.com/agent     ← minimal chat
+```
+Public URL, protected by **Cloudflare Access** (email login) **plus** `SITE_PIN`. Use this when:
+- You want to load TEO on a browser without Tailscale installed
+- Tailscale is having a bad day
+- You want a nice shareable URL for a read-only glance
 
-Simple:
-1. Read bs58 string from env.
-2. Decode to 64 bytes.
-3. Construct `Keypair`.
-4. Cache in memory (singleton — decoded once per server process).
+### The rank order
+Most operator sessions will use **Tailscale on phone** and **Tailscale or LAN on laptop**. Cloudflare is insurance.
 
-The `Keypair` stays inside the Node.js server process. **It is never sent to the browser, never logged, never written to disk.** When signing happens, the private bytes go directly into `@solana/web3.js`'s `sign()` function and the signature comes out.
+---
 
-### The signing call path (the entire surface)
+## 3. Wallet keys — where they live, how they get there, how to verify
+
+### Where they live
+Exactly one place: **TEO's `.env.local`**, at
 
 ```
-Browser (WalletPanel.tsx or JupiterTerminal)
-  │   POST /api/trade/execute      (Jupiter swap)
-  │   POST /api/wallet/send        (SOL between your wallets)
-  │   POST /api/wallet/transfer    (SOL between your wallets, split)
-  ▼
-requireAuth()      ←  SITE_PIN check
-  │
-assertCanSign()    ←  refuses if process.env.VERCEL is set  (Rail 1 guard)
-  │
-getTradingKeypair() or getFundingKeypair()
-  │
-signTransactionOnly(tx)   ←   signs bytes, returns signed tx
-  │
-connection.sendRawTransaction(tx.serialize())
-  ▼
-Solana network
+C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack\apps\ops-console\.env.local
 ```
 
-**No other path signs.** The `services/trading-bot/src/execution/jupiter.ts` module is a stub today — it only logs "BLOCKED" or "PAPER" and does not sign.
+This file is `.gitignore`d (verified via `git check-ignore`). It never gets committed, never pushed, never leaves TEO's disk. Only readable by the Windows service account running ops-console (Rail 0.C will lock this down — today the gateway runs as `NT AUTHORITY\SYSTEM`, which is the hardest to compromise but also the most privileged; the operator can opt for a lower-privilege dedicated account instead).
 
-### Verification WITHOUT exposing the key
+### How they get there (the one-time migration — Rail 0.B)
 
-From PowerShell in `apps/ops-console/`:
-```powershell
-(Get-Content .env.local) | Where-Object { $_ -match '^(TRADING_WALLET|FUNDING_WALLET|COLD_WALLET)' -and $_ -notmatch '^\s*#' } | ForEach-Object { $p = $_ -split '=', 2; $name = $p[0].Trim(); $val = if ($p.Length -gt 1 -and $p[1].Trim() -ne '') { '<SET>' } else { '<EMPTY>' }; "$name = $val" }
+**You do not edit this file on TEO by hand.** The Wallet Setup UI panel is the only blessed path:
+
+1. On laptop or phone, open `http://<teo>/settings/wallet-setup` (PIN-gated).
+2. The panel shows which wallet slots are empty (TRADING, FUNDING) and offers a password-style input for the bs58 private key.
+3. Paste the key. Hit "Save & Restart Service." The key travels over HTTPS to TEO, gets written to `.env.local`, the ops-console service restarts, the panel closes.
+4. Repeat for FUNDING.
+5. The panel disappears from the UI thereafter — it only shows for empty slots. To rotate, open `/settings/wallet-rotate` (also PIN-gated).
+
+### How to verify the keys are set, **without revealing values**
+
+From AgentChat, type:
+
+```
+/run (Get-Content C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack\apps\ops-console\.env.local) | Where-Object { $_ -match "^(TRADING|FUNDING|COLD)_WALLET" -and $_ -notmatch "^\s*#" } | ForEach-Object { $p = $_ -split "=", 2; $name = $p[0].Trim(); $val = if ($p.Length -gt 1 -and $p[1].Trim() -ne "") { "<SET>" } else { "<EMPTY>" }; "$name = $val" }
 ```
 
-Prints `TRADING_WALLET_PRIVATE_KEY = <SET>` etc. without ever revealing the value.
-
-**Current state (verified 2026-04-20):**
-- `TRADING_WALLET_PRIVATE_KEY = <SET>` ✅
-- `TRADING_WALLET_ADDRESS = <SET>` ✅
-- `FUNDING_WALLET_PRIVATE_KEY = <SET>` ✅
-- `FUNDING_WALLET_ADDRESS = <SET>` ✅
-- `COLD_WALLET_ADDRESS = <EMPTY>` (optional, not required)
+You get lines like `TRADING_WALLET_PRIVATE_KEY = <SET>`. Never the value.
 
 ### Backup / disaster recovery
 
-**Your private key is 64 bytes.** If `.env.local` is lost, the wallet is permanently inaccessible — Solana has no recovery, no support line. Two options for durable backup:
+**Your private key is 64 bytes. Lose it → the wallet is gone forever.** Solana has no recovery. Back it up durably:
 
-1. Write the bs58 string on paper, store it in a sealed envelope somewhere physically secure.
-2. Use a hardware password manager (1Password, Bitwarden) with a Secure Note entry. Not a cloud manager for a key with this much authority.
+1. Paper — write the bs58 string down, seal it in an envelope, put it somewhere physically secure.
+2. Password manager with a Secure Note — 1Password or Bitwarden. Not iCloud Keychain, not browser autofill, not Google Drive.
+3. Optionally: burn to a hardware wallet and use that as the signer instead (future-roadmap; would require a signing-proxy refactor).
 
-**Do not** store the key in: iCloud, Dropbox, Google Drive, email, Slack, Discord, a screenshot, an AI conversation, a code comment, or any file inside the repo.
+**Never** put a wallet private key in: email, Slack, Discord, a screenshot, an AI conversation, a code comment, a commit, a chat log, a screenshare, a note-taking app that syncs.
 
 ---
 
-## 3. What physically runs on TEO right now
-
-**Verified live 2026-04-20:**
+## 4. The signing call path (the entire surface, front to back)
 
 ```
-GET http://192.168.100.150:4400/api/health
-  ↓
-{
-  "status": "ok",
-  "uptime": 67870s (18.8 hours),
-  "hostname": "TEO",
-  "provider": "groq",
-  "ollama": null,
-  "agents": {
-    "system":  { "model": "llama-3.3-70b-versatile" },
-    "project": { "model": "llama-3.3-70b-versatile" }
-  },
-  "timeoutMs": 90000
-}
+Browser on a viewer (laptop / phone)
+  │   clicks "Execute" on swap panel or rule fires
+  │
+  │   POST /api/trade/execute           (Jupiter swap)
+  │   POST /api/wallet/send             (SOL between internal wallets)
+  │   POST /api/wallet/transfer         (SOL between internal wallets, split)
+  ▼
+TEO ops-console (Next.js app)
+  │
+requireAuth()                           ← SITE_PIN check. Fail-closed in production.
+  │
+assertCanSign()                         ← refuses if process.env.VERCEL is set (Rail 1 guard).
+  │                                       On TEO, VERCEL is unset → pass.
+  │
+getTradingKeypair() / getFundingKeypair()
+  │                                       ← reads *_PRIVATE_KEY from TEO's .env.local,
+  │                                         decodes bs58, caches Keypair in memory.
+  │
+signTransactionOnly(tx)                 ← signs bytes, returns signed tx.
+  │
+connection.sendRawTransaction(tx.serialize())
+  │
+Solana network
+  │
+Response streams back
+  │
+Toast fires                             ← if level ≥ PUSH_MIN_LEVEL,
+  │                                        POST /api/alerts/push → Telegram → your phone.
 ```
 
-### Services on TEO
+**No other signing path exists.** The `services/trading-bot/src/execution/jupiter.ts` is a stub that only logs — it cannot sign. Rails 1 and 2+ will either finish that path (signing still via ops-console) or deprecate it entirely.
 
-| Service | Port | Status (as of check) | What it does |
+---
+
+## 5. What's physically running on TEO right now
+
+**As of 2026-04-21 inventory:**
+
+| Thing | Port | State | Process |
 |---|---|---|---|
-| `agent-gateway` (Express) | 4400 | ✅ up 18.8h | System + Project agents |
-| Ollama | 11434 | 🟡 not reachable | Local LLM, currently dormant |
-| Git clone of this repo | n/a | Unknown freshness | Source the gateway reads |
-| Windows services | n/a | Running | VS Code tunnel, Parsec, SSH (optional) |
+| `agent-gateway` (Express) | 4400 | ✅ running ~20h | Windows scheduled task auto-starts on boot |
+| ops-console (Next.js) | 3100 | ❌ not installed yet | Arrives in Rail 0.C |
+| Ollama (local LLM) | 11434 | 🟡 installed, dormant | Fallback only — Rail 0.D wires it in |
+| Mystery node.exe | 3100 | 🟡 listening, identity TBD | PID 4540 — resolved in Rail 0.B before ops-console service binds :3100 |
 
-**The gateway is currently using Groq cloud for inference.** That's fine — it works — but your stated goal is to run local Ollama for full independence. To switch:
+### What TEO has installed
 
-```powershell
-# On TEO (via Parsec, SSH, or RDP):
-ollama serve                    # starts the Ollama daemon
-ollama pull qwen2.5:7b          # if not already pulled
-# Then restart the gateway (it auto-detects Ollama on startup):
-#   Scheduled task "AgentGateway" → Restart, OR
-#   Start-ScheduledTask AgentGateway
-```
+- Windows 11 build 26200, 32 GB RAM, Ryzen (AMD)
+- Node.js v24.14.1
+- Git 2.53.0
+- Corepack 0.34.6 (will activate pnpm via `corepack prepare pnpm@latest --activate`)
+- PowerShell ExecutionPolicy = Restricted (fine — corepack produces a `.exe` shim that bypasses policy)
+- Repo checkout at `C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack` (node_modules already populated from a prior install)
+- Agent gateway `.env` containing `AGENT_GATEWAY_KEY`, `GROQ_API_KEY`
 
-After restart, the TEO health badge in the UI will show `provider: ollama`.
+### What TEO does NOT have (yet)
 
-### What files TEO reads
-
-TEO runs from a **local Git clone** of this repo. The path is `F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack` (per `docs/skills/06-headless-operations.md`). When the Project Agent reads source files, it reads from that clone — **not from your PRIMARY disk**. This is important: **code changes you make on PRIMARY are NOT visible to TEO until TEO does `git pull`**.
+- `.env.local` for ops-console (wallet keys) — arrives via Wallet Setup UI (Rail 0.B)
+- Windows service for ops-console (`knighttrader-ops`) — registered in Rail 0.C
+- Firewall rule for :3100 — added in Rail 0.C (LAN-only, not public)
+- Tailscale client — installed in Rail 0.E
+- Cloudflared tunnel — installed in Rail 0.F
+- Multi-provider AI failover (Anthropic / OpenAI) — added in Rail 0.D
 
 ---
 
-## 4. How work flows — the sync fan-out
-
-This is the mental model for every change you ship:
+## 6. The code-change / deploy loop (how a fix gets to TEO)
 
 ```
-   ┌──────────────┐
-   │   PRIMARY    │   ← you + Cursor work here
-   │ (this box)   │
-   └──────┬───────┘
-          │   git commit + git push
-          ▼
-   ┌──────────────┐
-   │    GitHub    │   ← the only shared source of truth
-   └──┬───┬───┬───┘
-      │   │   │
-      │   │   └────────►  TEO           (manual: ssh/rdp → `git pull` + restart gateway)
-      │   │
-      │   └────────────►  Vercel        (automatic: Vercel watches `main`, redeploys)
-      │
-      └────────────────►  Supabase      (manual/script: `supabase db push` — only if migrations changed)
-```
-
-### Rules of the fan-out
-
-- **GitHub is the hub.** If it's not in GitHub, it's not shared.
-- **Vercel auto-deploys on push to `main`.** Usually 2–4 min per deploy.
-- **TEO does NOT auto-sync.** You have to SSH/Parsec in and `git pull`. See §6 for the command.
-- **Supabase migrations don't auto-apply.** You run a script when you've added a new `.sql` file in `supabase/migrations/`.
-- **`.env.local` values never travel anywhere.** They're per-machine. PRIMARY has its own, TEO has its own, Vercel has its own.
-
-### Typical change cycle
-
-```
-1. Edit code on PRIMARY (Cursor)
-2. tsc --noEmit (typecheck clean)
-3. git add -p   +   git commit
-4. git push origin main
-5. (Vercel auto-deploys — check deployment status if needed)
-6. If TEO needs the change:
-     ssh TEO  (or Parsec/RDP)
-     cd F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack
+1. Open Cursor on laptop.
+2. Edit code in F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack\
+3. pnpm --filter ops-console exec tsc --noEmit        ← typecheck clean
+4. git add -p  +  git commit
+5. git push origin main
+6. Deployment triggers (one or more of):
+     (a) Manual: operator types  /deploy  in AgentChat (on the live UI)
+     (b) Auto:   GitHub webhook → TEO's /api/deploy receives POST
+     (c) Timer:  Master Clock 20-min jittered timer catches anything missed
+7. TEO executes:
      git pull
-     pnpm install   (only if deps changed)
-     Restart-ScheduledTask AgentGateway   (or restart manually)
-7. If Supabase needs the change:
-     pnpm supabase db push
+     pnpm install (if pnpm-lock.yaml changed)
+     pnpm --filter ops-console build
+     nssm restart knighttrader-ops
+8. Health check at /api/health — if 200, push notification to operator.
+9. Vercel mirror also auto-deploys in parallel (read-only view stays current).
 ```
 
-TEO does not need every change. It only needs updates when:
-- You edited `services/agent-gateway/*` (the gateway itself).
-- You edited something you want the Project Agent to see (if you want it reading the newest code).
+No ssh. No manual pull. No manual restart.
 
-Vercel does not need TEO changes. Vercel does not need trading-bot changes (the bot never runs there). Vercel only needs ops-console changes, and they arrive automatically.
+### Typical hygiene
+- Tag a restore point before risky work: `git tag -a v<N>-<label>; git push origin v<N>-<label>`
+- Verify wallet backup is current if you rotated a key
+- Watch for the Telegram "Deploy complete" message after every push; silence means something failed
 
 ---
 
-## 5. Five independent ways to interact with TEO
+## 7. Five independent ways to interact with TEO
 
 Ranked from "normal daily use" to "when everything else is broken."
 
-### (a) The UI — liveness badge + slash commands
-Open ops-console → ⚙ DEV → enter PIN → tick 🖥 Remote. The TEO badge shows health; the chat accepts slash commands. Full reference: `docs/TEO-COMMAND-MAP.md`.
+### (a) The live UI — `/` or `/agent`
+Normal mode. Open browser (laptop or phone), go to Tailscale/Cloudflare URL, enter PIN, drive the dashboard or the chat-only surface.
 
-**Requires:** PRIMARY, browser, SITE_PIN, DEV_PIN, network to TEO.
-
-### (b) Server-side proxy — `curl` the ops-console
-If the UI feels broken but you trust the server-side, hit the proxy directly:
-```powershell
-curl http://localhost:3100/api/agent/teo/health `
-  -H "Authorization: Bearer $env:NEXT_PUBLIC_SITE_PIN"
+### (b) Slash commands in the chat
+Inside AgentChat, type `/help` for the full list. Examples:
 ```
-**Requires:** PRIMARY, `pnpm dev` running, TEO reachable.
+/health        → gateway health summary
+/ps            → running processes
+/sys           → OS, RAM, CPU
+/ls C:\        → directory listing
+/git status    → repo status on TEO
+/deploy        → run the full deploy sequence
+/service status knighttrader-ops
+/run <any powershell>
+```
+Full reference: [`docs/TEO-COMMAND-MAP.md`](TEO-COMMAND-MAP.md).
 
-### (c) Direct to TEO — `curl` the gateway, bypass ops-console
-If the ops-console is broken, skip it entirely. You can talk to TEO directly:
+### (c) Direct HTTP to TEO's gateway (when UI is down)
 ```powershell
-# Health (no auth needed)
-curl http://192.168.100.150:4400/api/health
-
-# System agent — OS command
-$key = "<your AGENT_GATEWAY_KEY value>"
-curl -X POST http://192.168.100.150:4400/api/system `
+curl http://<teo>/api/health                       # gateway (4400) or ops-console (3100), depending
+$key = "<AGENT_GATEWAY_KEY value>"
+curl -X POST http://<teo>:4400/api/system `
   -H "Authorization: Bearer $key" `
   -H "Content-Type: application/json" `
-  -d '{"message":"Use system_info tool"}'
-
-# Project agent — codebase read
-curl -X POST http://192.168.100.150:4400/api/project `
-  -H "Authorization: Bearer $key" `
-  -H "Content-Type: application/json" `
-  -d '{"message":"Use get_git_status"}'
+  -d '{"message":"use system_info tool"}'
 ```
-**Requires:** PRIMARY or any LAN device, `AGENT_GATEWAY_KEY` value (it's also in your `.env.local` as `NEXT_PUBLIC_HEADLESS_KEY`).
+Works from laptop, phone (Termux), any curl-capable tool.
 
-This is your AI-mediated lifeline. No Cursor, no Copilot needed.
+### (d) Remote Desktop (Parsec / RDP / AnyDesk)
+If the software layer is confused and you want a desktop session on TEO, Parsec (already installed) gives you the full GUI. This is the "I broke something, let me look at it with my eyes" path.
 
-### (d) Remote desktop — Parsec
-You configured Parsec on TEO. Open Parsec on PRIMARY → connect to TEO. You now have the full TEO desktop. This is a complete bypass of the gateway — if the gateway is down, this still works.
-
-**Requires:** Parsec installed both sides, TEO is powered on, LAN reachable.
-
-### (e) SSH — raw shell
-Per `docs/architecture/cross-machine.md:185`:
+### (e) SSH / raw shell
+If everything above fails:
 ```powershell
-ssh headless-ktr  # (if the SSH host alias was configured)
-# or
 ssh <user>@192.168.100.150
 ```
-Pure text. Works when everything else is broken. Use for:
-- `git pull` on TEO
-- Restarting the gateway: `Restart-ScheduledTask AgentGateway`
-- Starting Ollama: `ollama serve`
-- Tailing logs: `Get-Content -Tail 50 -Wait <logfile>`
-
-**Requires:** SSH enabled on TEO, credentials, LAN.
+Pure shell. Use for `git reset`, `nssm stop`, manual service repair. Requires SSH enabled on TEO (verify during Rail 0.C).
 
 ---
 
-## 6. The "I'm stranded" playbook
+## 8. The "I'm stranded" playbook
 
-This is what to do when AI tools are down and you still need to move forward.
-
-### Scenario A — Cursor is down, Copilot is down, you have the repo locally
-**You can still ship changes.** You don't actually need an AI to edit code — you just need a text editor. The repo has:
-
-- `docs/OPERATOR-GUIDE.md` (this file) — map of the territory
-- `docs/TEO-COMMAND-MAP.md` — how to talk to TEO's LLM (which is separate from Cursor/Copilot)
-- `CURSOR-MANTRA.md` — the architectural mental model
-- `LEARNING-NOTES.md` — your own deep notes
-- `docs/SECURITY-FINDINGS-2026-04-20.md` — your prioritized TODO list
-
-Edit in Notepad++/VS Code (without Copilot), run `pnpm dev`, commit, push.
+### Scenario A — AI tools (Cursor / Copilot) are down, repo is local
+You don't actually need AI to edit code. You need a text editor.
+- Open the repo on the laptop in Notepad++ / VS Code (without Copilot) / `nano`.
+- Every doc you need is here: `docs/ARCHITECTURE-V2.md`, `docs/OPERATOR-GUIDE.md`, `CURSOR-MANTRA.md`, `LEARNING-NOTES.md`, `docs/SECURITY-FINDINGS-2026-04-20.md`.
+- Edit, `git commit`, `git push`. TEO pulls via webhook or timer.
 
 ### Scenario B — AI tools AND GitHub are down
-You still have:
-- The full local repo on PRIMARY.
-- The full local repo on TEO (you should verify: `ssh TEO` → `git status`).
-- Working `pnpm dev`, working wallet signing from PRIMARY, working TEO gateway (local LLM if Ollama is running).
+- Laptop has the full repo (editable).
+- TEO has the full repo (running).
+- Work locally; `git commit` but hold off on push until GitHub returns.
+- Trading continues on TEO's last-pulled commit.
 
-Wait for GitHub to come back. Meanwhile work locally, `git commit` but don't push.
+### Scenario C — LAN is down, you're remote, Tailscale works
+- Tailscale is on TEO + laptop + phone → you still reach TEO over WireGuard.
+- If Tailscale is also down → use Cloudflare Tunnel URL.
+- If CF Tunnel is also down → TEO is on its own until one of them recovers. Trades continue (deterministic hot path).
 
-### Scenario C — LAN is down, only PRIMARY works
-- PRIMARY alone runs the UI, the trading bot, and signing. That's everything operational.
-- TEO goes offline for advisory queries, but nothing in the hot path depends on TEO.
-- Verify nothing critical is broken:
-  ```powershell
-  cd apps\ops-console; pnpm dev
-  # then in browser: http://localhost:3100, do a devnet swap
-  ```
+### Scenario D — TEO is down
+- **Trading stops.** This is the one scenario where signing cannot recover by promoting another machine (keys aren't elsewhere).
+- Vercel mirror still shows historical data and the UI, with the "READ-ONLY MIRROR" banner and disabled signing.
+- Recovery: walk into the house, power TEO on, wait for agent-gateway + ops-console services to auto-start, confirm health via `curl`.
 
-### Scenario D — Full power failure, you're restoring from scratch
-1. New machine → install Node 22, pnpm 10, Git.
-2. `git clone` the repo.
-3. Copy `.env.local` from your paper/password-manager backup.
-4. `pnpm install`.
-5. `cd apps/ops-console && pnpm dev`.
-6. If your wallet seed was backed up, you're back in business. If not — wallet is gone forever.
+### Scenario E — Full power failure, restoring from scratch
+1. New (or same) TEO box → install Node 22+, Git, Corepack.
+2. `git clone https://github.com/Sol-HQ/TripTrader.git C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack`
+3. Run `scripts/teo-bootstrap.ps1` (Rail 0.C deliverable).
+4. Open Wallet Setup UI from laptop → paste keys from paper/password-manager backup.
+5. Confirm health: `http://<teo>:3100/api/health` returns 200.
+6. If the wallet backup was lost — **the wallet is permanently inaccessible**. No recovery.
 
-### Scenario E — Someone else is sitting at your PC
-`SitePinGate` requires the PIN to see the UI. That's a speed-bump, not a security wall. A motivated attacker at your keyboard can read `.env.local` directly (it's a plaintext file). **Physical security of PRIMARY is the actual security control.** Lock the machine when you walk away. Full-disk encryption (BitLocker) protects the .env.local at rest.
+### Scenario F — Someone else is sitting at your PC
+The laptop has no wallet keys. They can't sign anything. They can push code to GitHub (which TEO will pull), so the actual threat is **"can they push malicious code that TEO deploys?"**. Mitigations:
+- Require GitHub 2FA on the `Sol-HQ/TripTrader` repo (already enabled).
+- Cloudflare Access on the TEO URL (requires email login — a stolen laptop doesn't have your email).
+- Future (Rail 0.G): signed commits + TEO refuses unsigned commits.
 
 ---
 
-## 7. Daily smoke test (5 min)
+## 9. Daily smoke test (2 minutes)
 
-Run this any time you want to prove the whole stack works:
+Any time you want to prove the whole stack works:
 
 ```
-1. TEO alive?
+1. TEO agent-gateway alive?
    curl http://192.168.100.150:4400/api/health
    → status=ok, uptime > 0
 
-2. Repo alive?
-   git status     (expect clean or known edits)
-   git log -1     (expect your last known commit)
+2. TEO ops-console alive? (post-Rail 0.C)
+   curl http://192.168.100.150:3100/api/health
+   → 200
 
-3. UI alive on PRIMARY?
-   cd apps\ops-console; pnpm dev
-   → opens :3100
+3. Can you sign in?
+   Open http://<teo>:3100, enter SITE_PIN
 
-4. Can you sign in?
-   Visit http://localhost:3100, enter SITE_PIN
+4. Manual devnet swap works?
+   Upper panel → small devnet swap → signed + submitted
 
-5. Manual swap on devnet?
-   Upper panel → small devnet swap → completes
+5. TEO chat responds?
+   Type "/health" in AgentChat → gateway reports back
 
-6. TEO reachable through the UI?
-   DEV + PIN → Remote → green badge
+6. Alerts flow works?
+   Settings → "Send test alert" → phone buzzes (Telegram)
 
-7. TEO responds to a slash?
-   /tree  → returns file tree
-   /sys   (after flipping to SYS) → hostname/CPU/RAM
-
-8. Rail 1 guard is live?
-   (Proof-of-life, not required daily): deploy a Vercel preview,
-   hit /api/trade/execute → should return 503 from Vercel.
+7. Master Clock drift green?
+   Bottom-right clock pill → ET / UTC / SOL lanes all green
 ```
 
-If all pass: the stack is healthy end-to-end.
+If all seven pass, the stack is healthy end-to-end.
 
 ---
 
-## 8. What to do *before* I go to sleep / shut down
+## 10. Going to sleep — shutdown hygiene
 
-Minimum hygiene for leaving the project for a while:
-
-1. `git status` — nothing uncommitted that matters.
-2. `git push` — everything to `main`.
-3. Tag a restore point if you're about to start risky work:
+1. `git status` on laptop — anything uncommitted that matters?
+2. `git push` everything to `main`.
+3. Tag a restore point if you did risky work today:
    ```powershell
-   git tag -a v<N>-<description> -m "Clean state before <thing>"
-   git push origin v<N>-<description>
+   git tag -a v<N>-<label> -m "Clean state before <next work>"
+   git push origin v<N>-<label>
    ```
-4. Verify your wallet backup is current if you rotated keys.
-5. (Optional) Stop `pnpm dev` — not strictly required, but closes the wallet keypair singleton.
+4. Verify wallet backup is current (paper / password manager).
+5. Leave TEO running. That's its whole job.
+6. Close the laptop.
 
 ---
 
-## 9. What to do *first thing* when I come back
+## 11. First thing when you come back
 
-1. `git pull` on PRIMARY — catch up on anything you pushed elsewhere.
-2. Read `HANDOFF.md` — the current state.
-3. Read the last entry of `CURSOR-AGENT.md` or `BUILD-HISTORY.md` — what was the last session?
-4. Read the last entry of `LEARNING-NOTES.md` — what did you learn last time?
-5. Check TEO: `curl http://192.168.100.150:4400/api/health` — still alive?
-6. `pnpm dev`, check the UI, make sure TEO badge is green.
+1. `git pull` on laptop (catch up with anything you pushed from elsewhere).
+2. Read **`HANDOFF.md`** top section — current state.
+3. Skim the latest entry in **`CURSOR-AGENT.md`** — what did Cursor do last?
+4. Skim the latest entry in **`LEARNING-NOTES.md`** — what did you / we learn last?
+5. Smoke test (§9 above).
+6. If anything is red → check `docs/SECURITY-FINDINGS-2026-04-20.md` and **don't trade** until you understand what's wrong.
 
 ---
 
-## 10. The five files I keep open in my head
+## 12. The files to keep open in your head
 
 | File | Role | When to read |
 |---|---|---|
-| `HANDOFF.md` | Current state, what just shipped, what's next | Start of every session |
-| `CURSOR-AGENT.md` | Cursor agent's session log (append-only) | When I want to know what Cursor did |
-| `LEARNING-NOTES.md` | My own conceptual notebook | When I want to understand *why*, not just *what* |
-| `docs/TEO-COMMAND-MAP.md` | Every way to talk to TEO | When I want to talk to TEO |
-| `this file` | Orientation | When I feel lost |
+| `docs/ARCHITECTURE-V2.md` | Canonical topology | First time, or when the architecture changes |
+| `HANDOFF.md` | Current state + session log | Start of every session |
+| `CURSOR-AGENT.md` | Cursor's session log (append-only) | When you want to know what Cursor did |
+| `LEARNING-NOTES.md` | Your conceptual notebook | When you want the *why*, not the *what* |
+| `docs/TEO-COMMAND-MAP.md` | How to talk to TEO | Every time you need a slash command |
+| `docs/CONFIG-MAP.md` | Auto-generated env-var map | When you're unsure where a var is used |
+| `docs/SECURITY-FINDINGS-2026-04-20.md` | Prioritized TODO (security + hardening) | Monthly review, or after a near-miss |
+| `this file` | Orientation | When you feel lost |
 
 ---
 
-## Appendix — exact env-var reference
+## 13. How this guide stays true
 
-These are the variables each machine reads. Set them in the machine's `.env.local` (PRIMARY), `.env` (TEO), or Vercel dashboard (Vercel).
+Written 2026-04-21, Session 6, by Claude Opus 4.7 (via Cursor) on behalf of I.o.
 
-### PRIMARY `.env.local` (secret, git-ignored)
-```
-# Wallet (PRIMARY ONLY — never Vercel, never TEO)
-TRADING_WALLET_PRIVATE_KEY=<bs58>
-TRADING_WALLET_ADDRESS=<pubkey>
-FUNDING_WALLET_PRIVATE_KEY=<bs58>
-FUNDING_WALLET_ADDRESS=<pubkey>
-COLD_WALLET_ADDRESS=<pubkey, optional>
-
-# Access control
-SITE_PIN=<4-digit>                      ← server-side API auth token
-NEXT_PUBLIC_SITE_PIN=<4-digit>          ← client-side UI screen-lock (same value as SITE_PIN)
-NEXT_PUBLIC_DEV_PIN=<4-digit>           ← dev-mode unlock
-
-# Network
-NEXT_PUBLIC_NETWORK_MODE=devnet|mainnet
-
-# Solana RPC
-HELIUS_DEVNET_RPC_URL=
-HELIUS_MAINNET_RPC_URL=
-NEXT_PUBLIC_HELIUS_DEVNET_RPC_URL=
-NEXT_PUBLIC_HELIUS_MAINNET_RPC_URL=
-HELIUS_API_KEY=
-HELIUS_SENDER_URL=
-
-# Supabase
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_KEY=
-
-# AI providers (local agent chat)
-GROQ_API_KEY=
-GITHUB_TOKEN=
-ANTHROPIC_API_KEY=
-OPENAI_API_KEY=
-# ...whichever you use
-
-# TEO gateway (server-side preferred, legacy public fallback)
-HEADLESS_URL=http://192.168.100.150:4400
-HEADLESS_KEY=<AGENT_GATEWAY_KEY from TEO>
-NEXT_PUBLIC_HEADLESS_URL=http://192.168.100.150:4400    ← legacy, both work
-NEXT_PUBLIC_HEADLESS_KEY=<same as HEADLESS_KEY>         ← legacy
-```
-
-### TEO `.env` (on TEO's filesystem, not on PRIMARY)
-```
-AGENT_GATEWAY_KEY=<the key, same as HEADLESS_KEY on PRIMARY>
-AGENT_GATEWAY_PORT=4400
-GROQ_API_KEY=<optional; used when Ollama is down>
-INFERENCE_PROVIDER=<blank for auto-detect, 'ollama' to force, 'groq' to force>
-SYSTEM_MODEL=qwen2.5:7b          # if using Ollama
-PROJECT_MODEL=qwen2.5:7b
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-CORS_ORIGIN=*
-PROJECT_ROOT=F:\SOLANA2026\TRADINGASSIST\Asolana-trading-agent-stack\solana-trading-agent-stack
-```
-
-### Vercel (no private keys as of 2026-04-20)
-```
-SITE_PIN=<same as PRIMARY>
-NEXT_PUBLIC_SITE_PIN=<same as PRIMARY>
-NEXT_PUBLIC_DEV_PIN=<same>
-NEXT_PUBLIC_SUPABASE_URL=<same>
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<same>
-SUPABASE_SERVICE_KEY=<same>
-HELIUS_* (public RPC URLs are fine)
-TRADING_WALLET_ADDRESS=<pubkey, safe>
-FUNDING_WALLET_ADDRESS=<pubkey, safe>
-# NO *_PRIVATE_KEY                    ← removed 2026-04-20
-# HEADLESS_URL + HEADLESS_KEY         ← set these if you want Vercel to reach TEO (requires a tunnel; LAN IP won't work)
-```
+When architecture changes at the machine-topology level, update `docs/ARCHITECTURE-V2.md` first, then this guide. Append dated change blocks; don't silently rewrite.
 
 ---
 
-*Owner: I.o. · Author: Claude Opus 4.7 (Cursor) on behalf of I.o. · Append changes as new sections with a date.*
+*Owner: I.o. · Last canonical review: 2026-04-21 (architecture v2 flip).*

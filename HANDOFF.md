@@ -1,7 +1,7 @@
-# HANDOFF — Cross-Machine Agent Sync
+# HANDOFF — Current State + Session Log
 
-> **This file lives in the repo.** `git pull` on either machine to stay synced.
-> Any Copilot agent on any machine can read this to know exactly what's going on.
+> **This file is the single source of truth for "what's happening right now."**
+> `git pull` to stay synced. Any agent (Cursor, Copilot, future) reads this first.
 
 ---
 
@@ -9,17 +9,70 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `db2d80f` (tag `v1-frozen-2026-04-20` still points at `384cbc9`) |
-| **Date** | 2026-04-21 (Session 5 — Rails 3/4/5/6) |
+| **Last commit** | `bd31fd4` (main pushed) · tags: `v1-frozen-2026-04-20` → `384cbc9`, `v2` → `bd31fd4` |
+| **Date** | 2026-04-21 (Session 6 — Architecture flip to TEO-primary) |
 | **Branch** | `main` |
-| **Build** | TS clean (apps/ops-console `tsc --noEmit` = exit 0); smoke tests green |
-| **Pushed** | Pending operator greenlight — Rails 3/4/5/6 uncommitted |
+| **Build** | TS clean (apps/ops-console `tsc --noEmit` = exit 0) |
+| **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |
+| **Migration status** | Phase 0.A in progress — docs rewritten, no code or infra changes yet |
 | **Cursor active** | Yes — Opus 4.7, second co-architect |
 | **VS Code/Copilot active** | Dormant (account throttled — see SESSION history) |
 
-## Start Here — The Operator Guide
+## Start Here — Read in this order
 
-If you've been away for more than a day, start by reading **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — it's the single self-contained explainer for the three-machine architecture, where keys live, what runs on TEO, how work syncs out to GitHub / Vercel / TEO / Supabase, and five independent ways to reach TEO when any single tool is down.
+If you've been away more than a day, read these three, in this order, before anything else:
+
+1. **[`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md)** — canonical architecture. Where keys live, what machine does what, how git/deploys move, what breaks if X dies.
+2. **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — how the operator (I.o.) actually drives the stack day-to-day: where to click, how to recover, what to ignore.
+3. **This file, below** — what just shipped and what's pending.
+
+For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
+
+## What Just Shipped — 2026-04-21 Session 6 (Cursor / Opus 4.7) — Architecture flip · Rail 0.A
+
+**Operator correction of a fundamental misunderstanding.** For every prior session,
+Cursor (and Copilot before it) operated under the mental model *"PRIMARY holds the
+keys, TEO is an AI helper, Vercel is the deploy target."* The operator clarified
+the real intent: **TEO is the 24/7 trader that holds the keys and runs the UI.
+This laptop is a dev workstation and a browser-based thin client, just like the
+phone. Vercel is a read-only mirror.** Entire architecture inverted.
+
+This session was doc-only. No code changes, no infra changes. The purpose was to
+capture the corrected architecture before any migration work touches TEO.
+
+### New / rewritten docs
+- **[`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md)** — **NEW, authoritative.** Canonical topology (TEO as trader; laptop+phone+Vercel as viewers), port assignments, secret-location table, trade dataflow sequence, dev/deploy flow, kill-switch matrix, failure-mode analysis, migration phases. Supersedes every prior architecture doc.
+- **[`HANDOFF.md`](HANDOFF.md)** (this file) — header flipped; v2 architecture linked; Session 6 added.
+- **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — full rewrite. All "keys on PRIMARY" text replaced; three-machine table becomes two-role table (Trader=TEO vs Viewer=browser); wallet-key section rewritten for UI-driven setup (Phase 0.B); TEO bootstrap section added; Tailscale + Cloudflare + `/agent` access paths documented.
+- **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** — identity block rewritten to v2.
+- **[`CURSOR-AGENT.md`](CURSOR-AGENT.md)** — Session 6 entry appended. Lessons: the misunderstanding itself; Groq TPD rate-limit found during TEO inventory; TEO port 3100 already has a listener (PID 4540) that needs identification in 0.B.
+- **[`docs/SECURITY-FINDINGS-2026-04-20.md`](docs/SECURITY-FINDINGS-2026-04-20.md)** — Section A1 (wallet keys in Vercel) marked RESOLVED by architecture change, with a new Section B documenting v2-specific findings (TEO filesystem exposure, Groq single-provider rate-limit, Cloudflare Tunnel hardening, nssm service account selection, PowerShell ExecutionPolicy Restricted on TEO).
+- **[`apps/ops-console/.env.example`](apps/ops-console/.env.example)** — comments updated: wallet keys labeled **TEO-ONLY**; laptop section added with the minimal vars for dev; Vercel section marked "no wallet vars, ever".
+
+### TEO deep inventory captured (read-only, via agent-gateway slash commands)
+- Node v24.14.1 ✅
+- Git 2.53.0 ✅
+- pnpm blocked by PowerShell ExecutionPolicy=Restricted → Rail 0.C will install via `corepack prepare pnpm@latest --activate` (creates .exe shim, bypasses policy cleanly)
+- Repo checkout on TEO: `C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack` (note: no `Asolana-…` prefix — cleaner than PRIMARY's path)
+- `node_modules` already installed once
+- **No `.env.local` on TEO** — wallet keys have never been there (correct pre-migration state)
+- Port 3100 LISTENING with unknown `node.exe` PID 4540 — to be identified + stopped in Phase 0.B before the ops-console service binds 3100
+- Port 4400 agent-gateway responds externally; Windows firewall inbound allows 4400 but not 3100 (`Get-NetTCPConnection -LocalPort 4400` returned nothing under service account — permissions quirk, not a functional issue; external `curl` proves it's reachable)
+- No existing Windows service for ops-console — clean slate for `nssm install knighttrader-ops`
+- **Groq free tier exhausted mid-inventory** (99,911 of 100,000 tokens/day used) — captured as a blocking finding; Rail 0.D must land multi-provider failover (Groq → Anthropic → OpenAI → Ollama) before TEO can be called production-grade
+
+### Pending — Rail 0 phases B through G (code/infra work)
+- **0.B** — Wallet Setup UI panel (ops-console `/settings/wallet-setup`, PIN-gated, rate-limited, writes `.env.local` on TEO, triggers service restart)
+- **0.C** — `scripts/teo-bootstrap.ps1` + `nssm` service registration + firewall rule for :3100 (LAN-only)
+- **0.D** — `/deploy` slash command + `/api/deploy` webhook + Master Clock 20-min timer + multi-provider AI failover in `services/agent-gateway/`
+- **0.E** — Tailscale install on TEO (via slash `/run`) + operator installs on laptop & phone
+- **0.F** — Cloudflare Tunnel `cloudflared` on TEO + Cloudflare Access policy
+- **0.G** — `/agent` minimal chat route on ops-console + Vercel read-only banner + signing-guard audit log
+
+### Rails 7+ unchanged but wait for Rail 0 migration
+- Blockhash HUD · Alerts setup panel · Mode consolidation · Chat model picker cleanup · Clock Timer+Alarms · 12-slot token grid · Sequencer confirm pattern · Dual-Jupiter staggered polling. All queued, all land cleanly on top of v2.
+
+---
 
 ## What Just Shipped — 2026-04-21 Session 5 (Cursor / Opus 4.7) — Rails 3/4/5/6
 
@@ -133,119 +186,99 @@ Greenlight Cursor agent to commit both sessions (two clean commits: Rail 1 / TEO
 
 | What | Where |
 |------|-------|
+| **Canonical architecture (read first)** | `docs/ARCHITECTURE-V2.md` |
+| **Operator day-to-day guide** | `docs/OPERATOR-GUIDE.md` |
+| **Security audit + findings** | `docs/SECURITY-FINDINGS-2026-04-20.md` |
+| **Env variable map (auto-generated)** | `docs/CONFIG-MAP.md` (regenerate: `pnpm config-map`) |
 | Agent Gateway server | `services/agent-gateway/src/index.ts` |
 | System Agent (OS tools) | `services/agent-gateway/src/agents/system-agent.ts` |
 | Project Agent (code tools) | `services/agent-gateway/src/agents/project-agent.ts` |
 | Chat API (all providers) | `apps/ops-console/app/api/agent/chat/route.ts` |
 | Chat UI + provider settings | `apps/ops-console/components/AgentChat.tsx` |
 | PIN gate component | `apps/ops-console/components/SitePinGate.tsx` |
-| Architecture diagrams | `docs/architecture/agent-wiring.md` |
-| Wallet transfer lockdown | `apps/ops-console/app/api/wallet/transfer/route.ts` |
-| Rule engine (send locked) | `apps/ops-console/lib/ruleEvaluator.ts` |
-| Stack overview | `docs/STACK-DEPENDENCIES.md` |
-| Cross-machine arch | `docs/architecture/cross-machine.md` |
-| Deployment topology | `docs/architecture/deployment-architecture.md` |
+| TEO proxy routes | `apps/ops-console/app/api/agent/teo/` |
+| TEO config resolver | `apps/ops-console/lib/teo-config.ts` |
+| Slash commands | `apps/ops-console/lib/slash-commands.ts` + `docs/TEO-COMMAND-MAP.md` |
+| Master Clock | `apps/ops-console/lib/master-clock/` + `components/MasterClock.tsx` |
+| Wallet manager (keypair singleton) | `apps/ops-console/lib/wallet-manager.ts` |
+| Signing guard (refuses on Vercel) | `apps/ops-console/lib/signing-guard.ts` |
+| Auth gate (requireAuth) | `apps/ops-console/lib/api-auth.ts` |
+| Trade signing routes | `apps/ops-console/app/api/{trade/execute, wallet/send, wallet/transfer}` |
+| Rule engine | `apps/ops-console/lib/ruleEvaluator.ts` |
+| Alerts setup (Telegram push) | `docs/ALERTS-SETUP.md` |
 
-## Required Env Vars (.env.local)
+## Required Env Vars
 
-```
-# Solana
-HELIUS_API_KEY=
-HELIUS_RPC_URL=
-
-# Supabase
-NEXT_PUBLIC_SUPABASE_URL=
-SUPABASE_SERVICE_KEY=
-
-# LLM Providers (add as needed)
-OPENAI_API_KEY=
-GROQ_API_KEY=
-XAI_API_KEY=
-PERPLEXITY_API_KEY=
-ANTHROPIC_API_KEY=
-
-# Agent Gateway
-AGENT_GATEWAY_KEY=
-AGENT_GATEWAY_URL=http://<headless-ip>:4400
-
-# Security
-SITE_PIN=
-NEXT_PUBLIC_DEV_PIN=
-
-# Ollama (headless machine)
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-SYSTEM_MODEL=qwen2.5:7b
-PROJECT_MODEL=qwen2.5:7b
-
-# Headless Gateway — preferred server-side pair (not client-bundled)
-HEADLESS_URL=http://192.168.100.150:4400
-HEADLESS_KEY=
-
-# Headless Gateway — legacy client-bundled pair (still works, but leaks to browser)
-NEXT_PUBLIC_HEADLESS_URL=http://192.168.100.150:4400
-NEXT_PUBLIC_HEADLESS_KEY=
-```
-
-## Headless Machine Checklist
-
-Run this after `git pull` on the headless box:
+See **[`docs/CONFIG-MAP.md`](docs/CONFIG-MAP.md)** for the auto-generated, always-current list of every environment variable the codebase reads. Regenerate any time:
 
 ```powershell
-# 1. Pull latest
-git pull origin main
-
-# 2. Install deps
-pnpm install
-
-# 3. Verify .env.local exists with all keys above
-Test-Path .env.local
-
-# 4. Start Ollama (if not running)
-ollama serve
-
-# 5. Pull model (if first time)
-ollama pull llama3.1:8b
-
-# 6. Start agent gateway
-cd services/agent-gateway
-pnpm dev
-# Should say: Agent Gateway ready on :4400
-
-# 7. Test health
-curl http://localhost:4400/api/health
-
-# 8. Test system agent
-curl -X POST http://localhost:4400/api/system `
-  -H "Authorization: Bearer $env:AGENT_GATEWAY_KEY" `
-  -H "Content-Type: application/json" `
-  -d '{"message":"what OS am I running?"}'
-
-# 9. Test project agent
-curl -X POST http://localhost:4400/api/project `
-  -H "Authorization: Bearer $env:AGENT_GATEWAY_KEY" `
-  -H "Content-Type: application/json" `
-  -d '{"message":"list the API routes"}'
+pnpm config-map
 ```
 
-## For Any Copilot Agent Reading This
+See **[`apps/ops-console/.env.example`](apps/ops-console/.env.example)** for the tier-labeled template with comments explaining what each machine (TEO vs laptop vs Vercel) actually needs.
 
-You are working on **KnighTrader** — a Solana trading terminal.
+**Summary of what goes where** (authoritative table in `docs/ARCHITECTURE-V2.md` §8):
 
-- Read `AGENTS.md` for behavior rules (no silent risk changes, no auto-execute without approval)
-- Read `docs/architecture/agent-wiring.md` for the full system diagram
-- Read `docs/architecture/cross-machine.md` for how the two machines connect
-- The gateway runs on the headless machine, the UI runs on Vercel or locally
-- All wallet operations are locked to internal wallets — never add external address sends
-- The repo owner is the only user. PIN gates protect public access.
+| Variable class | TEO `.env.local` | Laptop `.env.local` (dev only, optional) | Vercel mirror |
+|---|---|---|---|
+| `*_PRIVATE_KEY` (wallet) | ✅ **Only here** | ❌ | ❌ |
+| `SITE_PIN` / `NEXT_PUBLIC_SITE_PIN` | ✅ | ❌ | ✅ (for PIN gate) |
+| `HELIUS_*_RPC_URL` | ✅ | ✅ (for local dev) | ✅ (URLs only) |
+| `SUPABASE_*` | ✅ | ✅ | ✅ |
+| `GROQ_API_KEY` + failover providers | ✅ | ❌ | ❌ |
+| `AGENT_GATEWAY_KEY` | ✅ | ❌ | ❌ |
+| `NEXT_PUBLIC_HEADLESS_URL` + `_KEY` | ❌ (self — not needed) | ✅ (to proxy at TEO from local dev) | ❌ (cross-network unreachable) |
+| `TELEGRAM_*` | ✅ | ❌ | ❌ |
 
-## How To Update This File
+## TEO runtime checklist (after Rail 0.C completes)
 
-After making significant changes on either machine:
+Once the bootstrap runs, daily TEO hygiene is automated. Here's what an operator or agent can run manually if needed:
 
-1. Update the "Current State" table above
-2. Replace "What Just Shipped" with your changes
-3. Commit: `git commit -am "docs: update HANDOFF"`
-4. Push: `git push origin main`
-5. On the other machine: `git pull origin main`
+```powershell
+# Health probe (no auth needed)
+curl http://192.168.100.150:4400/api/health          # agent-gateway
+curl http://192.168.100.150:3100/api/health          # ops-console  (after Rail 0.C)
 
-That's it. This file IS the bridge between the two machines.
+# Deploy a new commit (three paths — pick any)
+#   UI:   AgentChat → "/deploy"
+#   Cmd:  curl -X POST http://192.168.100.150:4400/api/deploy -H "Authorization: Bearer $KEY"
+#   Auto: push to main → GitHub webhook → 20-min clock timer catches anything missed
+
+# Stop/start services on TEO (via slash command from AgentChat)
+/service status
+/service stop knighttrader-ops
+/service start knighttrader-ops
+/gateway restart
+
+# Verify keys are in place without revealing values
+/run '(Get-Content apps/ops-console/.env.local) | Where-Object { $_ -match "^(TRADING|FUNDING)_WALLET" } | ForEach-Object { ($_ -split "=")[0] + " = <SET>" }'
+```
+
+## For any agent (Cursor / Copilot / future) reading this
+
+You are working on **KnighTrader** — a private Solana trading terminal owned by **I.o.**
+
+Read these, in this order, before proposing any edit:
+
+1. `docs/ARCHITECTURE-V2.md` — where things run, where keys live
+2. `AGENTS.md` — behavioral rules (no silent risk widening, no auto-execute, append-only memory)
+3. `CURSOR-MANTRA.md` — one-page re-grounding
+4. `docs/OPERATOR-GUIDE.md` — how the operator actually drives the stack
+5. This file's **Current State** and **What Just Shipped** sections
+
+**Hard rules** (repeated from `AGENTS.md` because they matter most):
+- **Wallet keys only live on TEO.** Never PRIMARY, never Vercel, never logs, never commits.
+- **All wallet transfers are locked to internal wallets.** Never add an external-address send path.
+- **Signing only happens on TEO.** The `signing-guard.ts` returns 503 if `process.env.VERCEL` is set. Do not weaken this.
+- **The repo owner is the only user.** PIN gates protect everything.
+- **Append, don't overwrite.** Memory files (HANDOFF.md, CURSOR-AGENT.md, LEARNING-NOTES.md, BUILD-HISTORY.md) are date-stamped append-only.
+
+## How to update this file
+
+After making significant changes:
+
+1. Update the **Current State** table (last commit, date, build status).
+2. Add a new **"What Just Shipped — YYYY-MM-DD Session N"** block at the top of the session log.
+3. If architecture changed at the machine-topology level, also update `docs/ARCHITECTURE-V2.md`.
+4. `git commit -am "docs: update HANDOFF for session N"` → `git push origin main`.
+5. TEO will pull on the next deploy trigger (manual / webhook / timer).

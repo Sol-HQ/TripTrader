@@ -323,13 +323,79 @@ Operator woke with a short, concrete list: "chat fetch-failed from Vercel, model
 
 ---
 
+## Session 6 — 2026-04-21 — Architecture flip to TEO-primary (Rail 0.A)
+
+**The session where my entire mental model was corrected.**
+
+### What happened
+
+Session started with the operator reviewing the Rails 3/4/5/6 work and reporting confusion about things I had been telling them. In particular, when I said "copy the block into your local `.env.local`," the operator answered: *"what do you mean copy the new block into local, its headless i cant do anything manually."* That was the signal. Follow-up messages made the truth explicit:
+
+> *"i will not be using this machine as primary ... headless is what will be running 24/7 while trading, i will just use this machine as a gateway, just llike my phone."*
+
+Every session before this one — mine and Copilot's — had operated under the model *PRIMARY holds the keys, TEO is an AI helper, Vercel is the deploy target*. The operator's actual intent was the inverse: **TEO is the 24/7 trader that holds keys and runs the UI; the laptop and phone are viewers; Vercel is a read-only mirror.** I had been building the right code around the wrong mental model.
+
+Zero code broke from the correction — every wallet-signing route checks `process.env.VERCEL` (Rail 1 guard) and refuses to sign there, so the keys-on-PRIMARY assumption was a documentation lie, not a runtime lie. But the docs needed a full rewrite before any migration work could safely proceed.
+
+### What I shipped this session (docs only, no code, no infra)
+
+1. **`docs/ARCHITECTURE-V2.md` — NEW.** Canonical topology doc. The authority-of-last-resort on architecture questions. Covers: two-role model (Trader=TEO / Viewer=browser), layered access paths (LAN / Tailscale / Cloudflare), secret-location table, trade dataflow sequence, dev-to-deploy loop, port assignments, kill-switch matrix, failure-mode analysis per component, migration phases 0.A → 0.G, explicit list of what this doc does *not* try to be.
+2. **`HANDOFF.md` — header flipped.** Current-state table updated to reference v2 architecture, start-here pointer now names `ARCHITECTURE-V2.md` first. Session 6 block prepended. Key Files Quick Reference expanded with all Session 5 shipments. Required-Env-Vars section replaced with a `docs/CONFIG-MAP.md` + `.env.example` pointer (auto-generated always-current).
+3. **`docs/OPERATOR-GUIDE.md` — full rewrite.** Replaces every "PRIMARY has keys" paragraph with TEO-primary equivalents. Three access paths documented. Wallet keys section rewritten around the Wallet Setup UI panel (Rail 0.B) so the operator never edits `.env.local` on TEO by hand. TEO physical-state table updated with Session 6 inventory. Stranded-playbook scenarios rewritten around the new topology (Scenario D = "TEO is down" is now the only scenario where recovery means walking into the house).
+4. **`CURSOR-MANTRA.md` — rewritten.** Identity block updated: I edit on the laptop, TEO runs the deliverables, deploys flow via push→webhook/button/timer. Three hardest-things list updated to include the Session-6 correction.
+5. **`docs/SECURITY-FINDINGS-2026-04-20.md` — amended.** Section A1 (wallet keys in Vercel) marked RESOLVED by architecture change. New Section B (2026-04-21 amendments for v2) adds five findings: (B1) TEO filesystem exposure surface; (B2) Groq single-provider rate-limit exhaustion (found live during this session — 99,911 / 100,000 TPD); (B3) Cloudflare Tunnel hardening (zero-trust Access policy); (B4) nssm service account selection (SYSTEM vs dedicated user); (B5) PowerShell ExecutionPolicy=Restricted on TEO (benign, but flagged).
+6. **`apps/ops-console/.env.example` — updated.** Variable tiers re-labeled per v2: wallet keys explicitly **TEO-ONLY**; laptop dev-only section added with minimal vars; Vercel section labeled "no wallet vars, ever."
+
+### TEO inventory captured (read-only, all via agent-gateway slash commands)
+
+- Gateway alive, uptime ~20 hours (72,672s), Groq provider, llama-3.3-70b-versatile on both system + project agents, hostname literally "TEO"
+- Node v24.14.1 ✅ · Git 2.53.0 ✅ · Corepack 0.34.6 ✅ · pnpm blocked by PowerShell ExecutionPolicy=Restricted (Rail 0.C fix: `corepack prepare pnpm@latest --activate` creates a proper `.exe` shim)
+- Windows 11 build 26200, 32 GB RAM, running gateway as `NT AUTHORITY\SYSTEM`
+- Repo checkout: `C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack` (note: no `A...` prefix like the laptop's path; TEO's is cleaner)
+- `node_modules` already present (prior install)
+- **No `.env.local` on TEO** — wallet keys have never been there, which is the correct pre-migration state
+- Port 3100 on TEO is LISTENING (unknown node.exe PID 4540 — must identify + stop in Rail 0.B before ops-console service can bind :3100)
+- Port 4400 agent-gateway responds externally; internal `Get-NetTCPConnection -LocalPort 4400` returns empty (permissions quirk under service account; not a real problem)
+- Port 3100 external reach from laptop: **timed out**. So the internal listener on :3100 is localhost-only or firewall-blocked from external. Good news for us — the slot is effectively free for our deployment.
+- Groq daily token limit exhausted mid-session (99,911 / 100,000). Hard architectural finding: gateway MUST have multi-provider failover before TEO goes production-grade.
+
+### Lessons for future-me
+
+1. **When a stakeholder says a thing that conflicts with my docs, the docs are likely wrong, not the stakeholder.** I had strong priors ("PRIMARY holds keys because that's what every doc says"), and the operator kept giving me signals that didn't quite fit. The correction was embarrassing but it landed cleanly because I listened when the contradiction finally became explicit.
+2. **Never tell the operator to edit a file on a machine they don't want to touch.** If TEO is meant to be headless and they don't want to SSH in, then *every* config change has to happen through the UI. That's Rail 0.B.
+3. **Rate limits are architectural.** Groq's 100K TPD is not "a thing that might happen" — it's a thing that will happen during any intense debugging or inventory session. Multi-provider failover is not a nice-to-have, it's a Rail 0.D blocker.
+4. **The `node_modules` on TEO is a gift.** Don't re-run `pnpm install` unnecessarily during 0.C; just verify integrity with `pnpm install --frozen-lockfile` and skip if clean.
+5. **When in doubt about architecture, ask the operator to draw the picture themselves before I keep building.** They did exactly that in the "clarity check" message and it saved us from building 9 more hours of wrong-shaped code.
+
+### Triple-check artifacts
+
+- TEO health endpoint: live (`status=ok, uptime=72672s, provider=groq`).
+- Six docs written / rewritten. Every doc linked from HANDOFF.md's Start-Here section exists.
+- No code changes; no infra changes; no TEO modifications.
+- `git status` at end of session: 6 docs modified/created, ready to stage as one clean restore-point commit.
+
+### What I did NOT touch
+
+- Any code file in `apps/ops-console/`, `services/*`, `packages/*`, `supabase/*`.
+- Any `.env` file anywhere.
+- TEO's filesystem.
+- GitHub repo settings.
+- Any running service on TEO.
+
+### What comes next (Rail 0.B onward)
+
+Waiting on operator greenlight (after reviewing this session's docs) before touching any code. Rail 0.B will build the Wallet Setup UI panel — first piece of actual code-plus-infra that takes us from architecture-v1-in-docs to architecture-v2-in-reality.
+
+---
+
 ## Version
 
 | Field | Value |
 |-------|-------|
-| CURSOR-AGENT version | 1.3.0 |
+| CURSOR-AGENT version | 2.0.0 |
 | Created | 2026-04-20 |
-| Last appended | 2026-04-21 (Session 5 — Rails 3/4/5/6) |
+| Last appended | 2026-04-21 (Session 6 — Architecture flip to v2) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
-| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, HEADLESS-IDENTITY.md, CURSOR-MANTRA.md, docs/OPERATOR-GUIDE.md |
+| Depends on | SOUL.md, AGENTS.md, HANDOFF.md, CURSOR-MANTRA.md, docs/ARCHITECTURE-V2.md, docs/OPERATOR-GUIDE.md |
 | Successor model of | Claude Opus 4.6 (via VS Code + GitHub Copilot) |
+| Architecture era | v2 — TEO-primary (as of 2026-04-21). Sessions 1-5 ran under v1 (PRIMARY-primary) docs; the code itself was always v2-compatible. |

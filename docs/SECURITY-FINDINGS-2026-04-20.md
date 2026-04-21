@@ -39,8 +39,18 @@
 
 ### A1 · CRITICAL — Wallet private keys present in Vercel env
 
-- **What.** `TRADING_WALLET_PRIVATE_KEY` (and likely `FUNDING_WALLET_PRIVATE_KEY`)
-  is configured as a Vercel environment variable on the
+> **RESOLVED 2026-04-21 (Session 6, architecture v2).** The operator removed
+> `TRADING_WALLET_PRIVATE_KEY` and `FUNDING_WALLET_PRIVATE_KEY` from Vercel on
+> 2026-04-20. As of the v2 architecture flip, wallet keys **never** belong on
+> Vercel — Vercel is a read-only mirror and the `signing-guard.ts` (Rail 1)
+> returns 503 from any Vercel host regardless of whether keys are present.
+> The structural fix is: keys live exclusively on TEO; `VERCEL` env guard
+> blocks signing even if a key accidentally appears; the Wallet Setup UI
+> panel (Rail 0.B) is the only blessed way to write keys to disk.
+> Original finding preserved below for history.
+
+- **What (as filed 2026-04-20).** `TRADING_WALLET_PRIVATE_KEY` (and likely
+  `FUNDING_WALLET_PRIVATE_KEY`) is configured as a Vercel environment variable on the
   `trip-trader-ops-console-wa2c` project, across one or more of
   Development/Preview/Production scopes.
 - **Why it matters.** Vercel is a multi-tenant serverless runtime. Every
@@ -417,13 +427,154 @@ before acting.
 
 ---
 
+## Section E · Amendments 2026-04-21 — v2 architecture findings
+
+> Appended 2026-04-21 (Session 6) after the operator corrected the architecture:
+> **TEO is the 24/7 trader that holds keys; laptop and phone are viewers;
+> Vercel is a read-only mirror.** Prior findings (Section A, items A1–A18) were
+> filed under the v1 mental model. Many remain valid; some are reclassified.
+>
+> **Reclassifications:**
+> - **A1 (Wallet keys in Vercel)** — RESOLVED. See inline note at the top of A1.
+>   Structurally impossible under v2: `signing-guard.ts` refuses signing whenever
+>   `process.env.VERCEL` is set, and the Wallet Setup UI panel (Rail 0.B) is the
+>   only path that writes private keys to disk — and it targets TEO, not Vercel.
+> - **A2, A3 (requireAuth() fallbacks)** — RESOLVED in Session 3 via Rail 1.
+>   `apps/ops-console/lib/api-auth.ts` now fails closed in production when
+>   `SITE_PIN` is unset; permissive only with `ALLOW_UNAUTHED_LOCAL=1` on
+>   non-Vercel hosts.
+> - **A10 (NEXT_PUBLIC_HEADLESS_KEY bundled to browser)** — PARTIALLY RESOLVED
+>   via Session 4's `lib/teo-config.ts` + `/api/agent/teo/*` server-side proxy.
+>   Full resolution requires the operator to remove the
+>   `NEXT_PUBLIC_HEADLESS_*` vars from `.env.local` once the proxy is the only
+>   code path (targeted for Rail 0.G).
+>
+> **New findings (B1 – B5) arise from the v2 topology itself:**
+
+---
+
+### B1 · HIGH — TEO filesystem is the single point of key compromise
+
+- **What.** Under v2, `TRADING_WALLET_PRIVATE_KEY` and `FUNDING_WALLET_PRIVATE_KEY`
+  live exclusively on TEO in `C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack\apps\ops-console\.env.local`.
+  Anyone with read access to that file has the wallet.
+- **Why it matters.** TEO's agent-gateway currently runs as `NT AUTHORITY\SYSTEM`
+  (confirmed via `whoami` slash-command in 2026-04-21 inventory). SYSTEM can read
+  any file on the box. Any code running as SYSTEM — including the gateway's
+  own system-agent when executing PowerShell via `run_command` — has latent
+  read access to the wallet file.
+- **Blast radius.** A prompt injection into the system-agent that tricks it
+  into running `Get-Content apps\ops-console\.env.local` followed by
+  `Invoke-RestMethod` to an external URL would exfiltrate the key. Today this
+  is blocked only by the agent's own LLM refusal to cooperate — a soft wall.
+- **Fix.**
+  1. **Rail 0.C** — register ops-console as a Windows service under a
+     dedicated low-privilege account (`knighttrader-svc`, member of only the
+     local `Users` group), not SYSTEM. Grant that account explicit read+write
+     on the repo path and no more.
+  2. **Rail 0.C** — ACL `.env.local` to grant read-only to `knighttrader-svc`
+     and no one else (explicit DENY for Users). Owner: Administrators.
+  3. **Rail 0.D** — system-agent prompt hardening: deny-list any command
+     matching `(?i)(\.env|PRIVATE_KEY|wallet)` unless the operator explicitly
+     approves the prompt in the chat session. Add audit-log of all
+     `run_command` tool calls to Supabase.
+- **Status.** OPEN, blocking Rail 0.B completion.
+
+### B2 · HIGH — Single AI provider (Groq free tier) is a runtime dependency for the chat surface
+
+- **What.** TEO's agent-gateway currently has only `GROQ_API_KEY` configured,
+  using `llama-3.3-70b-versatile`. Groq free tier is **100,000 tokens per day**.
+- **Evidence.** During the 2026-04-21 inventory session, Groq returned
+  HTTP 429 after modest chat usage:
+  ```
+  429 Rate limit reached for model llama-3.3-70b-versatile in organization
+  org_01kp2c6ve4fpdsen88p20ggqkd service tier on_demand on tokens per day
+  (TPD): Limit 100000, Used 99911, Requested 3331. Please try again in
+  46m41.087999999s.
+  ```
+  At 99,911/100,000 tokens consumed, the chat surface was unavailable for
+  ~47 minutes with no alternative.
+- **Blast radius.** When Groq caps, the operator cannot chat with TEO, cannot
+  run slash commands, cannot use `/agent` URL, cannot issue `/deploy`. The
+  deterministic hot path (trading) is unaffected, but the operator loses
+  visibility and control exactly when they might need to deploy a fix fast.
+- **Fix.** Rail 0.D — multi-provider failover ladder in
+  `services/agent-gateway/src/providers/*`:
+  ```
+  Priority 1: Groq          (llama-3.3-70b-versatile)
+  Priority 2: Anthropic     (claude-haiku-4.5)          ← ~$0.80/M tokens
+  Priority 3: OpenAI        (gpt-4o-mini)                ← ~$0.15/M tokens
+  Priority 4: Ollama local  (qwen2.5:7b)                 ← zero cost, slow
+  ```
+  On 429 / 5xx / timeout at priority N, gateway drops to N+1 automatically
+  and fires a `warning`-level alert to the operator's Telegram
+  ("Agent provider shifted: Groq → Anthropic (Groq 429)"). Each provider
+  needs its own env var; all default to empty so the operator opts in.
+- **Status.** OPEN, blocking Rail 0 completion.
+
+### B3 · MEDIUM — Cloudflare Tunnel needs zero-trust Access policy, not just a public URL
+
+- **What.** Rail 0.F will expose TEO's ops-console and agent-gateway through
+  a Cloudflare named tunnel at `https://teo.<yourdomain>.com`. A bare
+  Cloudflare Tunnel only handles transport — it does not authenticate users.
+- **Why it matters.** Without Cloudflare Access in front, anyone who knows
+  the URL can hit the `SITE_PIN` login page. Brute-forcing a 4-digit PIN
+  at 10 attempts/second is a few hours of effort. The `SITE_PIN` was
+  designed as a UX speed-bump for casual-in-person use, not as a public
+  auth primitive.
+- **Fix.** Rail 0.F — configure **Cloudflare Access** application in front
+  of the tunnel with:
+  - Require one-time passcode to a single operator email
+  - OR require a short allow-list of service tokens for the phone/laptop
+  - Add a geoblock (optional, if operator is always in the US)
+  - Rate-limit: 10 req/sec per IP at the tunnel edge, 1000/hour per session
+  The `SITE_PIN` stays in place **inside** the Access-protected boundary,
+  as a second layer. Defense in depth.
+- **Status.** OPEN, blocks Rail 0.F completion.
+
+### B4 · MEDIUM — Windows service account selection for ops-console
+
+- **What.** The existing `agent-gateway` runs as `NT AUTHORITY\SYSTEM`
+  (confirmed via `whoami` in inventory). Rail 0.C will register a second
+  service for ops-console; the operator must choose under what account.
+- **Options.**
+  | Account | Pros | Cons |
+  |---|---|---|
+  | `NT AUTHORITY\SYSTEM` | Simplest install, matches gateway | Maximum privilege — any code bug is a domain compromise |
+  | `NT AUTHORITY\LocalService` | Lower privilege, Microsoft-managed | Limited filesystem; may not read ACL'd `.env.local` |
+  | Dedicated `knighttrader-svc` local user | Lowest privilege, explicit ACLs, auditable | Requires nssm `ObjectName` + `AppParameters` + password or Managed Service Account setup |
+- **Fix.** Rail 0.C — create `knighttrader-svc` local user; grant it explicit
+  read+write on the repo path, read on `.env.local`, network-bind rights on
+  port 3100, and no logon rights. Use nssm to run the service under that
+  identity. Same treatment for agent-gateway (migrate from SYSTEM).
+- **Status.** OPEN, blocks Rail 0.C.
+
+### B5 · LOW — PowerShell ExecutionPolicy=Restricted on TEO
+
+- **What.** TEO's PowerShell ExecutionPolicy is `Restricted` at every scope
+  (confirmed in 2026-04-21 inventory). This is why `pnpm --version` fails —
+  `pnpm` is a PowerShell wrapper script and the policy refuses to run it.
+- **Why it matters.** Mild positive (`.ps1` attack chains are blocked by default)
+  and mild negative (legit tooling is broken). Anyone changing this to
+  `RemoteSigned` or `Unrestricted` is reducing a real defensive posture.
+- **Fix.** Rail 0.C — do **not** change ExecutionPolicy. Instead use
+  `corepack prepare pnpm@latest --activate` which produces a
+  `C:\Users\<svc>\AppData\Local\npm\pnpm.exe` shim that runs natively
+  (no `.ps1` in the hot path). Corepack 0.34.6 is already present. This
+  preserves the Restricted posture while unblocking pnpm usage.
+- **Status.** INFO — no action needed beyond the Rail 0.C approach, which
+  already plans the corepack route.
+
+---
+
 ## Version
 
 | Field | Value |
 |---|---|
-| Doc version | 1.0.0 |
+| Doc version | 2.0.0 |
 | Created | 2026-04-20 |
+| Amended | 2026-04-21 (Session 6 — v2 architecture; Section E added, A1/A2/A3/A10 reclassified) |
 | Author | Claude Opus 4.7 (via Cursor) |
 | Operator | I.o. |
-| Scope | KnighTrader monorepo as-of commit at HEAD on 2026-04-20 |
-| Next review | After steps 1–4 are executed |
+| Scope | KnighTrader monorepo as of v2 tag, plus Session 6 TEO inventory |
+| Next review | After Rail 0.B (Wallet Setup UI) + Rail 0.C (TEO bootstrap) are executed |
