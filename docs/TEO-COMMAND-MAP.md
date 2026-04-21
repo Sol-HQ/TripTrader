@@ -1,9 +1,11 @@
 # TEO Command Map
 
-**Last updated:** 2026-04-20 (overnight session)
-**Purpose:** How to talk to your headless dev agent (TEO) through the ops-console chat.
+**Last updated:** 2026-04-20 (Rail 0.B — direct-tool endpoint landed)
+**Purpose:** How to talk to your headless trading machine (TEO) through the ops-console chat.
 
-TEO is your secondary (headless) Windows 11 machine — Ryzen 3 2200G, 32 GB RAM, running the `agent-gateway` service on port **4400** at `192.168.100.150`. It exposes two dedicated AI agents you can reach from the chat panel.
+> **v2 architecture note.** TEO is now the **primary 24/7 trading machine** — it holds wallet keys, runs `ops-console` and `agent-gateway`, and signs trades. See `docs/ARCHITECTURE-V2.md`. The chat/command interface below is unchanged; some wording further down in this file still reflects the v1 "TEO is advisory" framing and is corrected in §4.
+
+TEO is a Windows 11 box — Ryzen 3 2200G, 32 GB RAM, running the `agent-gateway` service on port **4400** at `192.168.100.150`. It exposes two LLM-driven AI agents **and** a direct-tool endpoint (zero provider tokens) you can reach from the chat panel.
 
 ---
 
@@ -32,7 +34,21 @@ Legacy fallback (still works): `NEXT_PUBLIC_HEADLESS_URL` + `NEXT_PUBLIC_HEADLES
 
 ---
 
-## 2. The two agents
+## 2. The three endpoints
+
+### ⚡ Direct Tool — `/api/agent/teo/tool`  (LLM-free, 0 tokens)
+The diagnostic fast lane. When the ops-console **already knows** which tool to call (because the operator typed a deterministic slash like `/port 3100`), the call is routed here. Skips the LLM entirely → zero Groq / OpenAI tokens consumed.
+
+Request body:
+```json
+{ "agent": "system" | "project", "tool": "<tool-name>", "args": { ... } }
+```
+Response:
+```json
+{ "ok": true, "agent": "system", "tool": "service_status", "result": "<raw tool output>", "ms": 42, "_proxy": { ... } }
+```
+
+Same Bearer auth, same 30 req/min rate limit, same tool-level blocklists (`rm -rf /`, `.env`, private keys, …) as the LLM routes. Gateway-side handler: `services/agent-gateway/src/index.ts` → `POST /api/tool`.
 
 ### 🖥 System Agent — `/api/agent/teo/system`
 OS-level control of TEO. Can run commands, list processes, check ports, read files (non-secret), see network interfaces, measure disk usage.
@@ -75,7 +91,7 @@ OS-level control of TEO. Can run commands, list processes, check ports, read fil
 
 ## 3. Slash commands
 
-You can always type plain English and the agent will pick the right tool. Slashes are faster and deterministic — they expand to an explicit tool call.
+You can always type plain English and the agent will pick the right tool (LLM round-trip). **Slashes are faster and deterministic** — most now route through the LLM-free direct-tool endpoint (marked **direct** below). Those calls consume **zero** provider tokens, which matters because Groq's free tier (100k TPD) disappears fast if every `/port` check burns 500 tokens on tool-selection.
 
 ### Meta (no network round-trip)
 | Trigger              | Does                                              |
@@ -85,31 +101,37 @@ You can always type plain English and the agent will pick the right tool. Slashe
 | `/health` `/ping`     | Reminder to click the TEO badge for full health   |
 
 ### System Agent
-| Trigger                | Does                                                         |
-|------------------------|--------------------------------------------------------------|
-| `/ps` `/processes`      | Top 30 processes by memory                                    |
-| `/sys` `/info`          | Hostname, CPU, RAM, uptime                                    |
-| `/disk` `/df`           | All drives. `/disk C:\Path` for a folder                      |
-| `/net` `/network`       | IP addresses + listening ports                                |
-| `/port <n>`             | Check if port `n` is in use. e.g. `/port 4400`                |
-| `/ls [path]`            | Directory listing. e.g. `/ls F:/SOLANA2026`                   |
-| `/run <cmd>` `/sh`      | Run a PowerShell command. e.g. `/run Get-Date`                |
-| `/tail <file>`          | Last 50 lines of a file                                        |
-| `/find <pat>`           | Find files by name. e.g. `/find *.ts`                         |
+| Trigger                | Route  | Does                                                         |
+|------------------------|--------|--------------------------------------------------------------|
+| `/ps` `/processes`      | direct | Top 30 processes by memory                                    |
+| `/sys` `/info`          | direct | Hostname, CPU, RAM, uptime                                    |
+| `/disk` `/df`           | direct | All drives. `/disk C:\Path` for a folder                      |
+| `/net` `/network`       | direct | IP addresses + listening ports                                |
+| `/port <n>`             | direct | Check if port `n` is in use. e.g. `/port 3100`                |
+| `/ls [path]`            | direct | Directory listing. e.g. `/ls F:/SOLANA2026`                   |
+| `/run <cmd>` `/sh`      | **LLM** | Run a PowerShell command with LLM intent check. e.g. `/run Get-Date` |
+| `/exec! <cmd>` `/run!`  | direct | Same, but zero LLM tokens (no intent check). Use when you trust the command. |
+| `/tail <file>`          | direct | Last 50 lines of a file                                       |
+| `/find <pat>`           | direct | Find files by name. e.g. `/find *.ts`                         |
 
 ### Project Agent
-| Trigger                  | Does                                                       |
-|--------------------------|------------------------------------------------------------|
-| `/tree [subdir]`          | File tree. e.g. `/tree services`                            |
-| `/git` `/status`          | Branch, recent commits, uncommitted changes                 |
-| `/grep <pat>`             | Search code. e.g. `/grep requireAuth`                       |
-| `/grep:<ext> <pat>`       | Scope by file type. e.g. `/grep:ts assertCanSign`           |
-| `/read <path>`            | Read a source file. e.g. `/read apps/ops-console/app/page.tsx` |
-| `/routes` `/api`          | List all Next.js API routes                                 |
-| `/components` `/comp`     | List React components                                        |
-| `/migrations` `/mig`      | List SQL migrations                                         |
-| `/deps` `/packages`       | Dependencies per workspace                                   |
-| `/skill <num\|keyword>`   | Read a `docs/skills/*.md` file. e.g. `/skill jupiter`       |
+| Trigger                  | Route  | Does                                                       |
+|--------------------------|--------|------------------------------------------------------------|
+| `/tree [subdir]`          | direct | File tree. e.g. `/tree services`                            |
+| `/git` `/status`          | direct | Branch, recent commits, uncommitted changes                 |
+| `/grep <pat>`             | direct | Search code. e.g. `/grep requireAuth`                       |
+| `/grep:<ext> <pat>`       | direct | Scope by file type. e.g. `/grep:ts assertCanSign`           |
+| `/read <path>`            | direct | Read a source file. e.g. `/read apps/ops-console/app/page.tsx` |
+| `/routes` `/api`          | direct | List all Next.js API routes                                 |
+| `/components` `/comp`     | direct | List React components                                      |
+| `/migrations` `/mig`      | direct | List SQL migrations                                         |
+| `/deps` `/packages`       | direct | Dependencies per workspace                                  |
+| `/skill <num\|keyword>`   | direct | Read a `docs/skills/*.md` file. e.g. `/skill jupiter`       |
+
+### Power-user escape hatch
+| Trigger                                                | Route  | Does                                                            |
+|--------------------------------------------------------|--------|-----------------------------------------------------------------|
+| `/tool <system\|project> <tool_name> [json-args]`      | direct | Call any tool by name. e.g. `/tool system service_status {"port":3100}` |
 
 ---
 
@@ -129,7 +151,7 @@ You can always type plain English and the agent will pick the right tool. Slashe
 - Modify files. The Project Agent has no `write_*` tool. The System Agent technically could via `run_command`, but that's on-record.
 - Reach the trading bot directly — it does not execute trades.
 
-**TEO is advisory + sysop.** It is NOT the trading bot. The trading bot runs on PRIMARY. TEO holds no keys.
+**TEO is now primary (v2).** Trading keys live on TEO; it runs the ops-console, the agent-gateway, and the hot path. The laptop and phone are thin clients. This overrides the older "TEO is advisory / no keys" phrasing above. Source of truth: `docs/ARCHITECTURE-V2.md` and `docs/MASTER-CONFIG.md`.
 
 ---
 
@@ -172,11 +194,13 @@ Switch to SYS → `/run Get-Service ollama` or `/run ollama list`.
 
 ```
 Browser
-  │   /api/agent/teo/system      ── POST (same-origin HTTPS, no mixed content)
-  │   /api/agent/teo/project
+  │   /api/agent/teo/system      ── POST  LLM-driven (burns tokens)
+  │   /api/agent/teo/project     ── POST  LLM-driven (burns tokens)
+  │   /api/agent/teo/tool        ── POST  direct tool call (0 tokens) ← Rail 0.B
   │   /api/agent/teo/health      ── GET
   ▼
 apps/ops-console/app/api/agent/teo/[agent]/route.ts
+apps/ops-console/app/api/agent/teo/tool/route.ts
 apps/ops-console/app/api/agent/teo/health/route.ts
   │   requireAuth (SITE_PIN)
   │   getTeoConfig() → HEADLESS_URL + HEADLESS_KEY
@@ -185,9 +209,13 @@ apps/ops-console/app/api/agent/teo/health/route.ts
 TEO — services/agent-gateway/src/index.ts  (Express :4400)
   │   timingSafeEqual on AGENT_GATEWAY_KEY
   │   rate limit (30/min/IP)
-  │   → agents/system-agent.ts  (tools: run_command, …)
-  │   → agents/project-agent.ts (tools: read_source, …)
-  │   → inference.ts            (Ollama or Groq via OpenAI SDK)
+  │   → agents/system-agent.ts
+  │       • systemChat(...)            LLM picks tool, then executeSystemTool
+  │       • executeSystemTool(name,args) ← exported for /api/tool
+  │   → agents/project-agent.ts
+  │       • projectChat(...)           LLM picks tool, then executeProjectTool
+  │       • executeProjectTool(name,args) ← exported for /api/tool
+  │   → inference.ts            (Groq primary, Ollama fallback)
 ```
 
 The client-side helper files are:

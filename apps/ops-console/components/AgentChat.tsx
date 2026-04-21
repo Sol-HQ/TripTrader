@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { authHeaders } from '@/lib/auth-headers';
-import { parseSlashCommand, renderHelp, renderTools } from '@/lib/slash-commands';
+import { parseSlashCommand, renderHelp, renderTools, resolveDirectCall } from '@/lib/slash-commands';
 import TeoLivenessBadge from '@/components/TeoLivenessBadge';
 
 /* ─── Types ──────────────────────────────────────── */
@@ -253,6 +253,71 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             { id: Date.now() + 1, role: 'assistant', content, ts: Date.now(), meta: { provider: 'meta' } },
           ]);
           return;
+        }
+
+        // ── Direct-tool dispatch (LLM-free, zero tokens) ──────────
+        // If the slash command has .direct or .resolveDirect, skip the
+        // LLM entirely and hit /api/agent/teo/tool. Result is rendered
+        // inside a fenced code block since it's raw tool output.
+        if (slash) {
+          const direct = resolveDirectCall(slash.cmd, slash.arg);
+          if (direct) {
+            if ('error' in direct) {
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: Date.now() + 1,
+                  role: 'assistant',
+                  content: direct.error,
+                  ts: Date.now(),
+                  meta: { provider: 'meta' },
+                },
+              ]);
+              return;
+            }
+            const toolT0 = Date.now();
+            const toolRes = await fetch('/api/agent/teo/tool', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders() },
+              body: JSON.stringify(direct),
+              signal: AbortSignal.timeout(30_000),
+            });
+            const toolData = await toolRes.json();
+            if (!toolRes.ok || toolData.ok === false) {
+              const errMsg =
+                toolData.error ??
+                (toolRes.status === 503
+                  ? 'TEO gateway not configured on this host.'
+                  : `Tool call failed (${toolRes.status})`);
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: Date.now() + 1,
+                  role: 'assistant',
+                  content: toolData.hint ? `${errMsg}\n\nHint: ${toolData.hint}` : errMsg,
+                  ts: Date.now(),
+                  meta: { provider: 'headless-tool' },
+                },
+              ]);
+              return;
+            }
+            const resultStr = typeof toolData.result === 'string' ? toolData.result : JSON.stringify(toolData.result, null, 2);
+            const clientMs = Date.now() - toolT0;
+            const teoMs = typeof toolData.ms === 'number' ? toolData.ms : null;
+            const header = `🛠 ${direct.agent}.${direct.tool}  (direct, 0 tokens, ${clientMs}ms round-trip${teoMs != null ? `, ${teoMs}ms on TEO` : ''})`;
+            const body = '```\n' + resultStr + '\n```';
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: Date.now() + 1,
+                role: 'assistant',
+                content: `${header}\n${body}`,
+                ts: Date.now(),
+                meta: { provider: `headless-tool`, mode: direct.agent },
+              },
+            ]);
+            return;
+          }
         }
 
         // Route slash to the correct agent even if the UI toggle was on the other one

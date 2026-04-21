@@ -1,14 +1,15 @@
 /**
  * Agent Gateway — Dual-agent API server for the headless machine.
  *
- * Two agents:
- *   POST /api/system  — System Agent: full OS control, basic project knowledge
- *   POST /api/project — Project Agent: full codebase access, no OS commands
+ * Two agents + one direct-tool endpoint:
+ *   POST /api/system  — System Agent: full OS control (LLM-driven)
+ *   POST /api/project — Project Agent: codebase access   (LLM-driven)
+ *   POST /api/tool    — Direct tool invocation (LLM-free, zero token cost)
  *   GET  /api/health  — Health check (models, uptime, system info)
  *
  * All endpoints require: Authorization: Bearer <AGENT_GATEWAY_KEY>
  *
- * Runs on the headless machine, accessible from anywhere via LAN or tunnel.
+ * Runs on the headless machine (TEO), accessible from anywhere via LAN or tunnel.
  */
 
 import 'dotenv/config';
@@ -16,8 +17,16 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import crypto from 'node:crypto';
-import { systemChat } from './agents/system-agent.js';
-import { projectChat } from './agents/project-agent.js';
+import {
+  systemChat,
+  executeSystemTool,
+  SYSTEM_TOOL_NAMES,
+} from './agents/system-agent.js';
+import {
+  projectChat,
+  executeProjectTool,
+  PROJECT_TOOL_NAMES,
+} from './agents/project-agent.js';
 import { getInference } from './inference.js';
 
 /* ─── Crash protection ──────────────────────────── */
@@ -68,6 +77,7 @@ function authenticate(req: express.Request, res: express.Response, next: express
 
 app.use('/api/system', authenticate);
 app.use('/api/project', authenticate);
+app.use('/api/tool', authenticate);
 
 /* ─── Rate limiting (simple in-memory) ───────────── */
 
@@ -90,6 +100,7 @@ function rateLimit(req: express.Request, res: express.Response, next: express.Ne
 
 app.use('/api/system', rateLimit);
 app.use('/api/project', rateLimit);
+app.use('/api/tool', rateLimit);
 
 /* ─── Routes ─────────────────────────────────────── */
 
@@ -140,6 +151,77 @@ app.post('/api/system', async (req, res) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error';
     if (!res.headersSent) res.status(500).json({ error: msg, agent: 'system' });
+  }
+});
+
+/**
+ * Direct tool invocation — LLM-free.
+ *
+ * The LLM-driven /api/system and /api/project endpoints burn provider tokens on
+ * every call just to pick which tool to run. For pre-decided diagnostic probes
+ * (list processes, check port, read git status, etc.) the caller already knows
+ * the tool and args — no inference required. This endpoint dispatches straight
+ * to the tool executor, spending 0 tokens.
+ *
+ * Request:
+ *   { agent: "system" | "project", tool: "<name>", args?: { ... } }
+ *
+ * Response:
+ *   { ok: true,  agent, tool, result, ms }
+ *   { ok: false, agent, tool, error, ms }  (HTTP 400/404/500)
+ *
+ * Security: same Bearer auth + same 30 req/min rate limit as LLM routes.
+ * Tool-level blocklists (BLOCKED_PATTERNS, BLOCKED_FILE_PATTERNS) still apply
+ * inside each executor — this endpoint is a thinner shell, not a weaker one.
+ */
+app.post('/api/tool', async (req, res) => {
+  const t0 = Date.now();
+  try {
+    const { agent, tool, args } = req.body as {
+      agent?: string;
+      tool?: string;
+      args?: Record<string, unknown>;
+    };
+
+    if (agent !== 'system' && agent !== 'project') {
+      res.status(400).json({
+        ok: false,
+        error: `agent must be "system" or "project" (got ${JSON.stringify(agent)})`,
+        ms: Date.now() - t0,
+      });
+      return;
+    }
+    if (!tool || typeof tool !== 'string') {
+      res.status(400).json({ ok: false, agent, error: 'tool (string) required', ms: Date.now() - t0 });
+      return;
+    }
+
+    const allowed = agent === 'system' ? SYSTEM_TOOL_NAMES : PROJECT_TOOL_NAMES;
+    if (!allowed.includes(tool)) {
+      res.status(404).json({
+        ok: false,
+        agent,
+        tool,
+        error: `Unknown ${agent} tool. Allowed: ${allowed.join(', ')}`,
+        ms: Date.now() - t0,
+      });
+      return;
+    }
+
+    const safeArgs = (args && typeof args === 'object' && !Array.isArray(args)) ? args : {};
+    const result = agent === 'system'
+      ? executeSystemTool(tool, safeArgs)
+      : executeProjectTool(tool, safeArgs);
+
+    const ms = Date.now() - t0;
+    console.log(`[tool] ${agent}.${tool}(${JSON.stringify(safeArgs).slice(0, 80)}) → ${ms}ms, ${result.length} chars`);
+
+    res.json({ ok: true, agent, tool, result, ms });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: msg, ms: Date.now() - t0 });
+    }
   }
 });
 
@@ -219,8 +301,9 @@ app.listen(PORT, '0.0.0.0', async () => {
   console.log('╔══════════════════════════════════════════════════════════╗');
   console.log(`║  Agent Gateway running on http://0.0.0.0:${PORT}            ║`);
   console.log('║                                                          ║');
-  console.log('║  POST /api/system   — System Agent (OS control)          ║');
-  console.log('║  POST /api/project  — Project Agent (codebase)           ║');
+  console.log('║  POST /api/system   — System Agent (LLM, OS control)     ║');
+  console.log('║  POST /api/project  — Project Agent (LLM, codebase)      ║');
+  console.log('║  POST /api/tool     — Direct tool call (LLM-free)        ║');
   console.log('║  GET  /api/health   — Health check                       ║');
   console.log('║                                                          ║');
   console.log('║  Auth: Authorization: Bearer <AGENT_GATEWAY_KEY>         ║');

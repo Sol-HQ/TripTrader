@@ -175,6 +175,25 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
 
 /* ─── Tool executors ─────────────────────────────── */
 
+/**
+ * Names of tools the Project Agent can invoke. Exported so the direct-tool
+ * endpoint (`POST /api/tool`) can whitelist-validate requests without paying
+ * LLM inference cost.
+ */
+export const PROJECT_TOOL_NAMES: readonly string[] = TOOLS.map(t => t.function.name);
+
+/**
+ * Direct (LLM-free) invocation of a Project Agent tool. Same dispatcher the
+ * LLM uses internally; exposed for diagnostic calls where the caller already
+ * knows which tool and args are needed.
+ *
+ * Returns the raw tool output string (JSON or plaintext depending on tool).
+ * Path / file blocks are enforced by the tool executor itself.
+ */
+export function executeProjectTool(name: string, args: Record<string, unknown>): string {
+  return executeTool(name, args);
+}
+
 function executeTool(name: string, args: Record<string, unknown>): string {
   switch (name) {
     case 'get_file_tree': {
