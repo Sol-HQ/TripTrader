@@ -1,5 +1,7 @@
 # Signing check: what to type, where, and when
 
+**If “one Vercel URL + keys only on the box” is confusing, read first:** `docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md` (copy-paste friendly).
+
 ## How this fits your setup (Vercel + trading box)
 
 - **Vercel** is a good place to host the *same* app, use free tiers, and keep work off the headless box. That is a valid, common pattern.

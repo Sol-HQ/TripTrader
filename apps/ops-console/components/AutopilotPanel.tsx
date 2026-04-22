@@ -1245,7 +1245,9 @@ export default function AutopilotPanel({
               <li>On the <strong>trading machine</strong> (<code>apps/ops-console/.env.local</code> or your service env): <code>SITE_PIN</code> must match; keys already there for LIVE.</li>
               <li>Redeploy Vercel after env changes. The public Vercel server must be able to reach that URL (tunnel / DNS — not a raw home LAN IP).</li>
             </ol>
-            <p style={{ margin: '8px 0 0' }}>Step-by-step table: <code>docs/SIGNING-CHECK-ENV.md</code> in the repo.</p>
+            <p style={{ margin: '8px 0 0' }}>
+              One Vercel URL but keys on the box? Read <code>docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md</code> first, then <code>docs/SIGNING-CHECK-ENV.md</code> for the env table.
+            </p>
           </details>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
