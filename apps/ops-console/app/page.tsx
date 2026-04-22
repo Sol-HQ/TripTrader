@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import SettingsPanel, { type SettingsData } from '@/components/SettingsPanel';
-import AutopilotPanel, { type BotLogEntry, type StrategySlot } from '@/components/AutopilotPanel';
+import AutopilotPanel, { type ApRunLogEntry, type BotLogEntry, type StrategySlot } from '@/components/AutopilotPanel';
 import PositionsPanel, { type Position } from '@/components/PositionsPanel';
 import EventLog, { type LogEntry } from '@/components/EventLog';
 import EmbedChart, { type ChartProvider } from '@/components/EmbedChart';
@@ -71,6 +71,10 @@ export default function TerminalPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [userAlerts, setUserAlerts] = useState<UserAlert[]>([]);
   const [botLogs, setBotLogs] = useState<BotLogEntry[]>([]);
+  const [apRunLogs, setApRunLogs] = useState<ApRunLogEntry[]>([]);
+  const logApRef = useRef<(level: string, source: string, message: string, detail?: Record<string, unknown>) => void>(
+    () => { /* set below */ },
+  );
 
   // Solana wallet adapter (for browser wallet sync with Jupiter)
   const browserWallet = useWallet();
@@ -303,10 +307,35 @@ export default function TerminalPage() {
   const strategiesRef = useRef<StrategySlot[]>(liftedStrategies);
   strategiesRef.current = liftedStrategies;
 
-  const addLog = useCallback((source: string, msg: string) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    setLogs((prev) => [...prev.slice(-200), { time, source, msg }]);
-  }, []);
+  const appendApRunLog = useCallback(
+    (level: string, source: string, message: string, detail?: Record<string, unknown>) => {
+      if (settingsRef.current?.execution_mode !== 'autopilot') return;
+      const id = Date.now() + Math.floor(Math.random() * 1e6);
+      const entry: ApRunLogEntry = { id, ts: Date.now(), level, source, message, detail };
+      setApRunLogs((prev) => [...prev.slice(-499), entry]);
+      if (process.env.NODE_ENV === 'development') {
+        // eslint-disable-next-line no-console
+        console.log('[AP]', { ...entry, tsIso: new Date(entry.ts).toISOString() });
+      }
+    },
+    [],
+  );
+
+  /** Rolling 1h window of live (non-paper) execution completions for circuit breaker. */
+  const liveTradeStampsRef = useRef<number[]>([]);
+  const registerLiveExecutionRef = useRef<() => void>(() => {});
+
+  const addLog = useCallback(
+    (source: string, msg: string) => {
+      const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setLogs((prev) => [...prev.slice(-200), { time, source, msg }]);
+      // A.P. Run: mirror dedicated price/SSE lines (not mixed into global Event log semantics)
+      if (source === 'stream' && settingsRef.current?.execution_mode === 'autopilot') {
+        appendApRunLog('info', 'stream', msg);
+      }
+    },
+    [appendApRunLog],
+  );
 
   /* ─── Derived from unified token registry ──────── */
 
@@ -751,6 +780,20 @@ export default function TerminalPage() {
             },
           }));
 
+          const sTick = settingsRef.current;
+          const dryTick = sTick?.dry_run ?? true;
+          /** Kill switch blocks only LIVE. CB blocks only LIVE. Paper always runs for rehearsal. */
+          const autopilotExecutionBlocked =
+            ((sTick?.trading_halted ?? false) && !dryTick) || ((sTick?.circuit_breaker_tripped ?? false) && !dryTick);
+
+          const mkAddBotLog = (level: string, source: string, message: string) => {
+            setBotLogs((prev) => [
+              ...prev.slice(-499),
+              { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
+            ]);
+            logApRef.current(level, source, message);
+          };
+
           // ── Evaluate legacy alert rules for THIS mint ──
           evaluateRules(
             rulesRef.current.filter((r) => r.token_mint === mint) as EvalRule[],
@@ -759,12 +802,13 @@ export default function TerminalPage() {
               previousPrice: prevPrice,
               tickLow: runLow,
               tickHigh: runHigh,
-              dryRun: settingsRef.current?.dry_run ?? true,
-              executionMode: settingsRef.current?.execution_mode ?? 'observe',
-              maxTradeSol: settingsRef.current?.max_trade_size_sol ?? undefined,
-              executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+              dryRun: dryTick,
+              executionMode: sTick?.execution_mode ?? 'observe',
+              maxTradeSol: sTick?.max_trade_size_sol ?? undefined,
+              executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
               networkMode: networkModeRef.current,
-              slippageBps: settingsRef.current?.slippage_bps ?? 50,
+              slippageBps: sTick?.slippage_bps ?? 50,
+              autopilotExecutionBlocked,
               addLog,
               addUserAlert: (alert) => {
                 setUserAlerts((prev) => [
@@ -772,19 +816,14 @@ export default function TerminalPage() {
                   { ...alert, id: Date.now(), ts: Date.now() },
                 ]);
               },
-              addBotLog: (level, source, message) => {
-                setBotLogs((prev) => [
-                  ...prev.slice(-499),
-                  { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
-                ]);
-              },
-              onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+              addBotLog: mkAddBotLog,
+              onTradeExecuted: () => registerLiveExecutionRef.current(),
               tokenSymbol: tokenSym,
             }
           );
 
           // ── Evaluate ladders + strategy rules scoped to THIS mint ──
-          const globalMode = settingsRef.current?.execution_mode ?? 'observe';
+          const globalMode = sTick?.execution_mode ?? 'observe';
           if (globalMode === 'autopilot') {
             const ladderStrats = strategiesRef.current.filter(
               (s) => s.armed && s.enabled && s.token_mint === mint && s.ladder_mode !== 'off' && s.ladder.length > 0
@@ -794,11 +833,11 @@ export default function TerminalPage() {
                 currentPrice: tick.price,
                 tokenMint: mint,
                 tokenSymbol: tokenSym,
-                dryRun: settingsRef.current?.dry_run ?? true,
-                maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
-                executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+                dryRun: dryTick,
+                maxTradeSol: strat.config?.max_trade_sol ?? sTick?.max_trade_size_sol ?? undefined,
+                executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
-                slippageBps: strat.config?.slippage_bps ?? settingsRef.current?.slippage_bps ?? 50,
+                slippageBps: strat.config?.slippage_bps ?? sTick?.slippage_bps ?? 50,
                 ladderMode: strat.ladder_mode,
                 activeStep: strat.ladder_active_step,
                 steps: strat.ladder.map((s) => ({
@@ -809,12 +848,8 @@ export default function TerminalPage() {
                   status: s.status,
                 })),
                 addLog,
-                addBotLog: (level, source, message) => {
-                  setBotLogs((prev) => [
-                    ...prev.slice(-499),
-                    { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
-                  ]);
-                },
+                autopilotExecutionBlocked,
+                addBotLog: mkAddBotLog,
                 onStepFilled: (stepIdx, looped) => {
                   setLiftedStrategies((prev) => prev.map((s) => {
                     if (s.id !== strat.id) return s;
@@ -831,7 +866,7 @@ export default function TerminalPage() {
                     return { ...s, ladder_active_step: stepIdx + 1, ladder: updated };
                   }));
                 },
-                onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+                onTradeExecuted: () => registerLiveExecutionRef.current(),
               });
             }
 
@@ -846,13 +881,13 @@ export default function TerminalPage() {
                 tickHigh: runHigh,
                 tokenMint: mint,
                 tokenSymbol: tokenSym,
-                dryRun: settingsRef.current?.dry_run ?? true,
-                maxTradeSol: strat.config?.max_trade_sol ?? settingsRef.current?.max_trade_size_sol ?? undefined,
-                executionBackend: (settingsRef.current?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
+                dryRun: dryTick,
+                maxTradeSol: strat.config?.max_trade_sol ?? sTick?.max_trade_size_sol ?? undefined,
+                executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
                 seqMode: 'sequential',
                 strategyName: strat.name,
-                slippageBps: strat.config?.slippage_bps ?? settingsRef.current?.slippage_bps ?? 50,
+                slippageBps: strat.config?.slippage_bps ?? sTick?.slippage_bps ?? 50,
                 priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
                 confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
                 rules: strat.rules.map((r) => ({
@@ -873,11 +908,10 @@ export default function TerminalPage() {
                   filled_output: r.filled_output,
                 })),
                 addLog,
-                addBotLog: (level, source, message) => {
-                  setBotLogs((prev) => [
-                    ...prev.slice(-499),
-                    { id: Date.now(), ts: Date.now(), level: level as BotLogEntry['level'], source, message },
-                  ]);
+                autopilotExecutionBlocked,
+                addBotLog: mkAddBotLog,
+                onSettingsPatch: (key, value) => {
+                  setSettings((s) => (s ? { ...s, [key]: value } as typeof s : s));
                 },
                 onRuleFilled: (result: RuleFilledResult) => {
                   setLiftedStrategies((prev) => prev.map((s) => {
@@ -900,7 +934,7 @@ export default function TerminalPage() {
                     };
                   }));
                 },
-                onTradeExecuted: () => setWalletRefreshKey((k) => k + 1),
+                onTradeExecuted: () => registerLiveExecutionRef.current(),
               });
             }
           }
@@ -1018,6 +1052,56 @@ export default function TerminalPage() {
       addLog('error', `Setting save failed: ${key} — ${(e as Error).message}`);
     }
   }, [addLog]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('kt-live-exec-stamps');
+      if (!raw) return;
+      const arr = JSON.parse(raw) as unknown;
+      if (!Array.isArray(arr)) return;
+      const now = Date.now();
+      liveTradeStampsRef.current = arr.filter(
+        (t) => typeof t === 'number' && now - t < 3_600_000,
+      );
+    } catch { /* ignore */ }
+  }, []);
+
+  const registerLiveExecution = useCallback(() => {
+    setWalletRefreshKey((k) => k + 1);
+    const s = settingsRef.current;
+    if (!s || s.dry_run) return;
+    const maxH = s.cb_max_trades_per_hour ?? 0;
+    if (maxH <= 0) return;
+    const now = Date.now();
+    const windowMs = 3_600_000;
+    const stamps = liveTradeStampsRef.current.filter((t) => now - t < windowMs);
+    stamps.push(now);
+    liveTradeStampsRef.current = stamps;
+    try {
+      localStorage.setItem('kt-live-exec-stamps', JSON.stringify(stamps));
+    } catch { /* ignore */ }
+    if (stamps.length >= maxH && !s.circuit_breaker_tripped) {
+      setBotLogs((prev) => [
+        ...prev.slice(-499),
+        {
+          id: Date.now(),
+          ts: Date.now(),
+          level: 'warn',
+          source: 'circuit-breaker',
+          message: `Circuit breaker TRIPPED: ${stamps.length} live execution(s) in the last hour (limit ${maxH}). Live trading blocked — clear in Autopilot → Safety after review.`,
+        },
+      ]);
+      void handleSettingSave('circuit_breaker_tripped', true);
+    }
+  }, [handleSettingSave]);
+
+  useEffect(() => {
+    registerLiveExecutionRef.current = registerLiveExecution;
+  }, [registerLiveExecution]);
+
+  useEffect(() => {
+    logApRef.current = appendApRunLog;
+  }, [appendApRunLog]);
 
   /* ─── Rule CRUD handlers (shared by Rules tab + User Alerts) ── */
 
@@ -1731,6 +1815,8 @@ export default function TerminalPage() {
               dryRun={settings.dry_run}
               rules={rules}
               botLogs={botLogs}
+              apRunLogs={apRunLogs}
+              onClearApRunLogs={() => setApRunLogs([])}
               settings={settings}
               prices={prices}
               networkMode={networkMode}

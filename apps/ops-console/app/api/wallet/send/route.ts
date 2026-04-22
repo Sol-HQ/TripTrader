@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { assertCanSign } from '@/lib/signing-guard';
+import { getExecutionGateState, liveExecutionHardBlocked } from '@/lib/execution-gate';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getWalletConfig } from '@/lib/wallet-manager';
 
@@ -22,6 +23,14 @@ export async function POST(req: NextRequest) {
   if (authErr) return authErr;
   const signErr = assertCanSign();
   if (signErr) return signErr;
+
+  const gates = await getExecutionGateState();
+  if (liveExecutionHardBlocked(gates)) {
+    return NextResponse.json(
+      { error: 'Internal sends are blocked: kill switch or circuit breaker is active (Autopilot → Safety).' },
+      { status: 403 },
+    );
+  }
 
   let body: Record<string, unknown>;
   try {

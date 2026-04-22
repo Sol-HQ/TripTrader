@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { findToken, shortMint } from '@/lib/tokens';
 import { useTokenRegistry } from '@/lib/use-token-registry';
+import { authHeaders } from '@/lib/auth-headers';
 import { resolveRuleUnits } from '@/lib/ruleLabels';
 import { solscanTx } from '@/lib/solscan';
 import { showToast } from '@/lib/toast';
@@ -26,6 +27,16 @@ export interface BotLogEntry {
   source: string;
   message: string;
   strategyId?: number;
+}
+
+/** Autopilot-only run log (separate from global Event log / generic bot log). */
+export interface ApRunLogEntry {
+  id: number;
+  ts: number;
+  level: string;
+  source: string;
+  message: string;
+  detail?: Record<string, unknown>;
 }
 
 /* ─── Strategy Slot ──────────────────────────────── */
@@ -52,7 +63,7 @@ export interface StrategySlot {
 export interface StrategyRule {
   id: string;
   trigger: 'price_above' | 'price_below' | 'immediate'; // immediate = swap/send (no price trigger)
-  action: 'swap' | 'send'; // swap = token-to-token conversion, send = wallet-to-wallet transfer
+  action: 'swap' | 'send' | 'trip_circuit' | 'trip_kill'; // trip_* = fire Safety tab actions when trigger hits
   value: string;
   amount_sol: string;
   enabled: boolean;
@@ -293,10 +304,12 @@ interface Props {
   dryRun: boolean;
   rules: Rule[];
   botLogs: BotLogEntry[];
+  apRunLogs: ApRunLogEntry[];
+  onClearApRunLogs: () => void;
+  networkMode: 'devnet' | 'mainnet';
   settings: SettingsData;
   prices: Record<string, { price: number; change24h: number }>;
   walletBalances?: Record<string, number>; // wallet label → SOL balance (for readiness checks)
-  networkMode?: 'devnet' | 'mainnet';
   onModeChange: (mode: string) => void;
   onDryRunToggle: () => void;
   onClearBotLogs: () => void;
@@ -304,7 +317,7 @@ interface Props {
   onStrategiesChange?: (strategies: StrategySlot[]) => void;
 }
 
-type SubView = 'slots' | 'botlog' | 'launchpad' | 'simulator' | 'timers';
+type SubView = 'slots' | 'botlog' | 'aplog' | 'launchpad' | 'simulator' | 'timers' | 'safety';
 
 const LEVEL_LABELS: Record<string, string> = {
   info: 'INFO', warn: 'WARN', error: 'ERR', trade: 'TRADE', system: 'SYS',
@@ -316,13 +329,54 @@ const LEVEL_CLASSES: Record<string, string> = {
 /* ─── Component ──────────────────────────────────── */
 
 export default function AutopilotPanel({
-  executionMode, dryRun, rules, botLogs, settings, prices, walletBalances,
+  executionMode, dryRun, rules, botLogs, apRunLogs, settings, prices, walletBalances,
   networkMode = 'devnet',
-  onModeChange, onDryRunToggle, onClearBotLogs, onSettingChange, onStrategiesChange,
+  onModeChange, onDryRunToggle, onClearBotLogs, onClearApRunLogs, onSettingChange, onStrategiesChange,
 }: Props) {
   const [subView, setSubView] = useState<SubView>('slots');
   const [logFilter, setLogFilter] = useState<string>('all');
+  const [preflight, setPreflight] = useState<Record<string, unknown> | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [launchpadPreflight, setLaunchpadPreflight] = useState<Record<string, unknown> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const runPreflight = useCallback(async () => {
+    setPreflightLoading(true);
+    try {
+      const res = await fetch(
+        `/api/execution/preflight?network=${encodeURIComponent(networkMode)}`,
+        { headers: authHeaders() },
+      );
+      const j = (await res.json()) as Record<string, unknown>;
+      setPreflight(j);
+    } catch (e) {
+      setPreflight({ error: (e as Error).message });
+    } finally {
+      setPreflightLoading(false);
+    }
+  }, [networkMode]);
+
+  useEffect(() => {
+    if (subView === 'safety') void runPreflight();
+  }, [subView, runPreflight]);
+
+  useEffect(() => {
+    if (subView !== 'launchpad') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/execution/preflight?network=${encodeURIComponent(networkMode)}`,
+          { headers: authHeaders() },
+        );
+        const j = (await res.json()) as Record<string, unknown>;
+        if (!cancelled) setLaunchpadPreflight(j);
+      } catch {
+        if (!cancelled) setLaunchpadPreflight({ error: 'preflight failed' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [subView, networkMode]);
 
   // Clock timers — shared store with User Pilot. Mounting the hook here
   // starts the 1-second fire driver as soon as the Autopilot panel is
@@ -351,7 +405,11 @@ export default function AutopilotPanel({
           rules: Array.isArray(s.rules) ? s.rules.map((r: Partial<StrategyRule> & { id: string }) => {
             // Migrate old buy/sell actions → swap
             const oldAction = (r as { action?: string }).action;
-            const migratedAction: 'swap' | 'send' = oldAction === 'send' ? 'send' : 'swap';
+            const migratedAction: 'swap' | 'send' | 'trip_circuit' | 'trip_kill' =
+              oldAction === 'send' ? 'send'
+                : oldAction === 'trip_circuit' ? 'trip_circuit'
+                  : oldAction === 'trip_kill' ? 'trip_kill'
+                    : 'swap';
             return {
             id: r.id,
             trigger: ((r.trigger as string) === 'pct_change_up' ? 'price_above' : (r.trigger as string) === 'pct_change_down' ? 'price_below' : r.trigger) ?? 'price_above',
@@ -475,11 +533,12 @@ export default function AutopilotPanel({
     if (activeSlot === id) setActiveSlot(strategies[0].id === id ? strategies[1]?.id ?? 1 : strategies[0].id);
   }, [strategies, activeSlot]);
 
-  const addRule = useCallback((stratId: number, actionType: 'swap' | 'send' = 'swap') => {
+  const addRule = useCallback((stratId: number, actionType: 'swap' | 'send' | 'trip_circuit' | 'trip_kill' = 'swap') => {
     const strat = strategies.find((s) => s.id === stratId);
+    const isTrip = actionType === 'trip_circuit' || actionType === 'trip_kill';
     const newRule: StrategyRule = {
       id: `sr-${Date.now()}`,
-      trigger: actionType === 'send' ? 'immediate' : 'price_below',
+      trigger: actionType === 'send' ? 'immediate' : isTrip ? 'price_below' : 'price_below',
       action: actionType,
       value: '',
       amount_sol: '0.05',
@@ -489,7 +548,7 @@ export default function AutopilotPanel({
       denomination: 'SOL',
       trade_token: actionType === 'swap' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : '', // USDC default for swaps
       swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // SOL default
-      target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // monitor SOL price by default
+      target_token: isTrip || actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '', // watch SOL (or set for trip)
       amount_mode: 'spend',
       amount_source: 'fixed',
       wallet_from: '',
@@ -510,10 +569,11 @@ export default function AutopilotPanel({
   }, [strategies]);
 
   /** Insert a rule AFTER a specific index in the sequence */
-  const insertRuleAt = useCallback((stratId: number, afterIdx: number, actionType: 'swap' | 'send' = 'swap') => {
+  const insertRuleAt = useCallback((stratId: number, afterIdx: number, actionType: 'swap' | 'send' | 'trip_circuit' | 'trip_kill' = 'swap') => {
+    const isTrip = actionType === 'trip_circuit' || actionType === 'trip_kill';
     const newRule: StrategyRule = {
       id: `sr-${Date.now()}`,
-      trigger: actionType === 'send' ? 'immediate' : 'price_below',
+      trigger: actionType === 'send' ? 'immediate' : isTrip ? 'price_below' : 'price_below',
       action: actionType,
       value: '',
       amount_sol: '0.05',
@@ -523,7 +583,7 @@ export default function AutopilotPanel({
       denomination: 'SOL',
       trade_token: actionType === 'swap' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : '',
       swap_to: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
-      target_token: actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
+      target_token: isTrip || actionType === 'swap' ? 'So11111111111111111111111111111111111111112' : '',
       amount_mode: 'spend',
       amount_source: 'fixed',
       wallet_from: '',
@@ -703,6 +763,7 @@ export default function AutopilotPanel({
         if (r.action === 'swap' && (!r.trade_token || !r.swap_to)) return true;
         if (r.action === 'send' && (!r.trade_token || !r.wallet_to)) return true;
         if (r.action === 'swap' && r.trigger !== 'immediate' && !r.value) return true;
+        if ((r.action === 'trip_circuit' || r.action === 'trip_kill') && r.trigger !== 'immediate' && !r.value) return true;
         return false;
       });
       if (incomplete.length > 0) {
@@ -784,7 +845,7 @@ export default function AutopilotPanel({
   );
   const statusLabel =
     executionMode === 'autopilot' && !dryRun ? 'AUTOPILOT · LIVE' :
-    executionMode === 'autopilot' && dryRun ? 'AUTOPILOT · PAPER' :
+    executionMode === 'autopilot' && dryRun ? 'AUTOPILOT · SIM' :
     armedLockedStrategies.length > 0 && anyNotifyingRule ? `NOTIFYING (${armedLockedStrategies.length} armed)` :
     armedLockedStrategies.length > 0 ? `ARMED (${armedLockedStrategies.length}, silent)` :
     'IDLE';
@@ -820,8 +881,16 @@ export default function AutopilotPanel({
           <button className={`autopilot-mode-btn ${executionMode === 'alert' ? 'active alert' : ''}`} onClick={() => onModeChange('alert')} title="Track + toast/browser notifications when rules trigger — no trades">Notify</button>
           <button className={`autopilot-mode-btn ${executionMode === 'autopilot' ? 'active autopilot' : ''}`} onClick={() => onModeChange('autopilot')} title="Full auto-trade — notify + execute Jupiter swaps">Autopilot</button>
           <div className="autopilot-divider" />
-          <button className={`autopilot-btn ${dryRun ? '' : 'danger'}`} onClick={onDryRunToggle} title={dryRun ? 'Paper Mode — fetches real quotes, logs trades, but never submits on-chain' : 'LIVE TRADES — real SOL at risk!'}>
-            {dryRun ? '📋 Paper' : '🔴 LIVE'}
+          <button
+            className={`autopilot-btn ${dryRun ? '' : 'danger'}`}
+            onClick={onDryRunToggle}
+            title={
+              dryRun
+                ? 'Simulate: calls Jupiter /order quote API (real routes) but does not add a taker or sign. Nothing on any chain. Use to rehearse. LIVE = sign + send on the selected devnet/mainnet.'
+                : 'LIVE: server signs swaps with the trading key on this host (not Vercel). Respects the network switch.'
+            }
+          >
+            {dryRun ? '🧪 Simulate' : '🔴 LIVE'}
           </button>
         </div>
       </div>
@@ -835,22 +904,53 @@ export default function AutopilotPanel({
           <span>🔔 <strong>Notify</strong> — Prices tracked + toast/browser notifications when rules trigger. No trades executed.</span>
         )}
         {executionMode === 'autopilot' && dryRun && (
-          <span>🤖 <strong>Autopilot · Paper</strong> — Rules fire and log simulated fills with real Jupiter quotes. No SOL moves on-chain.</span>
+          <span>
+            🤖 <strong>Autopilot · Simulate</strong> — Bot calls Jupiter for <em>real quotes</em> and logs them as simulated fills; the server does not sign or send a transaction. Manual (Jupiter widget) and network devnet/mainnet are separate — flip devnet in the header for extra isolation.
+          </span>
         )}
         {executionMode === 'autopilot' && !dryRun && (
           <span>⚠️ <strong>AUTOPILOT LIVE</strong> — Armed strategies will auto-execute real Jupiter swaps. SOL is at risk.</span>
         )}
       </div>
 
+      {(settings.trading_halted || settings.circuit_breaker_tripped) && (
+        <div className="mode-explain-banner mode-explain-live" style={{ background: 'rgba(180, 40, 40, 0.25)', borderColor: 'var(--border-strong, #a44)' }}>
+          {settings.trading_halted && (
+            <span><strong>KILL SWITCH ON</strong> — Live autopilot and internal signed sends are blocked. 🧪 Simulate mode still runs. Clear in <strong>Safety</strong> when ready.</span>
+          )}
+          {!settings.trading_halted && settings.circuit_breaker_tripped && (
+            <span><strong>CIRCUIT BREAKER TRIPPED</strong> — Live execution is blocked (hourly limit or manual). Reset in <strong>Safety</strong> after review.</span>
+          )}
+        </div>
+      )}
+
       {/* ── Sub-views: Strategies | Bot Log | Launchpad ── */}
       <div className="autopilot-subtabs">
         <button className={`autopilot-subtab ${subView === 'slots' ? 'active' : ''}`} onClick={() => setSubView('slots')}>
           Strategies ({strategies.length})
         </button>
-        <button className={`autopilot-subtab ${subView === 'botlog' ? 'active' : ''}`} onClick={() => setSubView('botlog')}>
-          Bot Log
+        <button className={`autopilot-subtab ${subView === 'botlog' ? 'active' : ''}`} onClick={() => setSubView('botlog')} title="All bot events: stream, rules, trades, safety — full transparency">
+          Trading log
           {errorCount > 0 && <span className="tab-badge tab-badge-error">{errorCount}</span>}
           {tradeCount > 0 && <span className="tab-badge tab-badge-trade">{tradeCount}</span>}
+        </button>
+        <button
+          className={`autopilot-subtab ${subView === 'aplog' ? 'active' : ''}`}
+          onClick={() => setSubView('aplog')}
+          title="Autopilot-only run log (same events while mode=Autopilot, plus dev console [AP] lines)"
+        >
+          A.P. Run
+          {apRunLogs.length > 0 && <span className="tab-badge">{apRunLogs.length}</span>}
+        </button>
+        <button
+          className={`autopilot-subtab ${subView === 'safety' ? 'active' : ''}`}
+          onClick={() => setSubView('safety')}
+          title="Kill switch, circuit breaker, signing-host preflight"
+        >
+          Safety
+          {(settings.trading_halted || settings.circuit_breaker_tripped) && (
+            <span className="tab-badge tab-badge-error">!</span>
+          )}
         </button>
         <button className={`autopilot-subtab ${subView === 'launchpad' ? 'active' : ''}`} onClick={() => setSubView('launchpad')}>
           Launchpad
@@ -871,6 +971,88 @@ export default function AutopilotPanel({
       {subView === 'timers' && (
         <div className="autopilot-timers-view">
           <ClockTimers variant="full" />
+        </div>
+      )}
+
+      {subView === 'safety' && (
+        <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
+          <p style={{ marginBottom: 12, opacity: 0.9 }}>
+            <strong>Simulate vs live:</strong> use <strong>🧪 Simulate</strong> in the header to rehearse (Jupiter quote, no taker, no sign). <strong>🔴 LIVE</strong> only on a
+            host with keys (e.g. TEO), never on the Vercel mirror. Swaps and internal sends are signed by the <em>server</em> using env keys — not your browser wallet.
+          </p>
+
+          <div className="strategy-section-label">Kill switch</div>
+          <p className="launchpad-desc" style={{ marginBottom: 8 }}>
+            <Tip text="Stops all new live executions and internal signed transfers. Does not close positions. Simulate mode can still run for observation." />
+            When ON, live /api/trade/execute and internal wallet send/transfer return 403. Quote-only (simulate) still works. Clear when you are ready for live again.
+          </p>
+          <div className="setting-row" style={{ alignItems: 'center' }}>
+            <span className="setting-key">Trading halted</span>
+            <div
+              className={`setting-toggle ${settings.trading_halted ? 'on' : ''}`}
+              role="switch"
+              aria-checked={settings.trading_halted ? 'true' : 'false'}
+              title="Kill switch — block live bot execution and internal sends"
+              onClick={() => onSettingChange('trading_halted', !(settings.trading_halted ?? false))}
+            />
+            <span style={{ fontWeight: 600, color: settings.trading_halted ? 'var(--error, #e55)' : 'inherit' }}>
+              {settings.trading_halted ? 'ON — live blocked' : 'Off'}
+            </span>
+          </div>
+
+          <div className="strategy-section-label" style={{ marginTop: 20 }}>Circuit breaker</div>
+          <p className="launchpad-desc" style={{ marginBottom: 8 }}>
+            Limit how many <strong>live</strong> completed executions (strategy/ladder/autotrade) are allowed per rolling hour. When tripped, live execution stops until you reset.
+            Set to <strong>0</strong> to disable the limit.
+          </p>
+          <div className="setting-row">
+            <span className="setting-key">Max live executions / hour <Tip text="0 = no automatic trip. Count persists in this browser (localStorage)." /></span>
+            <input
+              className="setting-input"
+              type="number"
+              min={0}
+              max={10000}
+              value={settings.cb_max_trades_per_hour ?? 0}
+              onChange={(e) => onSettingChange('cb_max_trades_per_hour', Number(e.target.value))}
+            />
+          </div>
+          <div className="setting-row" style={{ alignItems: 'center' }}>
+            <span className="setting-key">Breaker tripped</span>
+            <span style={{ fontWeight: 600, color: settings.circuit_breaker_tripped ? 'var(--error, #e55)' : 'inherit' }}>
+              {settings.circuit_breaker_tripped ? 'YES — live blocked' : 'No'}
+            </span>
+            <button
+              type="button"
+              className="autopilot-btn"
+              disabled={!settings.circuit_breaker_tripped}
+              onClick={() => onSettingChange('circuit_breaker_tripped', false)}
+            >
+              Reset breaker
+            </button>
+          </div>
+
+          <div className="strategy-section-label" style={{ marginTop: 20 }}>Preflight (signing host)</div>
+          <p className="launchpad-desc" style={{ marginBottom: 8 }}>
+            Verifies you are not on Vercel, kill/ CB flags from DB, and that live routes are allowed before you go LIVE.
+          </p>
+          <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
+            {preflightLoading ? 'Checking…' : 'Run preflight'}
+          </button>
+          {preflight && (
+            <pre
+              style={{
+                marginTop: 12,
+                padding: 12,
+                background: 'var(--bg-muted, #1a1a1f)',
+                borderRadius: 8,
+                fontSize: 12,
+                overflow: 'auto',
+                maxHeight: 200,
+              }}
+            >
+              {JSON.stringify(preflight, null, 2)}
+            </pre>
+          )}
         </div>
       )}
 
@@ -1056,6 +1238,7 @@ export default function AutopilotPanel({
                           const ruleDep = r.dependency ?? 'none';
                           const isSwap = r.action === 'swap';
                           const isSend = r.action === 'send';
+                          const isTrip = r.action === 'trip_circuit' || r.action === 'trip_kill';
                           const isChain = !!r.chain_group;
                           const ruleActive = r.enabled && r.locked;
                           // Inter-actions that fire AFTER this rule
@@ -1071,7 +1254,7 @@ export default function AutopilotPanel({
                               )}
                               {/* ── Rule Card ── */}
                               <div className={`strategy-rule-card type-${ruleType} ${ruleActive ? 'armed' : r.enabled ? 'enabled' : 'disabled'} ${r.locked ? 'rule-locked' : ''} seq-${r.status} ${seqActive && r.status === 'pending' ? 'seq-next' : ''} ${isChain ? `chain-card chain-leg-${r.chain_leg ?? 'A'}` : ''}`}
-                                data-action={isSend ? 'send' : isChain ? 'chain' : 'swap'}>
+                                data-action={isTrip ? 'trip' : isSend ? 'send' : isChain ? 'chain' : 'swap'}>
                                 {/* Card header: reorder + action badge + ON/OFF + LOCK + delete */}
                                 <div className="sr-card-header">
                                   <div className="sr-card-left">
@@ -1089,8 +1272,8 @@ export default function AutopilotPanel({
                                     }>
                                       {r.status === 'confirmed' ? '✓✓' : r.status === 'filled' ? '✓' : seqActive && r.status === 'pending' ? '●' : '○'}
                                     </span>
-                                    <span className={`sr-action-badge ${isSend ? 'send' : isChain ? 'chain' : 'swap'}`}>
-                                      {isSend ? 'SEND' : isChain ? `CHAIN ${r.chain_leg ?? ''}` : 'SWAP'}
+                                    <span className={`sr-action-badge ${isTrip ? 'trip' : isSend ? 'send' : isChain ? 'chain' : 'swap'}`}>
+                                      {isTrip ? (r.action === 'trip_circuit' ? 'TRIP·CB' : 'TRIP·KILL') : isSend ? 'SEND' : isChain ? `CHAIN ${r.chain_leg ?? ''}` : 'SWAP'}
                                     </span>
                                     <span className={`sr-type-badge ${ruleType}`}>{ruleType === 'autopilot' ? 'AUTO' : 'USER'}</span>
                                     {ruleActive && <span className="sr-armed-pill">● ARMED</span>}
@@ -1106,12 +1289,52 @@ export default function AutopilotPanel({
                                       disabled={activeStrategy.locked || !r.enabled || (r.action === 'swap' && !r.tokens_locked && !r.locked)}
                                       title={r.locked ? 'Unlock — rule will not fire while unlocked'
                                         : (r.action === 'swap' && !r.tokens_locked) ? 'Lock quote tokens first 🪙🔓 before locking rule'
+                                        : (isTrip && r.trigger !== 'immediate' && !r.target_locked) ? 'Lock price trigger (🎯) first'
                                         : 'Lock — rule must be ON + LOCKED to fire'}>
                                       {r.locked ? '🔒' : '🔓'}</button>
                                     <button className="sr-delete" onClick={() => deleteRule(activeStrategy.id, r.id)}
                                       disabled={activeStrategy.locked || r.locked} title="Delete rule">×</button>
                                   </div>
                                 </div>
+
+                                {isTrip && (() => {
+                                  const isLocked = activeStrategy.locked || r.locked;
+                                  return (
+                                    <div className="sr-card-trip" style={{ padding: '8px 12px' }}>
+                                      <p className="launchpad-desc" style={{ marginBottom: 8 }}>
+                                        Flips <strong>{r.action === 'trip_circuit' ? 'circuit breaker' : 'kill switch'}</strong> when the trigger hits (Autopilot → Safety). In <strong>Simulate</strong> mode, logs only — no setting change.
+                                      </p>
+                                      <div className="sr-card-trigger-row">
+                                        <select className="sr-select" value={r.trigger} title="When to trip"
+                                          disabled={isLocked || r.target_locked}
+                                          onChange={(e) => updateRule(activeStrategy.id, r.id, { trigger: e.target.value as StrategyRule['trigger'] })}>
+                                          <option value="price_above">Price Above</option>
+                                          <option value="price_below">Price Below</option>
+                                          <option value="immediate">Immediate</option>
+                                        </select>
+                                        {r.trigger !== 'immediate' && (
+                                          <>
+                                            <select className="sr-token-select sr-target-token" value={r.target_token ?? ''}
+                                              disabled={isLocked || r.target_locked}
+                                              onChange={(e) => updateRule(activeStrategy.id, r.id, { target_token: e.target.value })}>
+                                              <option value="">Watch...</option>
+                                              {allTokens.map((t) => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+                                            </select>
+                                            <span className="sr-dollar">$</span>
+                                            <input className="sr-value" type="number" value={r.value} placeholder="USD"
+                                              disabled={isLocked || r.target_locked}
+                                              onChange={(e) => updateRule(activeStrategy.id, r.id, { value: e.target.value })} />
+                                            <button className={`sr-target-lock-btn ${r.target_locked ? 'locked' : ''}`}
+                                              onClick={() => updateRule(activeStrategy.id, r.id, { target_locked: !r.target_locked })}
+                                              disabled={activeStrategy.locked || r.locked}>
+                                              {r.target_locked ? '🎯🔒' : '🎯🔓'}
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
 
                                 {/* Card body: SWAP layout */}
                                 {isSwap && (() => {
@@ -1632,6 +1855,12 @@ export default function AutopilotPanel({
                           <button className="strategy-add-rule-btn send" onClick={() => addRule(activeStrategy.id, 'send')}>
                             + Send
                           </button>
+                          <button className="strategy-add-rule-btn" onClick={() => addRule(activeStrategy.id, 'trip_circuit')} title="Rule that trips the global circuit breaker when price hits">
+                            + Trip CB
+                          </button>
+                          <button className="strategy-add-rule-btn" onClick={() => addRule(activeStrategy.id, 'trip_kill')} title="Rule that engages the global kill switch when price hits">
+                            + Trip Kill
+                          </button>
                         </div>
                       )}
 
@@ -2039,6 +2268,32 @@ export default function AutopilotPanel({
         </div>
       )}
 
+      {subView === 'aplog' && (
+        <div className="autopilot-botlog">
+          <p className="launchpad-desc" style={{ margin: '0 0 8px' }}>
+            Autopilot-only run log: <strong>SSE/price stream</strong> status lines plus <strong>evaluator and tick</strong> bot lines while <strong>global mode = Autopilot</strong>. Not the bottom Event log. In dev, also mirrored to <code>console.log(&apos;[AP]&apos;, …)</code>.
+          </p>
+          {apRunLogs.length > 0 && <button className="autopilot-btn" onClick={onClearApRunLogs} style={{ marginBottom: 8 }}>Clear A.P. Run</button>}
+          {apRunLogs.length === 0 ? (
+            <div className="empty-state"><span>Switch to Autopilot mode and arm strategies — activity will land here</span></div>
+          ) : (
+            <div className="bot-alerts-list">
+              {apRunLogs.map((e) => {
+                const time = new Date(e.ts).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                return (
+                  <div className={`bot-log-entry ${LEVEL_CLASSES[e.level] ?? ''}`} key={e.id}>
+                    <span className="bot-log-time">{time}</span>
+                    <span className="bot-log-source">{e.source}</span>
+                    <span className="bot-log-msg">{e.message}</span>
+                    {e.detail && <pre style={{ fontSize: 10, margin: '4px 0 0', opacity: 0.85 }}>{JSON.stringify(e.detail)}</pre>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ════════════════════════════════════════ */}
       {/* ── LAUNCHPAD VIEW ───────────────────── */}
       {/* ════════════════════════════════════════ */}
@@ -2054,8 +2309,8 @@ export default function AutopilotPanel({
             {executionMode === 'observe' && (
               <>
                 <strong>👁 Observe mode active</strong> — armed strategies track prices and log rule hits only.
-                <em> No alerts will fire. No trades will execute — not even paper trades.</em>
-                {' '}To see paper fills, switch to <strong>Autopilot</strong> with <strong>Paper</strong> on.
+                <em> No alerts will fire. No trades will execute — not even simulate.</em>
+                {' '}To see simulated fills, switch to <strong>Autopilot</strong> with <strong>🧪 Simulate</strong> on.
               </>
             )}
             {executionMode === 'alert' && (
@@ -2067,7 +2322,7 @@ export default function AutopilotPanel({
             )}
             {executionMode === 'autopilot' && dryRun && (
               <>
-                <strong>🧪 Autopilot · Paper</strong> — armed strategies fetch real Jupiter quotes and log simulated fills.
+                <strong>🧪 Autopilot · Simulate</strong> — armed strategies fetch real Jupiter quotes and log simulated fills.
                 <em> No SOL leaves your wallet.</em>
               </>
             )}
@@ -2077,6 +2332,37 @@ export default function AutopilotPanel({
               </>
             )}
           </div>
+
+          {launchpadPreflight && (
+            <div
+              className="launchpad-preflight-strip"
+              style={{
+                margin: '8px 0 0',
+                padding: '10px 12px',
+                borderRadius: 8,
+                fontSize: 13,
+                border: '1px solid var(--border-subtle, #333)',
+                background: launchpadPreflight.preflightOk ? 'rgba(0, 90, 60, 0.25)' : 'rgba(90, 50, 0, 0.3)',
+              }}
+            >
+              <strong>Preflight</strong>
+              {' '}
+              {launchpadPreflight.preflightOk ? 'OK — signing host + wallet' : 'Review before LIVE'}
+              {' · '}
+              canSign={String((launchpadPreflight as { canSign?: boolean }).canSign)}
+              {' · '}
+              tradingKey=
+              {String((launchpadPreflight as { wallet?: { tradingKeyConfigured?: boolean } }).wallet?.tradingKeyConfigured)}
+              {' · '}
+              SOL=
+              {(() => {
+                const sol = (launchpadPreflight as { wallet?: { tradingSol?: number | null } }).wallet?.tradingSol;
+                return sol == null ? '—' : sol.toFixed(4);
+              })()}
+              {' · '}
+              hardStop={String((launchpadPreflight as { hardStop?: boolean }).hardStop)}
+            </div>
+          )}
 
           {/* Arm confirmation dialog */}
           {confirmArm && (() => {
@@ -2104,7 +2390,7 @@ export default function AutopilotPanel({
                       )}
                       {dryRun && (
                         <div className="launchpad-confirm-info">
-                          🧪 Dry Run mode — trades will be simulated, no real SOL moves.
+                          🧪 Simulate — quotes only, no signed transaction.
                         </div>
                       )}
                     </div>
@@ -2124,7 +2410,7 @@ export default function AutopilotPanel({
                         }
                         setConfirmArm(null);
                       }}>
-                      {confirmArm.action === 'arm' ? (dryRun ? 'ARM (Dry Run)' : 'ARM — CONFIRM') : 'DISARM'}
+                      {confirmArm.action === 'arm' ? (dryRun ? 'ARM (Simulate)' : 'ARM — CONFIRM') : 'DISARM'}
                     </button>
                   </div>
                 </div>
@@ -2179,6 +2465,7 @@ export default function AutopilotPanel({
                 if (r.action === 'swap' && (!r.trade_token || !r.swap_to)) return true;
                 if (r.action === 'send' && (!r.trade_token || !r.wallet_to)) return true;
                 if (r.action === 'swap' && r.trigger !== 'immediate' && !r.value) return true;
+                if ((r.action === 'trip_circuit' || r.action === 'trip_kill') && r.trigger !== 'immediate' && !r.value) return true;
                 return false;
               });
               return (
@@ -2352,7 +2639,7 @@ export default function AutopilotPanel({
                         <span className="status-dot green pulse" />
                         {executionMode === 'observe' ? 'Armed · OBSERVE only (no fire)' :
                          executionMode === 'alert'   ? 'Armed · NOTIFY only (no trades)' :
-                         dryRun ? 'Armed · Paper' : 'Armed · LIVE'}
+                         dryRun ? 'Armed · Sim' : 'Armed · LIVE'}
                       </span>
                     )}
                     <button
@@ -2372,7 +2659,7 @@ export default function AutopilotPanel({
             <div className="launchpad-summary">
               {armedCount} of {strategies.length} strategies armed ·
               Mode: <strong>{executionMode}</strong> ·
-              {dryRun ? ' 🧪 Dry Run' : ' 🔴 LIVE TRADES'}
+              {dryRun ? ' 🧪 Simulate' : ' 🔴 LIVE TRADES'}
             </div>
           </div>
         </div>

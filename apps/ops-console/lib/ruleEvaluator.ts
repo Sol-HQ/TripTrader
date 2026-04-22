@@ -44,6 +44,8 @@ interface EvalContext {
   networkMode?: 'devnet' | 'mainnet';
   slippageBps?: number;      // execution slippage tolerance in basis points (defaults to 50 = 0.5%)
   addLog: (source: string, msg: string) => void;
+  /** When true, legacy rule autopilot trades are not fired (kill / circuit). */
+  autopilotExecutionBlocked?: boolean;
   addUserAlert: (alert: {
     ruleId: string;
     tokenMint: string;
@@ -214,6 +216,11 @@ export function evaluateRules(rules: EvalRule[], ctx: EvalContext) {
       });
       showToast('warning', 'Price Alert', detail);
     } else if (effectiveMode === 'autopilot') {
+      if (ctx.autopilotExecutionBlocked) {
+        ctx.addLog('rule', `[BLOCKED] ${detail}`);
+        ctx.addBotLog('warn', 'safety', 'Legacy rule autopilot blocked — kill switch or circuit breaker (see Autopilot → Safety).');
+        continue;
+      }
       // ── AUTOPILOT: tracking + alert + auto-execute trade ──
       ctx.addUserAlert({
         ruleId: rule.id,
@@ -331,9 +338,12 @@ export interface LadderEvalContext {
   addBotLog: (level: string, source: string, message: string) => void;
   onStepFilled: (stepIdx: number, looped: boolean) => void;
   onTradeExecuted?: () => void;
+  /** When true, ladder steps do not submit (kill / circuit on live). */
+  autopilotExecutionBlocked?: boolean;
 }
 
 export function evaluateLadder(ctx: LadderEvalContext) {
+  if (ctx.autopilotExecutionBlocked) return;
   if (ctx.ladderMode === 'off') return;
   if (ctx.steps.length === 0) return;
   if (ctx.currentPrice <= 0) return;
@@ -439,7 +449,7 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
 export interface StrategyRuleEval {
   id: string;
   trigger: 'price_above' | 'price_below' | 'immediate';
-  action: 'swap' | 'send';
+  action: 'swap' | 'send' | 'trip_circuit' | 'trip_kill';
   value: string;
   amount_sol: string;
   enabled: boolean;
@@ -484,9 +494,13 @@ export interface StrategyRuleEvalContext {
   addBotLog: (level: string, source: string, message: string) => void;
   onRuleFilled: (result: RuleFilledResult) => void;
   onTradeExecuted?: () => void;
+  /** When true, strategy rules do not fire (kill / circuit). */
+  autopilotExecutionBlocked?: boolean;
+  onSettingsPatch?: (key: 'circuit_breaker_tripped' | 'trading_halted', value: boolean) => void;
 }
 
 export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
+  if (ctx.autopilotExecutionBlocked) return;
   if (ctx.rules.length === 0) return;
   if (ctx.currentPrice <= 0) return;
 
@@ -543,7 +557,10 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     switch (rule.trigger) {
       case 'immediate':
         triggered = true;
-        detail = `${ctx.tokenSymbol} SWAP (immediate)`;
+        detail =
+          rule.action === 'trip_circuit' || rule.action === 'trip_kill'
+            ? `Safety trip (immediate) — ${rule.action === 'trip_circuit' ? 'circuit' : 'kill'}`
+            : `${ctx.tokenSymbol} SWAP (immediate)`;
         break;
       case 'price_above': {
         const effectiveHigh = Math.max(ctx.currentPrice, ctx.tickHigh ?? ctx.currentPrice, ctx.previousPrice);
@@ -569,7 +586,9 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     let amount: number;
     let chainedLamports: string | undefined;
 
-    if (rule.amount_source === 'prev_output') {
+    if (rule.action === 'trip_circuit' || rule.action === 'trip_kill') {
+      amount = 0;
+    } else if (rule.amount_source === 'prev_output') {
       // Find the most recent filled rule above this one that has a filled_output
       const prevFilled = ctx.rules.slice(0, i).reverse().find(r =>
         (r.status === 'filled' || r.status === 'confirmed') && r.filled_output
@@ -588,7 +607,9 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
 
     const inputSym = findToken(rule.trade_token ?? '')?.symbol ?? (rule.trade_token === SOL_MINT ? 'SOL' : 'tokens');
     const amountLabel = chainedLamports ? `← prev output (${amount.toFixed(4)} ${inputSym})` : `${amount} ${inputSym}`;
-    const fullDetail = `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amountLabel} — ${detail}`;
+    const fullDetail = (rule.action === 'trip_circuit' || rule.action === 'trip_kill')
+      ? `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action === 'trip_circuit' ? 'TRIP CIRCUIT' : 'TRIP KILL'} — ${detail}`
+      : `[${ctx.strategyName}] Rule #${i + 1}: ${rule.action.toUpperCase()} ${amountLabel} — ${detail}`;
 
     ctx.addLog('strategy', fullDetail);
     ctx.addBotLog('trade', 'strategy', `${ctx.dryRun ? '[PAPER] ' : ''}${fullDetail}`);
@@ -597,6 +618,12 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
     // Mark this rule in-flight BEFORE firing — blocks next tick from re-firing.
     // The fire functions remove it in their finally blocks.
     inFlightTrades.add(`strat:${rule.id}`);
+
+    if (rule.action === 'trip_circuit' || rule.action === 'trip_kill') {
+      void fireSafetyTripRule(rule, ctx, i);
+      if (ctx.seqMode === 'sequential') break;
+      continue;
+    }
 
     // Fire trade
     if (rule.action === 'send') {
@@ -608,6 +635,50 @@ export function evaluateStrategyRules(ctx: StrategyRuleEvalContext) {
 
     // In sequential mode, only fire one rule per tick
     if (ctx.seqMode === 'sequential') break;
+  }
+}
+
+/**
+ * trip_circuit / trip_kill — persist settings via same PATCH as Safety tab.
+ */
+async function fireSafetyTripRule(rule: StrategyRuleEval, ctx: StrategyRuleEvalContext, idx: number) {
+  const isKill = rule.action === 'trip_kill';
+  const key: 'trading_halted' | 'circuit_breaker_tripped' = isKill ? 'trading_halted' : 'circuit_breaker_tripped';
+  const label = isKill ? 'Kill switch' : 'Circuit breaker';
+
+  if (ctx.dryRun) {
+    ctx.addBotLog('warn', 'strategy', `[PAPER] Would set ${key}=true — ${label} (not saved)`);
+    showToast('warning', 'Paper safety trip', `${label} would trip — not saved in simulate mode`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'simulated' });
+    inFlightTrades.delete(`strat:${rule.id}`);
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ key, value: true }),
+    });
+    if (res.ok) {
+      showToast('alert', 'Safety', `${label} is now ON`);
+      ctx.addBotLog('warn', 'strategy', `SET ${key}=true — ${label} (from strategy rule)`);
+      ctx.onRuleFilled({ ruleId: rule.id, status: 'confirmed' });
+      ctx.onSettingsPatch?.(key, true);
+    } else {
+      const errJ = await res.json().catch(() => ({})) as { error?: string };
+      const err = errJ.error ?? res.statusText;
+      showToast('alert', 'Safety trip failed', err);
+      ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} ${label} failed: ${err}`);
+      ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: err });
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast('alert', 'Safety trip', msg);
+    ctx.addBotLog('error', 'strategy', `Rule #${idx + 1} ${label} error: ${msg}`);
+    ctx.onRuleFilled({ ruleId: rule.id, status: 'failed', error: msg });
+  } finally {
+    inFlightTrades.delete(`strat:${rule.id}`);
   }
 }
 

@@ -46,14 +46,15 @@ The UI is split into two zones:
 - Internal transfers between trading ↔ funding are server-signed
 - External sends (devnet only) require explicit address input
 
-### API Routes (12)
+### API Routes (13+)
 - `/api/agent/chat` — AI chat with Ollama/Groq + knowledge base
 - `/api/chart/spot` — current token price
 - `/api/chart/stream` — SSE price stream for live updates
 - `/api/jupiter/quote` — Jupiter V2 quote with route details
 - `/api/positions` — token position tracking
 - `/api/rules` — trigger rule CRUD
-- `/api/settings` — user settings persistence
+- `/api/settings` — user settings persistence (`trading_halted`, `circuit_breaker_tripped`, `cb_max_trades_per_hour`, etc.)
+- `/api/execution/preflight` — signing-host + kill + circuit breaker snapshot for operator UI
 - `/api/trade/execute` — server-signed swap execution via Jupiter
 - `/api/wallet/balances` — wallet config + SOL/token balances + diagnostics
 - `/api/wallet/transfer` — internal wallet-to-wallet transfers

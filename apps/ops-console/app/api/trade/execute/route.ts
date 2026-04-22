@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { assertCanSign } from '@/lib/signing-guard';
+import { getExecutionGateState, liveExecutionHardBlocked } from '@/lib/execution-gate';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
 import { PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
@@ -72,6 +73,19 @@ export async function POST(req: NextRequest) {
     network?: 'devnet' | 'mainnet';
     clientNonce?: string;
   };
+
+  if (!dryRun) {
+    const gates = await getExecutionGateState();
+    if (liveExecutionHardBlocked(gates)) {
+      return NextResponse.json(
+        {
+          error:
+            'Live execution is blocked: kill switch is ON and/or the circuit breaker has tripped. Open Autopilot → Safety to review.',
+        },
+        { status: 403 },
+      );
+    }
+  }
 
   if (!inputMint || !outputMint || !amountLamports || !side) {
     return NextResponse.json(

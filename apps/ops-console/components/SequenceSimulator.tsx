@@ -289,8 +289,10 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
   // roundtrip suggestion from inventoryChecks, we use the suggested amount in
   // the displayed label so the timeline reflects "what would a perfect
   // roundtrip look like?" — the actual rule config in Supabase is UNTOUCHED.
-  const simRules: SimRule[] = useMemo(() =>
-    strategy.rules.map((r, i) => {
+  const simRules: SimRule[] = useMemo(() => {
+    const out: SimRule[] = [];
+    strategy.rules.forEach((r, i) => {
+      if (r.action !== 'swap' && r.action !== 'send') return;
       const info = resolveRuleLabel(r, i);
       const check = inventoryChecks[i];
       const useLinked = linkAmounts && check?.suggestedAmount && check?.suggestedUnit && (check.issue === 'mismatch' || check.issue === 'insufficient');
@@ -300,7 +302,7 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
       const arrow = r.action === 'swap' ? `${info.from} → ${info.to}` : '';
       const trig = r.trigger === 'immediate' ? 'immediate' : `${r.trigger.replace('_', ' ')} $${r.value}`;
       const linkedTag = useLinked ? ' [linked]' : '';
-      return {
+      out.push({
         id: r.id,
         index: i,
         trigger: r.trigger,
@@ -310,9 +312,10 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
         enabled: r.enabled,
         dependency: r.dependency,
         label: `Rule #${i + 1}: ${action} ${effAmt} ${effUnit}${arrow ? ` (${arrow})` : ''} — ${trig}${linkedTag}`,
-      };
-    }),
-  [strategy.rules, resolveRuleLabel, inventoryChecks, linkAmounts]);
+      });
+    });
+    return out;
+  }, [strategy.rules, resolveRuleLabel, inventoryChecks, linkAmounts]);
 
   const runSim = useCallback(() => {
     setRunning(true);

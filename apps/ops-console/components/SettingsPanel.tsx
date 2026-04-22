@@ -48,6 +48,12 @@ export interface SettingsData {
   dca_interval_ms: number;
   dca_amount_sol: number;
   execution_backend: string;  // 'jupiter' | 'helius'
+  /** Kill switch: when true, autopilot does not execute live trades or internal signed sends. */
+  trading_halted?: boolean;
+  /** Set true when hourly live trade count exceeds cb_max_trades_per_hour (or manually). */
+  circuit_breaker_tripped?: boolean;
+  /** 0 = circuit limit off. Counts live strategy/ladder/autotrade completions in a rolling hour (client). */
+  cb_max_trades_per_hour?: number;
   // ── Retention knobs (migration 010) ──
   agent_conversation_days?: number;
   agent_context_days?: number;

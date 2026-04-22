@@ -20,6 +20,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'helius_rps_override', 'jupiter_rps_override',
   'retention_hours', 'jupiter_price_poll_ms', 'helius_health_poll_ms',
   'execution_mode', 'dry_run', 'network',
+  'trading_halted', 'circuit_breaker_tripped', 'cb_max_trades_per_hour',
   'max_trade_size_sol', 'slippage_bps', 'log_level',
   'stop_loss_pct', 'take_profit_pct', 'trailing_stop_pct',
   'max_open_positions', 'min_sol_reserve',
@@ -50,6 +51,7 @@ const SETTING_BOUNDS: Record<string, { min?: number; max?: number; type?: 'numbe
   buy_cooldown_ms:          { min: 0,   max: 3_600_000, type: 'number' },
   sell_cooldown_ms:         { min: 0,   max: 3_600_000, type: 'number' },
   dca_interval_ms:          { min: 10_000, max: 24 * 3_600_000, type: 'number' },
+  cb_max_trades_per_hour:   { min: 0,   max: 10_000,  type: 'number' },
 };
 
 function validateSettingValue(key: string, value: unknown): string | null {
@@ -72,6 +74,11 @@ export async function PATCH(req: Request) {
   if (!key) return NextResponse.json({ error: 'key required' }, { status: 400 });
   if (!ALLOWED_SETTINGS_KEYS.has(key)) {
     return NextResponse.json({ error: `Unknown setting key: ${key}` }, { status: 400 });
+  }
+  if (key === 'trading_halted' || key === 'circuit_breaker_tripped') {
+    if (typeof value !== 'boolean') {
+      return NextResponse.json({ error: `${key} must be a boolean` }, { status: 400 });
+    }
   }
   const validationErr = validateSettingValue(key, value);
   if (validationErr) {
