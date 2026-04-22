@@ -1231,13 +1231,22 @@ export default function AutopilotPanel({
 
           <div className="strategy-section-label" style={{ marginTop: 20 }}>Signing check</div>
           <p className="launchpad-desc" style={{ marginBottom: 8 }}>
-            Quick health read: can this <strong>website’s server</strong> sign, and are kill switch / breaker off?
-            <strong> Check this page</strong> = the server behind the URL in your address bar.
-            <strong> Check trading box</strong> = same check on the <em>other</em> copy of the app (only if you use it — see below).
+            Quick read: can the <strong>server behind the URL in your address bar</strong> sign, and are kill switch / circuit breaker off?
+            <br />
+            <strong>Check this page</strong> = ask that server. <strong>Check trading box</strong> = ask your key machine (only if you set <code>TEO_OPS_CONSOLE_URL</code> — see below).
           </p>
-          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12, opacity: 0.9 }}>
-            <strong>If you always open this site on the trading machine</strong> (its URL, keys on that same host), you only need <strong>Check this page</strong> — no <code>TEO_OPS_CONSOLE_URL</code> setup. That env is for when you open a <em>different</em> website (e.g. a hosted build) and still want a button to ask your trading host “are you healthy?” over HTTPS — the app can’t auto-discover that URL from code; you point it once in env. Nothing here SSH’s into the box; that’s a separate ops path if you add it.
+          <p className="launchpad-desc" style={{ marginBottom: 6, fontSize: 12, opacity: 0.9 }}>
+            <strong>Only use the trading machine’s URL in the browser?</strong> You do <em>not</em> need to type <code>TEO_OPS_CONSOLE_URL</code> anywhere. Click <strong>Check this page</strong> and read the green/red block.
           </p>
+          <details style={{ marginBottom: 10, fontSize: 12, opacity: 0.92 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>I use Vercel (or another URL) in the tab but keys stay on the trading box — what do I type?</summary>
+            <ol style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.5 }}>
+              <li>On the <strong>non-box</strong> deploy (e.g. Vercel <strong>Settings → Environment variables</strong>): set <code>TEO_OPS_CONSOLE_URL</code> to the <strong>https base</strong> of the app on the trading machine (no trailing slash), and <code>SITE_PIN</code> to the <strong>exact same</strong> value as on the box.</li>
+              <li>On the <strong>trading machine</strong> (<code>apps/ops-console/.env.local</code> or your service env): <code>SITE_PIN</code> must match; keys already there for LIVE.</li>
+              <li>Redeploy Vercel after env changes. The public Vercel server must be able to reach that URL (tunnel / DNS — not a raw home LAN IP).</li>
+            </ol>
+            <p style={{ margin: '8px 0 0' }}>Step-by-step table: <code>docs/SIGNING-CHECK-ENV.md</code> in the repo.</p>
+          </details>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
               {preflightLoading ? 'Checking…' : 'Check this page'}
