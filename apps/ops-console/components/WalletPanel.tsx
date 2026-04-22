@@ -166,6 +166,10 @@ export default function WalletPanel({
   const shortAddr = (addr: string) =>
     addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr;
 
+  /** `signingHost === false` only on Vercel; omit/undefined = assume signing-capable (older API). */
+  const onSigningHost = config?.signingHost !== false;
+  const hostedReadonly = !!config && config.signingHost === false;
+
   // Find which strategies are locked to the trading wallet
   const tradingStrategies = strategies.filter((s) => s.armed && s.token_mint);
   const tradingAddr = config?.tradingAddress ?? tradingWallet?.address ?? '';
@@ -181,9 +185,36 @@ export default function WalletPanel({
       <div className="wallet-panel">
         <div className="wallet-setup-notice">
           <div className="wallet-setup-title">
-            {hasEnvButBadFormat ? '⚠ Wallet Key Format Error' : 'Wallet Setup Required'}
+            {hasEnvButBadFormat ? '⚠ Wallet Key Format Error' : config.signingHost === false ? 'No wallet addresses in this environment' : 'Wallet Setup Required'}
           </div>
-          {hasEnvButBadFormat ? (
+          {config.signingHost === false && !hasEnvButBadFormat && (
+            <div className="wallet-setup-steps">
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">1</span>
+                <span>
+                  The hosted app does not store private keys. For signing and transfers, use ops-console on your trading host (e.g. TEO/Optimus) or run <code>pnpm dev</code> locally.
+                </span>
+              </div>
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">2</span>
+                <span>
+                  To see balances only here, set <code>TRADING_WALLET_ADDRESS</code> / <code>FUNDING_WALLET_ADDRESS</code> in Vercel (public addresses, not secrets).
+                </span>
+              </div>
+            </div>
+          )}
+          {config.signingHost === false && hasEnvButBadFormat && (
+            <div className="wallet-setup-steps">
+              <div className="wallet-setup-step">
+                <span className="wallet-step-num">!</span>
+                <span>
+                  {tradingEnvSet && !config.tradingKeyConfigured && 'TRADING_WALLET_PRIVATE_KEY is set but failed to decode — must be base58 (64 bytes). '}
+                  {fundingEnvSet && !config.fundingKeyConfigured && 'FUNDING_WALLET_PRIVATE_KEY is set but failed to decode.'}
+                </span>
+              </div>
+            </div>
+          )}
+          {config.signingHost !== false && hasEnvButBadFormat ? (
             <div className="wallet-setup-steps">
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">!</span>
@@ -197,7 +228,8 @@ export default function WalletPanel({
                 <span>Export from Phantom: Settings → Security → Export Private Key → paste the base58 string</span>
               </div>
             </div>
-          ) : (
+          ) : null}
+          {config.signingHost !== false && !hasEnvButBadFormat && (
             <div className="wallet-setup-steps">
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">1</span>
@@ -220,6 +252,14 @@ export default function WalletPanel({
 
   return (
     <div className="wallet-panel">
+      {hostedReadonly && (
+        <div className="wallet-hosted-banner" title="Vercel and similar hosts never run assertCanSign; balances here are from public RPC + public addresses.">
+          <span className="wallet-hosted-banner-icon">ℹ</span>
+          <span>
+            <strong>Hosted view:</strong> this deployment does not sign transactions. What you see below reflects addresses and balances for this app only. Server-side signing and keys live on your trading host (e.g. TEO/Optimus) or a local <code>pnpm dev</code> — not in this process.
+          </span>
+        </div>
+      )}
       {/* ── Portfolio Bar ── */}
       <div className="wallet-portfolio-bar">
         <div className="wallet-portfolio-label">Total Portfolio</div>
@@ -283,9 +323,17 @@ export default function WalletPanel({
                 </div>
               )}
               <div className="wallet-status-row">
-                <span className={`wallet-status-dot ${config?.fundingKeyConfigured ? 'dot-green' : 'dot-yellow'}`} />
+                <span
+                  className={`wallet-status-dot ${
+                    onSigningHost ? (config?.fundingKeyConfigured ? 'dot-green' : 'dot-yellow') : 'dot-yellow'
+                  }`}
+                />
                 <span className="wallet-status-text">
-                  {config?.fundingKeyConfigured
+                  {!onSigningHost
+                    ? config?.fundingKeyConfigured
+                      ? 'Key in env, but this deployment never signs — remove keys from hosted env; use a signing host.'
+                      : 'View-only on this service — no funding private key in this process.'
+                    : config?.fundingKeyConfigured
                     ? `Key loaded — can sign transfers (${networkMode})`
                     : `Address-only — read-only mode (${networkMode})`}
                 </span>
@@ -303,9 +351,19 @@ export default function WalletPanel({
                 <CopyAddr address={config.fundingAddress} label={shortAddr(config.fundingAddress)} networkMode={networkMode} />
               </div>
               <div className="wallet-status-row">
-                <span className={`wallet-status-dot ${config.fundingKeyConfigured ? 'dot-green' : 'dot-yellow'}`} />
+                <span
+                  className={`wallet-status-dot ${
+                    onSigningHost ? (config.fundingKeyConfigured ? 'dot-green' : 'dot-yellow') : 'dot-yellow'
+                  }`}
+                />
                 <span className="wallet-status-text">
-                  {config.fundingKeyConfigured ? 'Key loaded — can transfer' : 'Watch-only'}
+                  {!onSigningHost
+                    ? config.fundingKeyConfigured
+                      ? 'Key in env, but this deployment never signs — remove keys from hosted env.'
+                      : 'View-only on this service — no funding private key in this process.'
+                    : config.fundingKeyConfigured
+                    ? 'Key loaded — can transfer'
+                    : 'Watch-only'}
                 </span>
               </div>
             </div>
@@ -367,14 +425,28 @@ export default function WalletPanel({
                 </div>
               )}
               <div className="wallet-status-row">
-                <span className={`wallet-status-dot ${config?.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
+                <span
+                  className={`wallet-status-dot ${
+                    onSigningHost
+                      ? config?.tradingKeyConfigured
+                        ? 'dot-green'
+                        : 'dot-red'
+                      : config?.tradingKeyConfigured
+                      ? 'dot-yellow'
+                      : 'dot-yellow'
+                  }`}
+                />
                 <span className="wallet-status-text">
-                  {config?.tradingKeyConfigured
+                  {!onSigningHost
+                    ? config?.tradingKeyConfigured
+                      ? 'Key in env, but this deployment never signs — remove keys from hosted env; use a signing host.'
+                      : 'View-only on this service — private keys are not in this process (expected on Vercel).'
+                    : config?.tradingKeyConfigured
                     ? `Key loaded — trades active (${networkMode})`
                     : `Key not loaded — read-only (${networkMode})`}
                 </span>
               </div>
-              {!config?.tradingKeyConfigured && diagnostics?.tradingKeyError && (
+              {!config?.tradingKeyConfigured && diagnostics?.tradingKeyError && (onSigningHost || !/TRADING_WALLET_PRIVATE_KEY is not set/i.test(diagnostics.tradingKeyError)) && (
                 <div className="wallet-key-error">⚠ {diagnostics.tradingKeyError}</div>
               )}
             </>
@@ -387,12 +459,28 @@ export default function WalletPanel({
                 <CopyAddr address={config.tradingAddress} label={shortAddr(config.tradingAddress)} networkMode={networkMode} />
               </div>
               <div className="wallet-status-row">
-                <span className={`wallet-status-dot ${config.tradingKeyConfigured ? 'dot-green' : 'dot-red'}`} />
+                <span
+                  className={`wallet-status-dot ${
+                    onSigningHost
+                      ? config.tradingKeyConfigured
+                        ? 'dot-green'
+                        : 'dot-red'
+                      : config.tradingKeyConfigured
+                      ? 'dot-yellow'
+                      : 'dot-yellow'
+                  }`}
+                />
                 <span className="wallet-status-text">
-                  {config.tradingKeyConfigured ? 'Key loaded — trades active' : 'Address found — key not loaded'}
+                  {!onSigningHost
+                    ? config.tradingKeyConfigured
+                      ? 'Key in env, but this deployment never signs — remove keys from hosted env.'
+                      : 'View-only on this service — address is shown; signing is on your trading host.'
+                    : config.tradingKeyConfigured
+                    ? 'Key loaded — trades active'
+                    : 'Address found — key not loaded (this process)'}
                 </span>
               </div>
-              {!config.tradingKeyConfigured && diagnostics?.tradingKeyError && (
+              {!config.tradingKeyConfigured && diagnostics?.tradingKeyError && (onSigningHost || !/TRADING_WALLET_PRIVATE_KEY is not set/i.test(diagnostics.tradingKeyError)) && (
                 <div className="wallet-key-error">⚠ {diagnostics.tradingKeyError}</div>
               )}
             </div>
@@ -400,7 +488,13 @@ export default function WalletPanel({
             <div className="wallet-empty-state">
               <div className="wallet-empty-title">Not configured</div>
               <div className="wallet-empty-hint">
-                Set <code>TRADING_WALLET_PRIVATE_KEY</code> in .env.local (base58 secret key)
+                {onSigningHost ? (
+                  <>
+                    Set <code>TRADING_WALLET_PRIVATE_KEY</code> in .env.local (base58 secret key)
+                  </>
+                ) : (
+                  <>Set <code>TRADING_WALLET_ADDRESS</code> for a read-only balance view here, or open ops-console on the machine that holds keys.</>
+                )}
               </div>
               {diagnostics?.tradingKeyEnvSet && (
                 <div className="wallet-key-error">
@@ -413,7 +507,7 @@ export default function WalletPanel({
       </div>
 
       {/* ── Transfer Controls ── */}
-      {(config?.tradingKeyConfigured || config?.fundingKeyConfigured) && (
+      {onSigningHost && (config?.tradingKeyConfigured || config?.fundingKeyConfigured) && (
         <div className="wallet-transfer-section">
           <div className="wallet-transfer-title">Transfer SOL</div>
           <div className="wallet-transfer-row">

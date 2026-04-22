@@ -43,6 +43,7 @@ export default function UserAlertsPanel({
 }: Props) {
   const [subTab, setSubTab] = useState<SubTab>('active');
   const [saving, setSaving] = useState(false);
+  const [notifUiTick, setNotifUiTick] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // Quick-create form state
@@ -276,7 +277,7 @@ export default function UserAlertsPanel({
       {subTab === 'test' && (
         <div className="user-alert-test">
           <div className="user-alert-test-title">Notification Diagnostics</div>
-          <div className="user-alert-test-status">
+          <div className="user-alert-test-status" key={notifUiTick}>
             <span className="setting-key">Browser Notifications</span>
             <span className={`badge ${typeof window !== 'undefined' && 'Notification' in window ? (Notification.permission === 'granted' ? 'autopilot' : Notification.permission === 'denied' ? 'observe' : 'alert') : 'observe'}`}>
               {typeof window !== 'undefined' && 'Notification' in window ? Notification.permission.toUpperCase() : 'UNAVAILABLE'}
@@ -285,9 +286,14 @@ export default function UserAlertsPanel({
           {typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted' && (
             <button
               className="order-submit buy user-alert-test-perm-btn"
-              onClick={() => { requestNotificationPermission(); addLog('system', 'Requesting notification permission...'); }}
+              onClick={async () => {
+                addLog('system', 'Requesting notification permission (needs a tap, HTTPS, and a browser that is not in strict private mode)…');
+                const p = await requestNotificationPermission();
+                addLog('system', `Notification permission result: ${p}`);
+                setNotifUiTick((t) => t + 1);
+              }}
             >
-              Request Permission
+              {Notification.permission === 'denied' ? 'Open site settings, then reset & reload' : 'Request Permission'}
             </button>
           )}
           <div className="user-alert-test-grid">
@@ -317,7 +323,8 @@ export default function UserAlertsPanel({
             </button>
           </div>
           <div className="user-alert-test-hint">
-            Warning and Alert levels trigger a sound chime. Alert level also tries to send a browser notification (requires permission above).
+            Warning and Alert levels trigger a sound chime. Alert level also requests a browser OS banner (permission above) and, when configured on the server, forwards the same line to <strong>Telegram</strong> (phone-like push: set <code>TELEGRAM_BOT_TOKEN</code> + <code>TELEGRAM_CHAT_ID</code> in env — see <code>docs/ALERTS-SETUP.md</code>).
+            SMS/email would need Twilio / SendGrid and are not wired in this build.
           </div>
         </div>
       )}

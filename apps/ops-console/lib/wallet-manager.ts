@@ -11,6 +11,7 @@
 
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
+import type { WalletConfig } from '@/types/trading';
 
 // ── RPC Connection (per-network singletons) ────────────────────
 
@@ -398,19 +399,8 @@ export async function signAndSendTransaction(
 
 // ── Wallet Config Summary (safe for client) ─────────────────────
 
-export interface WalletConfig {
-  tradingAddress: string | null;
-  fundingAddress: string | null;
-  coldAddress: string | null;
-  tradingKeyConfigured: boolean;
-  fundingKeyConfigured: boolean;
-  /** Human-readable error if trading key failed to load */
-  tradingKeyError?: string;
-  /** Human-readable error if funding key failed to load */
-  fundingKeyError?: string;
-}
-
 export function getWalletConfig(): WalletConfig {
+  const signingHost = !(process.env.VERCEL || process.env.VERCEL_ENV);
   let tradingAddress: string | null = null;
   let tradingKeyConfigured = false;
   let tradingKeyError: string | undefined;
@@ -447,6 +437,7 @@ export function getWalletConfig(): WalletConfig {
     coldAddress: getColdWalletAddress(),
     tradingKeyConfigured,
     fundingKeyConfigured: !!fundingKp,
+    signingHost,
     ...(tradingKeyError ? { tradingKeyError } : {}),
     ...(fundingKeyError ? { fundingKeyError } : {}),
   };

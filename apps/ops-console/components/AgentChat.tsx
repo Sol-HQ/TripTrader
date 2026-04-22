@@ -350,16 +350,40 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
             (res.status === 503
               ? 'TEO gateway not configured on this host. Set HEADLESS_URL + HEADLESS_KEY in .env.local (PRIMARY) or on Vercel.'
               : `TEO gateway error (${res.status})`);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: Date.now() + 1,
-              role: 'assistant',
-              content: data.hint ? `${errMsg}\n\nHint: ${data.hint}` : errMsg,
-              ts: Date.now(),
-              meta: { provider: 'headless' },
-            },
-          ]);
+          const fullContent = data.hint ? `${errMsg}\n\nHint: ${data.hint}` : errMsg;
+          const teoLike =
+            /TEO|HEADLESS|unreachable|LAN|not routable|Vercel/i.test(fullContent) ||
+            /TEO|HEADLESS|unreachable|LAN|not routable/i.test(String(data.hint ?? ''));
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (
+              teoLike &&
+              last?.role === 'assistant' &&
+              typeof last.content === 'string' &&
+              /TEO|HEADLESS|unreachable|LAN|not routable/i.test(last.content)
+            ) {
+              return [
+                ...prev.slice(0, -1),
+                {
+                  ...last,
+                  id: Date.now() + 1,
+                  content: fullContent,
+                  ts: Date.now(),
+                  meta: { ...last.meta, provider: 'headless' },
+                },
+              ];
+            }
+            return [
+              ...prev,
+              {
+                id: Date.now() + 1,
+                role: 'assistant',
+                content: fullContent,
+                ts: Date.now(),
+                meta: { provider: 'headless' },
+              },
+            ];
+          });
           return;
         }
 

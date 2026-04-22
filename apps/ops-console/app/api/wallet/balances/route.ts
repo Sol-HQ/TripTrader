@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
       coldAddress: null,
       tradingKeyConfigured: !!process.env.TRADING_WALLET_PRIVATE_KEY,
       fundingKeyConfigured: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
+      signingHost: !(process.env.VERCEL || process.env.VERCEL_ENV),
     };
   }
 

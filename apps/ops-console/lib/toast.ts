@@ -72,17 +72,45 @@ export function showToast(level: ToastLevel, title: string, body?: string) {
 // ── Browser Notification API ──────────────────────
 let notifPermission: NotificationPermission | null = null;
 
-export function requestNotificationPermission() {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
+/**
+ * Call from a click handler (user gesture). Returns current/received permission.
+ * If already denied, shows how to reset in browser settings (cannot re-prompt).
+ * Requires a secure context (HTTPS or localhost) per spec.
+ */
+export async function requestNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported' | 'insecure'
+> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  if (!window.isSecureContext) {
+    showToast(
+      'warning',
+      'Notifications need HTTPS (or localhost)',
+      'Open the app from your Vercel https:// URL, or http://localhost — not a raw LAN IP in some browsers.',
+    );
+    return 'insecure';
+  }
   if (Notification.permission === 'granted') {
     notifPermission = 'granted';
-    return;
+    return 'granted';
   }
-  if (Notification.permission !== 'denied') {
-    Notification.requestPermission().then((p) => {
-      notifPermission = p;
-    });
+  if (Notification.permission === 'denied') {
+    showToast(
+      'warning',
+      'Notifications are blocked for this site',
+      'In your browser: lock icon or ⋮ → Site settings → clear Block for Notifications, or reset permission for this origin and reload, then tap Request again.',
+    );
+    return 'denied';
   }
+  const p = await Notification.requestPermission();
+  notifPermission = p;
+  if (p === 'granted') {
+    showToast('success', 'Browser notifications on', 'Alert-level toasts can show OS banners when the tab is in background.');
+  } else if (p === 'denied') {
+    showToast('warning', 'Permission denied', 'You can re-enable in site settings and reload.');
+  }
+  return p;
 }
 
 function fireBrowserNotification(title: string, body?: string) {

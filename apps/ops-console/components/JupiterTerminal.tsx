@@ -151,11 +151,15 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
     ? walletConfig?.fundingAddress ?? null
     : null;
 
-  const activeKeyLoaded = swapWallet === 'trading'
+  const keyMaterialOk = swapWallet === 'trading'
     ? walletConfig?.tradingKeyConfigured ?? false
     : swapWallet === 'funding'
     ? walletConfig?.fundingKeyConfigured ?? false
     : true; // Browser wallet doesn't need a server key
+
+  const onSigningHost = walletConfig?.signingHost !== false;
+  const canServerSign = isServerWallet && onSigningHost && keyMaterialOk;
+  const hostedMirror = isServerWallet && walletConfig != null && walletConfig.signingHost === false;
 
   return (
     <div className="jupiter-terminal">
@@ -175,7 +179,19 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
       {/* ── Active Wallet Display (driven by header selector) ── */}
       <div className="jup-wallet-selector">
         <div className="jup-wallet-active-display">
-          <span className={`jup-wallet-status-dot ${noWalletSelected ? 'disconnected' : isBrowserWallet ? 'browser' : activeKeyLoaded ? 'loaded' : 'missing'}`} />
+          <span
+            className={`jup-wallet-status-dot ${
+              noWalletSelected
+                ? 'disconnected'
+                : isBrowserWallet
+                ? 'browser'
+                : hostedMirror
+                ? 'mirror'
+                : keyMaterialOk
+                ? 'loaded'
+                : 'missing'
+            }`}
+          />
           <span className="jup-wallet-active-label">
             {noWalletSelected ? 'NO WALLET' : `${swapWallet!.toUpperCase()} WALLET`}
           </span>
@@ -185,8 +201,23 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
           {isServerWallet && activeAddr && (
             <>
               <span className="jup-wallet-addr" title={activeAddr}>{shortMint(activeAddr)}</span>
-              <span className={`jup-wallet-key-badge ${activeKeyLoaded ? 'ok' : 'missing'}`}>
-                {activeKeyLoaded ? '🔑 Key loaded' : '⚠ No key'}
+              <span
+                className={`jup-wallet-key-badge ${
+                  canServerSign ? 'ok' : hostedMirror ? 'mirror' : 'missing'
+                }`}
+                title={
+                  canServerSign
+                    ? 'This server can sign for this wallet.'
+                    : hostedMirror
+                    ? 'Hosted deployment: this process never holds signing keys. Use ops-console on your trading host to swap.'
+                    : 'Private key is not available in this server process.'
+                }
+              >
+                {canServerSign
+                  ? '🔑 Key loaded'
+                  : hostedMirror
+                  ? '◔ Hosted (no signing here)'
+                  : '⚠ No key on server'}
               </span>
             </>
           )}
@@ -207,6 +238,8 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
         <div className="jup-wallet-mode-hint">
           {noWalletSelected
             ? '⬆ Click Trading, Funding, or Browser in the header to begin'
+            : hostedMirror
+            ? '◔ This URL is a read-only mirror for server wallets; open ops-console on the trading host to server-sign swaps'
             : isServerWallet
             ? '🔧 Server-signed mode — Jupiter quote → your wallet key signs → Helius sends'
             : '🌐 Browser mode — Jupiter Terminal handles wallet connection + signing'}
@@ -228,7 +261,9 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
         <ServerSwapPanel
           walletRole={swapWallet as 'trading' | 'funding'}
           activeAddr={activeAddr ?? null}
-          keyLoaded={activeKeyLoaded}
+          keyLoaded={canServerSign}
+          signingHost={onSigningHost}
+          keyMaterialOk={keyMaterialOk}
           inputMint={inputMint}
           outputMint={outputMint}
           networkMode={networkMode}
@@ -277,6 +312,8 @@ function ServerSwapPanel({
   walletRole,
   activeAddr,
   keyLoaded,
+  signingHost,
+  keyMaterialOk,
   inputMint: propInputMint,
   outputMint: propOutputMint,
   networkMode = 'devnet',
@@ -284,6 +321,10 @@ function ServerSwapPanel({
   walletRole: 'trading' | 'funding';
   activeAddr: string | null;
   keyLoaded: boolean;
+  /** Same process that runs assertCanSign (false on Vercel). */
+  signingHost: boolean;
+  /** Private key decodes in this process (may still be blocked if !signingHost). */
+  keyMaterialOk: boolean;
   inputMint?: string;
   outputMint?: string;
   networkMode?: 'devnet' | 'mainnet';
@@ -605,8 +646,12 @@ function ServerSwapPanel({
           onClick={handleSwap}
           disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0 || !liveQuote}
           title={
-            !keyLoaded
-              ? 'Wallet key not loaded — cannot sign'
+            !signingHost
+              ? 'This deployment does not sign — use ops-console on the trading host (e.g. TEO) or pnpm dev locally'
+              : !keyMaterialOk
+              ? 'Wallet private key is not set or failed to load in this process'
+              : !keyLoaded
+              ? 'Cannot sign'
               : !liveQuote
               ? 'Waiting for quote...'
               : `Swap ${amount} ${spendLabel} → ~${estimatedOutput} ${receiveLabel}`

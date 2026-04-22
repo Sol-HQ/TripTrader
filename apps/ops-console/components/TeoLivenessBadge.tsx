@@ -110,10 +110,10 @@ export default function TeoLivenessBadge() {
         onClick={() => setOpen((v) => !v)}
         title={
           health?.ok
-            ? `TEO ${health.teo?.hostname ?? ''} · provider=${health.teo?.provider} · uptime=${fmtUptime(
+            ? `TEO/Optimus ${health.teo?.hostname ?? ''} · provider=${health.teo?.provider} · uptime=${fmtUptime(
                 health.teo?.uptime,
-              )} · latency=${health.latencyMs}ms`
-            : health?.error ?? 'checking TEO gateway'
+              )} · latency=${health.latencyMs}ms (signing + agent gateway on your trading host; Vercel only mirrors UI)`
+            : `${health?.error ?? 'checking TEO gateway'} — Optimus/TEO is the machine that should run :4400. Private LAN is not routable from the public internet.`
         }
         style={{
           fontSize: 11,
@@ -149,7 +149,7 @@ export default function TeoLivenessBadge() {
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <strong style={{ fontSize: 13 }}>🖥 TEO Gateway</strong>
+            <strong style={{ fontSize: 13 }}>🖥 TEO / Optimus Gateway</strong>
             <button
               type="button"
               onClick={fetchHealth}
@@ -183,7 +183,11 @@ export default function TeoLivenessBadge() {
 
           {health && health.source !== 'none' && !health.ok && (
             <div>
-              <div style={{ color: '#ef4444', marginBottom: 6 }}>Unreachable.</div>
+              <div style={{ color: '#ef4444', marginBottom: 6 }}>Unreachable from this browser tab.</div>
+              <div style={{ opacity: 0.75, fontSize: 11, marginBottom: 8 }}>
+                Expected when this page is on Vercel and HEADLESS_URL is a home LAN (192.168.x) — the public internet cannot route there.
+                Use ops-console on the machine on that LAN, a Tailscale/Cloudflare tunnel URL in env, or localhost.
+              </div>
               <div style={{ opacity: 0.85, marginBottom: 6 }}>{health.error}</div>
               {health.hint && <div style={{ opacity: 0.6 }}>{health.hint}</div>}
               <div style={{ opacity: 0.5, marginTop: 8 }}>

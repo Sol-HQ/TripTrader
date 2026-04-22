@@ -4,8 +4,9 @@ import { NextResponse } from 'next/server';
  * Signing safety guard.
  *
  * Refuses to sign or send a Solana transaction if the server process is
- * running on Vercel. Wallet private keys must live only on PRIMARY (the
- * operator's dev machine). The serverless Vercel runtime is multi-tenant,
+ * running on Vercel. Wallet private keys must live on a dedicated signing
+ * host (e.g. TEO/Optimus) or the operator’s local dev machine — not in
+ * serverless. The Vercel runtime is multi-tenant,
  * shared, and short-lived — not a place for key material.
  *
  * This is a hard boundary, independent of requireAuth. Even a perfectly
@@ -32,7 +33,7 @@ export function assertCanSign(): NextResponse | null {
     return NextResponse.json(
       {
         error:
-          'Signing is not permitted on this host. Run ops-console locally on PRIMARY (pnpm dev at :3100). See LEARNING-NOTES.md §4 for wallet-key architecture.',
+          'Signing is not permitted on this host. Use ops-console on your trading host (e.g. TEO) or run it locally (pnpm dev). The hosted site is read-only for signing. See LEARNING-NOTES for wallet architecture.',
       },
       { status: 503 },
     );

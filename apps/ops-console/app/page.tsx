@@ -19,7 +19,7 @@ import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
 import { authHeaders } from '@/lib/auth-headers';
 import { useWallet } from '@solana/wallet-adapter-react';
-import { requestNotificationPermission, showToast } from '@/lib/toast';
+import { showToast } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import {
@@ -623,12 +623,21 @@ export default function TerminalPage() {
     setWalletRefreshKey((k) => k + 1);
   }, []);
 
-  /* ─── SSE live price streams from Jupiter (per-mint manager) ──────── */
+  const copyBlockhash = useCallback(async () => {
+    const h = headerWallet.recentBlockhash;
+    if (!h) {
+      showToast('warning', 'No blockhash yet', 'RPC will return one on the next wallet poll (~30s).');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(h);
+      showToast('success', 'Blockhash copied', `${h.slice(0, 12)}…${h.slice(-8)}`);
+    } catch {
+      showToast('alert', 'Copy failed', 'Browser blocked clipboard — select the hash in DevTools or try again over HTTPS.');
+    }
+  }, [headerWallet.recentBlockhash]);
 
-  // Request browser notification permission on mount
-  useEffect(() => {
-    requestNotificationPermission();
-  }, []);
+  /* ─── SSE live price streams from Jupiter (per-mint manager) ──────── */
 
   const MAX_SSE_RETRIES = 10;
 
@@ -1180,19 +1189,23 @@ export default function TerminalPage() {
               {activeChange >= 0 ? '+' : ''}{activeChange.toFixed(2)}%
             </span>
           )}
-          <span
+          <button
+            type="button"
             className={`header-blockhash ${headerWallet.recentBlockhash ? 'live' : 'pending'}`}
+            onClick={copyBlockhash}
             title={
               headerWallet.recentBlockhash
-                ? `${headerWallet.recentBlockhash}\nLast refresh: ${headerWallet.blockhashTs ? new Date(headerWallet.blockhashTs).toLocaleTimeString('en-US', { hour12: false }) : '—'}\nAuto-refreshes with wallet balances every 30s.`
-                : 'No blockhash yet — the wallet balance poll fetches one every 30s. A dash here means the RPC has not responded (check network and HELIUS_*_RPC_URL env vars).'
+                ? `Click to copy full blockhash to clipboard\n${headerWallet.recentBlockhash}\nLast refresh: ${headerWallet.blockhashTs ? new Date(headerWallet.blockhashTs).toLocaleTimeString('en-US', { hour12: false }) : '—'}\n(Optimus/TEO runs signing RPC; this hash is from the poll above.)`
+                : 'No blockhash yet — click still copies once RPC returns (wallet poll every 30s). Check HELIUS_*_RPC_URL if stuck.'
             }
           >
             <span className="header-blockhash-label">Block</span>
-            {headerWallet.recentBlockhash
-              ? `${headerWallet.recentBlockhash.slice(0, 8)}…${headerWallet.recentBlockhash.slice(-4)}`
-              : '— — — — — —'}
-          </span>
+            <span className="header-blockhash-ellipsis">
+              {headerWallet.recentBlockhash
+                ? `${headerWallet.recentBlockhash.slice(0, 8)}…${headerWallet.recentBlockhash.slice(-4)}`
+                : '— — — — — —'}
+            </span>
+          </button>
         </div>
 
         <div className="header-status">

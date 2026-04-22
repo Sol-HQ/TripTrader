@@ -3,6 +3,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import HoldToConfirm from '@/components/HoldToConfirm';
 import { authHeaders } from '@/lib/auth-headers';
+import {
+  getUiTheme,
+  getUiTipsEnabled,
+  setUiTheme,
+  setUiTipsEnabled,
+  type UiTheme,
+} from '@/lib/ui-preferences';
 
 /** Small inline tooltip indicator used next to setting labels. Same visual
  *  contract as the one in AutopilotPanel — kept local so SettingsPanel has
@@ -64,6 +71,13 @@ interface Props {
 
 export default function SettingsPanel({ settings, onSave, networkMode = 'devnet', onNetworkToggle }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [uiTheme, setUiThemeState] = useState<UiTheme>('dark');
+  const [uiTipsOn, setUiTipsOn] = useState(true);
+
+  useEffect(() => {
+    setUiThemeState(getUiTheme());
+    setUiTipsOn(getUiTipsEnabled());
+  }, []);
 
   // Staged edits for destructive settings — user picks a value in the UI but
   // it doesn't persist until they press-and-hold the confirm button. Prevents
@@ -185,6 +199,47 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
 
   return (
     <div className="settings-grid">
+      {/* ── Appearance (browser-only; Optimus/TEO is the signing host) ─ */}
+      <div className="settings-section">
+        <div className="settings-section-title">Appearance</div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Theme
+            <Tip text="Dark = default terminal look. Light = higher contrast for daylight. Stored in this browser only (kt-ui-theme). Trading and keys stay on Optimus/TEO." />
+          </span>
+          <select
+            className="setting-select setting-select-compact"
+            value={uiTheme}
+            title="UI color theme"
+            onChange={(e) => {
+              const v = (e.target.value === 'light' ? 'light' : 'dark') as UiTheme;
+              setUiTheme(v);
+              setUiThemeState(v);
+            }}
+          >
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            ⓘ hover hints
+            <Tip text="Turn off to hide the small ⓘ icons next to labels (titles on controls still work in some browsers). Stored as kt-ui-tips." />
+          </span>
+          <div
+            className={`setting-toggle ${uiTipsOn ? 'on' : ''}`}
+            role="switch"
+            aria-checked={uiTipsOn ? 'true' : 'false'}
+            title="Show or hide ⓘ hint icons"
+            onClick={() => {
+              const next = !uiTipsOn;
+              setUiTipsEnabled(next);
+              setUiTipsOn(next);
+            }}
+          />
+        </div>
+      </div>
+
       {/* ── Live Status Dashboard ─────────────── */}
       <div className="settings-section">
         <div className="settings-section-title">Live Status</div>

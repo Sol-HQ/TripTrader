@@ -25,6 +25,11 @@ export interface WalletConfig {
   coldAddress: string | null;
   tradingKeyConfigured: boolean;
   fundingKeyConfigured: boolean;
+  /**
+   * When false (e.g. Vercel), this process never signs — assertCanSign() blocks execution.
+   * The UI should not treat “no private key in env here” as an operator mistake; keys live on a signing host.
+   */
+  signingHost: boolean;
   tradingKeyError?: string | null;
   fundingKeyError?: string | null;
 }
