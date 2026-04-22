@@ -12,6 +12,7 @@ import ToastContainer from '@/components/ToastContainer';
 import UserAlertsPanel, { type UserAlert } from '@/components/UserAlertsPanel';
 import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
+import NotificationPermissionBar from '@/components/NotificationPermissionBar';
 import ChartAnnotations from '@/components/ChartAnnotations';
 import MasterClock from '@/components/MasterClock';
 import { useClockTimers } from '@/lib/clock-timers';
@@ -19,7 +20,7 @@ import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
 import { authHeaders } from '@/lib/auth-headers';
 import { useWallet } from '@solana/wallet-adapter-react';
-import { showToast } from '@/lib/toast';
+import { showToast, syncNotificationPermissionFromBrowser } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
 import {
@@ -637,6 +638,11 @@ export default function TerminalPage() {
     }
   }, [headerWallet.recentBlockhash]);
 
+  // Align in-memory notification flag with browser (e.g. already granted last session)
+  useEffect(() => {
+    syncNotificationPermissionFromBrowser();
+  }, []);
+
   /* ─── SSE live price streams from Jupiter (per-mint manager) ──────── */
 
   const MAX_SSE_RETRIES = 10;
@@ -1156,6 +1162,9 @@ export default function TerminalPage() {
       )}
       {/* ── Header ──────────────────────────────── */}
       <header className="terminal-header">
+        <div className="header-notification-nudge" aria-hidden={false}>
+          <NotificationPermissionBar />
+        </div>
         <div className="header-brand">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 2L2 7l10 5 10-5-10-5z" />

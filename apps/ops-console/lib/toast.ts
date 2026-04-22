@@ -72,6 +72,12 @@ export function showToast(level: ToastLevel, title: string, body?: string) {
 // ── Browser Notification API ──────────────────────
 let notifPermission: NotificationPermission | null = null;
 
+/** Call once on the client (e.g. after load) so our cache matches the browser if the user already granted. */
+export function syncNotificationPermissionFromBrowser(): void {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  notifPermission = Notification.permission;
+}
+
 /**
  * Call from a click handler (user gesture). Returns current/received permission.
  * If already denied, shows how to reset in browser settings (cannot re-prompt).
