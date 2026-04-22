@@ -1233,7 +1233,10 @@ export default function AutopilotPanel({
           <p className="launchpad-desc" style={{ marginBottom: 8 }}>
             Quick health read: can this <strong>website’s server</strong> sign, and are kill switch / breaker off?
             <strong> Check this page</strong> = the server behind the URL in your address bar.
-            <strong> Check trading box</strong> = same check on the install that has the keys (needs <code>TEO_OPS_CONSOLE_URL</code> + same <code>SITE_PIN</code>).
+            <strong> Check trading box</strong> = same check on the <em>other</em> copy of the app (only if you use it — see below).
+          </p>
+          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12, opacity: 0.9 }}>
+            <strong>If you always open this site on the trading machine</strong> (its URL, keys on that same host), you only need <strong>Check this page</strong> — no <code>TEO_OPS_CONSOLE_URL</code> setup. That env is for when you open a <em>different</em> website (e.g. a hosted build) and still want a button to ask your trading host “are you healthy?” over HTTPS — the app can’t auto-discover that URL from code; you point it once in env. Nothing here SSH’s into the box; that’s a separate ops path if you add it.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
