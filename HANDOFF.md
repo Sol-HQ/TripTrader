@@ -9,8 +9,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | Session 13 (this turn) — full env alignment across PRIMARY / TEO / Vercel. Patched 5 KNIGHT1/KNIGHT2 lines into local `.env.local`, used the TEO gateway `/api/tool` to idempotently add 5 Jupiter vars to `services/trading-bot/.env` + 3 guru pre-wire lines to `services/agent-gateway/.env`, created `scripts/vercel-env-sync.ps1` + `.env.vercel-additions.template`, and pushed 15 missing vars to Vercel across all 3 environments. Previous: Session 12 cookie PIN / heartbeat / Hermes pre-wire. |
-| **Date** | 2026-04-21 (Session 13 — env sweep: PRIMARY / TEO / Vercel aligned) |
+| **Last commit** | Session 14 — `git push` unblocked 7 ahead commits to GitHub; header shows **Timers N** (clock-timer count); `MasterClock` explicit `top-left`; Optimus (TEO) gateway **restarted** via `/api/tool` (PID:4400 → `Start-ScheduledTask KnighTrader-AgentGateway`); + naming below. Session 13 = env matrix + Vercel sync script. |
+| **Date** | 2026-04-21 (Session 14 — push + UI parity + Optimus restart) |
+| **Naming** | **OptimusKnight = TEO** (192.168.100.150) — dedicated headless autobot: agent-gateway, trading-bot, Ollama. This laptop = PRIMARY — dev “workhorse / wizard”; **only here** holds the canonical git working tree and syncs to GitHub. |
+| **Agent discipline** | After every material commit, **`git push origin main` same turn** so GitHub/Vercel are not hours stale. Do not end a session on “operator should push.” **Future (Rail 0+):** operator says e.g. “restart Optimus” in **UI dev / systems agent** chat → headless **confirms, executes, reports** (no silent handoff). |
 | **Branch** | `main` |
 | **Build** | TS clean (ops-console + trading-bot `tsc --noEmit` = exit 0) |
 | **Architecture** | **v2 — TEO is the trader, everything else is a viewer.** See [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) |

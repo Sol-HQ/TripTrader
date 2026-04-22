@@ -14,6 +14,7 @@ import JupiterTerminal from '@/components/JupiterTerminal';
 import AgentChat from '@/components/AgentChat';
 import ChartAnnotations from '@/components/ChartAnnotations';
 import MasterClock from '@/components/MasterClock';
+import { useClockTimers } from '@/lib/clock-timers';
 import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
 import { authHeaders } from '@/lib/auth-headers';
@@ -90,6 +91,10 @@ export default function TerminalPage() {
 
   // Status legend popover
   const [legendOpen, setLegendOpen] = useState(false);
+
+  // Clock timers (same store as User Pilot / Autopilot → Timers) — surface in header
+  const { timers: clockTimers } = useClockTimers();
+  const activeClockTimerCount = clockTimers.filter((t) => t.enabled).length;
 
   // Live token info (DexScreener-backed: liquidity, volume, priceChange at multiple timeframes, txns, fdv, mcap)
   interface TokenMeta {
@@ -1324,6 +1329,17 @@ export default function TerminalPage() {
                 Fired {systemStatus.userAlertsFired}
               </span>
             )}
+            <span
+              className="status-label"
+              title={
+                activeClockTimerCount > 0
+                  ? `${activeClockTimerCount} clock timer${activeClockTimerCount === 1 ? '' : 's'} armed. Open User Pilot or Autopilot → ⏰ Timers to view or edit. Fires as toasts + browser notifications when due.`
+                  : 'No clock timers armed. Add under User Pilot or Autopilot → ⏰ Timers.'
+              }
+            >
+              <span className={`status-dot ${activeClockTimerCount > 0 ? 'blue' : 'gray'}`} />
+              Timers {activeClockTimerCount}
+            </span>
           </div>
 
           {/* ── Legend trigger ─────────────────────── */}
@@ -1426,7 +1442,8 @@ export default function TerminalPage() {
         </div>
       </div>
       <StickyNotesHost />
-      <MasterClock />
+      {/* top-left, under brand — never bottom-right; deploy must match for UI parity */}
+      <MasterClock corner="top-left" />
 
       {/* ── Sidebar ─────────────────────────────── */}
       <div className="terminal-sidebar">

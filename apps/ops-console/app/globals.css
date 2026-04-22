@@ -4130,9 +4130,8 @@ body.is-resizing {
 }
 
 /* Input row
-   NOTE: right padding is oversized on purpose ? the MasterClock widget is
-   position:fixed at bottom-right (width ~260px expanded). This keeps the
-   Send/Clear buttons clear of the clock so nothing ever hides under it. */
+   MasterClock is position:fixed at top-left (under the brand). This row
+   only needs default horizontal padding for the Send / Clear controls. */
 .agent-chat-input-row {
   display: flex;
   gap: 6px;
