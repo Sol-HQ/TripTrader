@@ -4382,10 +4382,20 @@ body.is-resizing {
   .header-token-selector {
     flex-wrap: wrap;
     gap: 4px;
+    /* Base rule sets max-width: 50vw — without this, tablet shows only half the screen width of pills. */
+    max-width: 100%;
   }
   .header-token-selector .token-pill {
     font-size: 11px;
     padding: 3px 8px;
+  }
+
+  .header-status {
+    margin-left: 0;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px;
   }
 
   .header-token {
@@ -4393,11 +4403,6 @@ body.is-resizing {
     gap: 6px;
     padding: 4px 8px;
     font-size: 13px;
-  }
-
-  .header-status {
-    flex-wrap: wrap;
-    gap: 6px;
   }
 
   .header-wallet-selector {
@@ -4467,6 +4472,9 @@ body.is-resizing {
   .header-token-selector {
     order: 10;
     width: 100%;
+    /* Critical: base `.header-token-selector { max-width: 50vw }` otherwise wins
+       and caps the row at half the viewport — looks like "missing" tokens on phone. */
+    max-width: 100%;
     overflow-x: auto;
     flex-wrap: nowrap;
     -webkit-overflow-scrolling: touch;
@@ -4475,6 +4483,11 @@ body.is-resizing {
   .header-token-selector::-webkit-scrollbar { display: none; }
 
   .header-status {
+    order: 5;
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 4px;
     font-size: 10px;
   }

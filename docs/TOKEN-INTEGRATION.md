@@ -15,7 +15,7 @@ and **every consumer sees it automatically**.
 
 | Layer | Source | Lifetime | Who writes to it |
 |-------|--------|----------|------------------|
-| **Seed** (`KNOWN_TOKENS`) | Hardcoded array in `lib/tokens.ts` | Compile time | Developer PR |
+| **Seed** (`KNOWN_TOKENS`) | Hardcoded array in `lib/tokens.ts` (includes e.g. **BURNIE** so mobile / new profiles see the same pills without relying on watchlist fetch) | Compile time | Developer PR |
 | **Runtime** (`_runtimeTokens`) | `registerRuntimeTokens(...)` call fed from the Supabase `watchlists` table + per-mint cache in `localStorage` (`kt.tokenMeta.<mint>`) | Page session | `app/page.tsx` after watchlist load / Quick-Add |
 
 `getAllTokens()` returns `[...KNOWN_TOKENS, ...runtime]` with seeds winning on

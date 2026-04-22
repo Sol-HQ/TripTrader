@@ -97,6 +97,14 @@ export const KNOWN_TOKENS: TokenInfo[] = [
     decimals: 6,
     coingeckoId: 'pyth-network',
   },
+  /** Burnie — operator-mint; kept as a seed so pills + Autopilot see it on every device without depending on watchlist load order (mobile, new profile, Vercel). */
+  {
+    mint: 'CGEDT9QZDvvH5GmVkWJH2BXiMJqMJySC9ihWyr7Spump',
+    symbol: 'BURNIE',
+    name: 'Burnie Senders',
+    decimals: 6,
+    coingeckoId: '',
+  },
 ];
 
 /* ─────────────────────────────────────────────────────────────────────
