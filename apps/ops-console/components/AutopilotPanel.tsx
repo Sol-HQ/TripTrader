@@ -12,6 +12,11 @@ import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
 import ClockTimers from '@/components/ClockTimers';
 import { useClockTimers } from '@/lib/clock-timers';
+import {
+  clampSlippageBps,
+  resolveEffectiveSlippageBps,
+  resolvePriorityFeeLamportsForRequest,
+} from '@/lib/execution-limits';
 
 const SequenceSimulator = dynamic(() => import('./SequenceSimulator'), { ssr: false });
 
@@ -100,6 +105,8 @@ export interface StrategyRule {
   target_locked: boolean;    // lock the price trigger settings (token, direction, price) independently
   // Independent quote token lock — lock FROM/TO token pair before locking the whole rule
   tokens_locked: boolean;    // lock the FROM/TO token pair (trade_token + swap_to) independently
+  /** Lock spend/receive/prev-output amount mode and fixed amount — third gate before full rule lock */
+  amount_locked: boolean;
   // Chain swap grouping — rules with the same chain_group ID form one "Chain Swap" unit
   chain_group?: string;      // shared ID linking paired rules (e.g., USDC→SOL + SOL→USDC)
   chain_leg?: 'A' | 'B';    // which leg of the chain this rule is (A = first, B = return)
@@ -138,7 +145,7 @@ interface StrategyConfig {
   dca_enabled: boolean;
   dca_interval_min: number;
   dca_amount_sol: number;
-  priority_fee_lamports: number;  // 0 = auto (Jupiter decides), else fixed micro-lamports
+  priority_fee_lamports: number;  // 0 = auto; else max lamports for Jupiter tx priority (capped by global)
   adaptive_poll: boolean;         // speed up SSE polling when price nears a trigger threshold
   confirm_before_trade: boolean;  // re-check price after trigger fires, before submitting tx
 }
@@ -438,6 +445,8 @@ export default function AutopilotPanel({
             notify_user: r.notify_user ?? false,
             target_locked: r.target_locked ?? false,
             tokens_locked: r.tokens_locked ?? false,
+            amount_source: r.amount_source === 'prev_output' ? 'prev_output' : 'fixed',
+            amount_locked: r.amount_locked ?? false,
             chain_group: r.chain_group,
             chain_leg: r.chain_leg,
           } as StrategyRule;
@@ -564,6 +573,7 @@ export default function AutopilotPanel({
       notify_user: false,
       target_locked: false,
       tokens_locked: false,
+      amount_locked: false,
     };
     setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, rules: [...s.rules, newRule] } : s));
   }, [strategies]);
@@ -599,6 +609,7 @@ export default function AutopilotPanel({
       notify_user: false,
       target_locked: false,
       tokens_locked: false,
+      amount_locked: false,
     };
     setStrategies((prev) => prev.map((s) => {
       if (s.id !== stratId) return s;
@@ -632,6 +643,7 @@ export default function AutopilotPanel({
       notify_user: false,
       target_locked: false,
       tokens_locked: false,
+      amount_locked: false,
     };
     // Leg A: USDC → SOL (buy), trigger: price_below
     const legA: StrategyRule = {
@@ -658,6 +670,7 @@ export default function AutopilotPanel({
       target_token: 'So11111111111111111111111111111111111111112',       // watch SOL price
       dependency: 'prev_filled',
       amount_source: 'prev_output',
+      amount_locked: false,
       chain_group: chainId,
       chain_leg: 'B',
     };
@@ -665,11 +678,16 @@ export default function AutopilotPanel({
   }, [strategies]);
 
   const updateRule = useCallback((stratId: number, ruleId: string, patch: Partial<StrategyRule>) => {
+    const gSlip = Number(settings.slippage_bps) || 50;
+    let p = { ...patch };
+    if (typeof patch.slippage_bps === 'number' && patch.slippage_bps > 0) {
+      p.slippage_bps = Math.min(clampSlippageBps(patch.slippage_bps), gSlip);
+    }
     setStrategies((prev) => prev.map((s) => s.id === stratId
-      ? { ...s, rules: s.rules.map((r) => r.id === ruleId ? { ...r, ...patch } : r) }
+      ? { ...s, rules: s.rules.map((r) => r.id === ruleId ? { ...r, ...p } : r) }
       : s
     ));
-  }, []);
+  }, [settings]);
 
   const deleteRule = useCallback((stratId: number, ruleId: string) => {
     setStrategies((prev) => prev.map((s) => s.id === stratId
@@ -747,6 +765,11 @@ export default function AutopilotPanel({
       const unlockedTokens = enabledRules.filter((r) => r.action === 'swap' && !r.tokens_locked);
       if (unlockedTokens.length > 0) {
         setLockError(`${unlockedTokens.length} rule(s) have unlocked quote tokens 🪙🔓 — lock all token pairs first`);
+        return s;
+      }
+      const unlockedAmounts = enabledRules.filter((r) => r.action === 'swap' && !r.amount_locked);
+      if (unlockedAmounts.length > 0) {
+        setLockError(`${unlockedAmounts.length} rule(s) have unlocked amount / prev-output ⚖️🔓 — lock the spend row on each swap first`);
         return s;
       }
       const unlockedTriggers = enabledRules.filter((r) => r.trigger !== 'immediate' && !r.target_locked);
@@ -861,6 +884,7 @@ export default function AutopilotPanel({
   const filteredLogs = logFilter === 'all' ? botLogs : botLogs.filter((e) => e.level === logFilter);
 
   const activeTokenInfo = activeStrategy.token_mint ? findToken(activeStrategy.token_mint) : null;
+  const isWatchBucket = executionMode === 'observe' || executionMode === 'alert';
 
   return (
     <div className="autopilot-panel">
@@ -876,22 +900,62 @@ export default function AutopilotPanel({
             <span className="autopilot-badge armed">{armedCount} armed</span>
           )}
         </div>
-        <div className="autopilot-controls">
-          <button className={`autopilot-mode-btn ${executionMode === 'observe' ? 'active observe' : ''}`} onClick={() => onModeChange('observe')} title="Track prices silently — log only, no notifications">Observe</button>
-          <button className={`autopilot-mode-btn ${executionMode === 'alert' ? 'active alert' : ''}`} onClick={() => onModeChange('alert')} title="Track + toast/browser notifications when rules trigger — no trades">Notify</button>
-          <button className={`autopilot-mode-btn ${executionMode === 'autopilot' ? 'active autopilot' : ''}`} onClick={() => onModeChange('autopilot')} title="Full auto-trade — notify + execute Jupiter swaps">Autopilot</button>
-          <div className="autopilot-divider" />
-          <button
-            className={`autopilot-btn ${dryRun ? '' : 'danger'}`}
-            onClick={onDryRunToggle}
-            title={
-              dryRun
-                ? 'Simulate: calls Jupiter /order quote API (real routes) but does not add a taker or sign. Nothing on any chain. Use to rehearse. LIVE = sign + send on the selected devnet/mainnet.'
-                : 'LIVE: server signs swaps with the trading key on this host (not Vercel). Respects the network switch.'
-            }
-          >
-            {dryRun ? '🧪 Simulate' : '🔴 LIVE'}
-          </button>
+        <div className="autopilot-controls" role="toolbar" aria-label="Autopilot execution mode">
+          <div className="autopilot-exec-row">
+            <button
+              type="button"
+              className={`autopilot-exec-boss watch ${isWatchBucket ? 'active' : ''}`}
+              onClick={() => {
+                if (executionMode === 'autopilot') onModeChange('alert');
+              }}
+              title="WATCH: no automatic swaps. When selected, use Silent (observe) or Notify (alerts) — same as the old Observe/Notify stack."
+            >
+              <span className="autopilot-exec-boss-dot watch" />
+              WATCH
+            </button>
+            {isWatchBucket && (
+              <div className="autopilot-watch-segments" role="group" aria-label="Watch style">
+                <button
+                  type="button"
+                  className={executionMode === 'observe' ? 'active' : ''}
+                  onClick={() => onModeChange('observe')}
+                  title="Silent — log rule hits only, no toasts or notifications"
+                >
+                  Silent
+                </button>
+                <button
+                  type="button"
+                  className={executionMode === 'alert' ? 'active' : ''}
+                  onClick={() => onModeChange('alert')}
+                  title="Notify — toasts and browser notifications when rules fire, still no auto-trades"
+                >
+                  Notify
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className={`autopilot-exec-boss trade ${executionMode === 'autopilot' ? 'active' : ''}`}
+              onClick={() => onModeChange('autopilot')}
+              title="TRADE: Autopilot — rules can execute Jupiter swaps when armed and locked-in (also respects SIMULATE vs LIVE below)."
+            >
+              <span className="autopilot-exec-boss-dot trade" />
+              TRADE
+            </button>
+            <button
+              type="button"
+              className={`autopilot-simulate-boss ${dryRun ? 'paper' : 'live'}`}
+              onClick={onDryRunToggle}
+              title={
+                dryRun
+                  ? 'SIMULATE: real Jupiter quote routes, no signed swap on-chain. Click to go LIVE (real signing on this host when Autopilot trades).'
+                  : 'LIVE: server may sign. Click for SIMULATE / paper. Does not change WATCH vs TRADE — only chain risk for Autopilot execution.'
+              }
+            >
+              <span className={`autopilot-simulate-boss-dot ${dryRun ? 'paper' : 'live'}`} />
+              {dryRun ? 'SIMULATE' : 'LIVE'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -977,8 +1041,8 @@ export default function AutopilotPanel({
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
           <p style={{ marginBottom: 12, opacity: 0.9 }}>
-            <strong>Simulate vs live:</strong> use <strong>🧪 Simulate</strong> in the header to rehearse (Jupiter quote, no taker, no sign). <strong>🔴 LIVE</strong> only on a
-            host with keys (e.g. TEO), never on the Vercel mirror. Swaps and internal sends are signed by the <em>server</em> using env keys — not your browser wallet.
+            <strong>Simulate vs live:</strong> use the <strong>SIMULATE</strong> boss button next to WATCH / TRADE to rehearse (Jupiter quote path, no signed swap on-chain). Use <strong>LIVE</strong> only on a
+            host with keys (e.g. TEO), never on the Vercel mirror alone as your only control. Swaps and internal sends are signed by the <em>server</em> using env keys — not your browser wallet.
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1128,10 +1192,12 @@ export default function AutopilotPanel({
                 const swapRules = enabled.filter((r) => r.action === 'swap');
                 const priceRules = enabled.filter((r) => r.trigger !== 'immediate');
                 const tokensLocked = swapRules.length > 0 ? swapRules.filter((r) => r.tokens_locked).length : -1;
+                const amountsLocked = swapRules.length > 0 ? swapRules.filter((r) => r.amount_locked).length : -1;
                 const triggersLocked = priceRules.length > 0 ? priceRules.filter((r) => r.target_locked).length : -1;
                 const rulesLocked = enabled.filter((r) => r.locked).length;
                 const steps = [
                   { label: 'Quote Tokens', icon: '🪙', done: tokensLocked === -1 || tokensLocked === swapRules.length, count: tokensLocked === -1 ? undefined : `${tokensLocked}/${swapRules.length}` },
+                  { label: 'Amount / Prev', icon: '⚖️', done: amountsLocked === -1 || amountsLocked === swapRules.length, count: amountsLocked === -1 ? undefined : `${amountsLocked}/${swapRules.length}` },
                   { label: 'Triggers', icon: '🎯', done: triggersLocked === -1 || triggersLocked === priceRules.length, count: triggersLocked === -1 ? undefined : `${triggersLocked}/${priceRules.length}` },
                   { label: 'Rules', icon: '🔒', done: rulesLocked === enabled.length, count: `${rulesLocked}/${enabled.length}` },
                   { label: 'Strategy', icon: '🛡️', done: activeStrategy.locked },
@@ -1286,9 +1352,10 @@ export default function AutopilotPanel({
                                       title={r.enabled ? 'Turn OFF (disarms)' : 'Turn ON'}>{r.enabled ? 'ON' : 'OFF'}</button>
                                     <button className={`sr-lock-btn ${r.locked ? 'locked' : ''}`}
                                       onClick={() => updateRule(activeStrategy.id, r.id, { locked: !r.locked })}
-                                      disabled={activeStrategy.locked || !r.enabled || (r.action === 'swap' && !r.tokens_locked && !r.locked)}
+                                      disabled={activeStrategy.locked || !r.enabled || (r.action === 'swap' && (!r.tokens_locked || !r.amount_locked) && !r.locked)}
                                       title={r.locked ? 'Unlock — rule will not fire while unlocked'
                                         : (r.action === 'swap' && !r.tokens_locked) ? 'Lock quote tokens first 🪙🔓 before locking rule'
+                                        : (r.action === 'swap' && !r.amount_locked) ? 'Lock amount / prev-output row (⚖️) first'
                                         : (isTrip && r.trigger !== 'immediate' && !r.target_locked) ? 'Lock price trigger (🎯) first'
                                         : 'Lock — rule must be ON + LOCKED to fire'}>
                                       {r.locked ? '🔒' : '🔓'}</button>
@@ -1344,6 +1411,7 @@ export default function AutopilotPanel({
                                   const amtMode = r.amount_mode ?? 'spend';
                                   const amtTokenSym = amtMode === 'spend' ? (fromTok?.symbol ?? '???') : (toTok?.symbol ?? '???');
                                   const isLocked = activeStrategy.locked || r.locked;
+                                  const amountRowFrozen = isLocked || r.amount_locked;
                                   return (
                                   <>
                                     {/* Row 1: Trigger + target token + price */}
@@ -1422,11 +1490,11 @@ export default function AutopilotPanel({
                                       </button>
                                     </div>
 
-                                    {/* Row 3: Amount — spend FROM, receive TO, or chain from prev rule */}
+                                    {/* Row 3: Amount — spend FROM, receive TO, or chain from prev rule (+ third lock) */}
                                     <div className="sr-card-amount-row">
                                       <select className="sr-amount-mode"
                                         value={r.amount_source === 'prev_output' ? 'prev_output' : amtMode}
-                                        disabled={isLocked}
+                                        disabled={amountRowFrozen}
                                         title="Spend = manual FROM amount. Receive = manual TO amount. ← Prev = use output from previous rule."
                                         onChange={(e) => {
                                           const val = e.target.value;
@@ -1459,7 +1527,7 @@ export default function AutopilotPanel({
                                         <>
                                           <input className="sr-amount" type="number" step="0.01" min="0"
                                             placeholder="0.00"
-                                            value={r.amount_sol} disabled={isLocked}
+                                            value={r.amount_sol} disabled={amountRowFrozen}
                                             title={amtMode === 'spend'
                                               ? `Amount of ${fromTok?.symbol ?? 'FROM token'} to spend`
                                               : `Amount of ${toTok?.symbol ?? 'TO token'} you want to receive`}
@@ -1467,6 +1535,14 @@ export default function AutopilotPanel({
                                           <span className="sr-amount-denom">{amtTokenSym}</span>
                                         </>
                                       )}
+                                      <button
+                                        type="button"
+                                        className={`sr-amount-lock-btn ${r.amount_locked ? 'locked' : ''}`}
+                                        disabled={activeStrategy.locked || r.locked}
+                                        onClick={() => updateRule(activeStrategy.id, r.id, { amount_locked: !r.amount_locked })}
+                                        title={r.amount_locked ? 'Unlock amount row — change spend/receive/prev-output or fixed size' : 'Lock amount row — freeze prev-output vs manual amount (persists in local storage)'}>
+                                        {r.amount_locked ? '⚖️🔒' : '⚖️🔓'}
+                                      </button>
                                     </div>
 
                                     {/* Swap summary line */}
@@ -1837,6 +1913,16 @@ export default function AutopilotPanel({
                                     title="Insert a quick convert/swap action between rules">
                                     ⇄ Convert
                                   </button>
+                                  <button className="sr-insert-btn trip-cb"
+                                    onClick={() => insertRuleAt(activeStrategy.id, idx, 'trip_circuit')}
+                                    title="Insert a circuit-breaker trip rule after this one">
+                                    + Trip CB
+                                  </button>
+                                  <button className="sr-insert-btn trip-kill"
+                                    onClick={() => insertRuleAt(activeStrategy.id, idx, 'trip_kill')}
+                                    title="Insert a kill-switch trip rule after this one">
+                                    + Trip Kill
+                                  </button>
                                 </div>
                               )}
                             </div>
@@ -1879,7 +1965,11 @@ export default function AutopilotPanel({
                             const dep = r.dependency ?? 'none';
                             const walletLabel = r.wallet_from === 'funding' ? 'Funding' : r.wallet_from === 'cold' ? 'Cold' : r.wallet_from === 'treasury' ? 'Treasury' : null;
                             const armed = r.enabled && r.locked;
-                            const slipBps = r.slippage_bps || activeStrategy.config.slippage_bps;
+                            const slipBps = resolveEffectiveSlippageBps(
+                              Number(settings.slippage_bps) || 50,
+                              activeStrategy.config.slippage_bps,
+                              r.slippage_bps,
+                            ).bps;
                             // Format amount: "$5.00" for USD, "0.05 SOL" for SOL, "100 JUP" for token, or "← prev" for chained
                             const amtMode = r.amount_mode ?? 'spend';
                             const amtSym = amtMode === 'spend' ? (fromTok ?? '???') : (toTok ?? '???');
@@ -2109,10 +2199,15 @@ export default function AutopilotPanel({
 
                   <div className="strategy-section-label">
                     Trade Limits
-                    <Tip text="Controls how much SOL this strategy can deploy per trade and how many open positions it can hold at once." />
+                    <Tip text="Per-strategy caps. Cannot exceed the global max trade and slippage in Settings (this panel clamps on save)." />
                   </div>
+                  <p className="strategy-global-cap-hint">
+                    Global ceilings: slippage ≤ {settings.slippage_bps} bps
+                    {settings.max_trade_size_sol ? ` · trade ≤ ${settings.max_trade_size_sol} SOL` : ''}
+                    {settings.max_priority_fee_lamports ? ` · priority ≤ ${settings.max_priority_fee_lamports} L` : ''}.
+                  </p>
                   <div className="setting-row">
-                    <span className="setting-key">Max Trade (SOL) <Tip text="Maximum SOL the bot will spend per single trade in this strategy." /></span>
+                    <span className="setting-key">Max Trade (SOL) <Tip text="Per-strategy cap per order. May not exceed global max trade in Settings; lower is always allowed." /></span>
                     <input className="setting-input" type="number" min={0} step={0.01} title="Max trade size per single order"
                       value={activeStrategy.config.max_trade_sol}
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'max_trade_sol', Number(e.target.value))} />
@@ -2124,17 +2219,29 @@ export default function AutopilotPanel({
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'max_positions', Number(e.target.value))} />
                   </div>
                   <div className="setting-row">
-                    <span className="setting-key">Slippage (bps) <Tip text="Slippage tolerance in basis points (50 = 0.5%). Higher = more likely to land but worse price." /></span>
-                    <input className="setting-input" type="number" min={1} max={1000} title="Slippage tolerance in basis points"
+                    <span className="setting-key">Default slippage (bps) <Tip text="Strategy default in basis points. A rule can set its own; both are always clamped to the global slippage max in Settings. Higher = more likely to land, worse price." /></span>
+                    <input className="setting-input" type="number" min={1} max={5000} title="Default slippage in basis points (≤ global max)"
                       value={activeStrategy.config.slippage_bps}
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'slippage_bps', Number(e.target.value))} />
                   </div>
                   <div className="setting-row">
-                    <span className="setting-key">Priority Fee <Tip text="Priority fee in micro-lamports for transaction landing. 0 = auto (Jupiter decides based on network conditions). Higher = faster landing, anti-MEV." /></span>
-                    <input className="setting-input" type="number" min={0} step={1000} title="Priority fee in micro-lamports (0 = auto)"
+                    <span className="setting-key">Priority (lamports) <Tip text="Optional total priority fee in lamports for Jupiter’s assembled tx. 0 = let Jupiter auto-prioritize. Not a MEV/Jito tip — those are not sent from this app. Capped by global max in Settings if set." /></span>
+                    <input className="setting-input" type="number" min={0} max={20_000_000} step={1000} title="Max lamports (0 = auto)"
                       value={activeStrategy.config.priority_fee_lamports ?? 0}
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'priority_fee_lamports', Number(e.target.value))} />
                   </div>
+                  {activeStrategy.rules.some((r) => r.slippage_bps > 0) && (
+                    <div className="strategy-per-rule-override-hint" role="note">
+                      <span className="strategy-per-rule-override-title">Per-rule slippage (not default above)</span>
+                      <ul>
+                        {activeStrategy.rules.filter((r) => r.slippage_bps > 0).map((r, i) => (
+                          <li key={r.id}>
+                            Rule {i + 1}: {r.slippage_bps} bps (effective ≤ {settings.slippage_bps} bps global)
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="setting-row">
                     <span className="setting-key">Adaptive Polling <Tip text="Speed up price checks (4x) when price is within 2% of a trigger threshold. Catches exact entry/exit points." /></span>
                     <div className={`setting-toggle ${activeStrategy.config.adaptive_poll !== false ? 'on' : ''}`}
@@ -2308,16 +2415,16 @@ export default function AutopilotPanel({
           <div className={`launchpad-effective launchpad-effective-${executionMode}${executionMode === 'autopilot' && !dryRun ? ' live' : ''}`}>
             {executionMode === 'observe' && (
               <>
-                <strong>👁 Observe mode active</strong> — armed strategies track prices and log rule hits only.
+                <strong>👁 WATCH · Silent</strong> — armed strategies track prices and log rule hits only.
                 <em> No alerts will fire. No trades will execute — not even simulate.</em>
-                {' '}To see simulated fills, switch to <strong>Autopilot</strong> with <strong>🧪 Simulate</strong> on.
+                {' '}To see simulated fills, choose <strong>TRADE</strong> (Autopilot) with <strong>SIMULATE</strong> on.
               </>
             )}
             {executionMode === 'alert' && (
               <>
-                <strong>🔔 Notify mode active</strong> — armed strategies track prices and push toast/browser notifications when rules trigger.
+                <strong>🔔 WATCH · Notify</strong> — armed strategies track prices and push toast/browser notifications when rules trigger.
                 <em> No trades will execute.</em>
-                {' '}Switch to <strong>Autopilot</strong> to actually fire trades.
+                {' '}Switch to <strong>TRADE</strong> (Autopilot) to actually fire swaps.
               </>
             )}
             {executionMode === 'autopilot' && dryRun && (
@@ -2658,8 +2765,16 @@ export default function AutopilotPanel({
           <div className="launchpad-footer">
             <div className="launchpad-summary">
               {armedCount} of {strategies.length} strategies armed ·
-              Mode: <strong>{executionMode}</strong> ·
-              {dryRun ? ' 🧪 Simulate' : ' 🔴 LIVE TRADES'}
+              Mode:{' '}
+              <strong>
+                {executionMode === 'observe'
+                  ? 'WATCH · Silent'
+                  : executionMode === 'alert'
+                    ? 'WATCH · Notify'
+                    : 'TRADE (Autopilot)'}
+              </strong>
+              {' · '}
+              {dryRun ? 'SIMULATE' : 'LIVE'}
             </div>
           </div>
         </div>

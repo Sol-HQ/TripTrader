@@ -23,6 +23,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { showToast, syncNotificationPermissionFromBrowser } from '@/lib/toast';
 import { evaluateRules, evaluateLadder, evaluateStrategyRules, type EvalRule, type RuleFilledResult } from '@/lib/ruleEvaluator';
 import { supabase } from '@/lib/supabase';
+import { resolveMaxTradeSol } from '@/lib/execution-limits';
 import {
   KNOWN_TOKENS,
   findToken,
@@ -782,6 +783,8 @@ export default function TerminalPage() {
 
           const sTick = settingsRef.current;
           const dryTick = sTick?.dry_run ?? true;
+          const gSlip = Number(sTick?.slippage_bps) || 50;
+          const gMaxPri = Math.max(0, Number(sTick?.max_priority_fee_lamports) || 0);
           /** Kill switch blocks only LIVE. CB blocks only LIVE. Paper always runs for rehearsal. */
           const autopilotExecutionBlocked =
             ((sTick?.trading_halted ?? false) && !dryTick) || ((sTick?.circuit_breaker_tripped ?? false) && !dryTick);
@@ -834,10 +837,15 @@ export default function TerminalPage() {
                 tokenMint: mint,
                 tokenSymbol: tokenSym,
                 dryRun: dryTick,
-                maxTradeSol: strat.config?.max_trade_sol ?? sTick?.max_trade_size_sol ?? undefined,
+                maxTradeSol: resolveMaxTradeSol(
+                  sTick?.max_trade_size_sol != null ? Number(sTick.max_trade_size_sol) : undefined,
+                  strat.config?.max_trade_sol,
+                ),
                 executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
-                slippageBps: strat.config?.slippage_bps ?? sTick?.slippage_bps ?? 50,
+                slippageBps: strat.config?.slippage_bps ?? gSlip,
+                limits: { maxSlippageBps: gSlip, maxPriorityFeeLamports: gMaxPri },
+                priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
                 ladderMode: strat.ladder_mode,
                 activeStep: strat.ladder_active_step,
                 steps: strat.ladder.map((s) => ({
@@ -882,13 +890,17 @@ export default function TerminalPage() {
                 tokenMint: mint,
                 tokenSymbol: tokenSym,
                 dryRun: dryTick,
-                maxTradeSol: strat.config?.max_trade_sol ?? sTick?.max_trade_size_sol ?? undefined,
+                maxTradeSol: resolveMaxTradeSol(
+                  sTick?.max_trade_size_sol != null ? Number(sTick.max_trade_size_sol) : undefined,
+                  strat.config?.max_trade_sol,
+                ),
                 executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
                 seqMode: 'sequential',
                 strategyName: strat.name,
-                slippageBps: strat.config?.slippage_bps ?? sTick?.slippage_bps ?? 50,
+                slippageBps: strat.config?.slippage_bps ?? gSlip,
                 priorityFeeLamports: strat.config?.priority_fee_lamports ?? 0,
+                limits: { maxSlippageBps: gSlip, maxPriorityFeeLamports: gMaxPri },
                 confirmBeforeTrade: strat.config?.confirm_before_trade ?? true,
                 rules: strat.rules.map((r) => ({
                   id: r.id,
@@ -1204,42 +1216,72 @@ export default function TerminalPage() {
           <div className="status-legend-backdrop" onClick={() => setLegendOpen(false)} />
           <div className="status-legend-popover" role="dialog" aria-label="Status light legend">
             <div className="status-legend-header">
-              <span>STATUS LIGHT LEGEND</span>
+              <span>Status &amp; mode colors</span>
               <button onClick={() => setLegendOpen(false)} title="Close">×</button>
             </div>
+            <p className="status-legend-intro">Same classes are reused across the header and Autopilot so a color always means the same job.</p>
+
             <div className="status-legend-section">
-              <div className="status-legend-section-title">Autopilot cluster (AUTO)</div>
-              <div className="status-legend-row"><span className="status-dot gray" /><span>Not armed / idle — no strategies running.</span></div>
-              <div className="status-legend-row"><span className="status-dot amber" /><span>Armed but NOT locked-in — rules or tokens missing. Nothing can fire.</span></div>
-              <div className="status-legend-row"><span className="status-dot green" /><span>Locked-in — strategy is fully set up and evaluator is running.</span></div>
+              <div className="status-legend-section-title">Network switch (header)</div>
+              <div className="status-legend-kicker">Pulsing dot + pill border = what you are connected to. Boss control — the whole app obeys this RPC unless disarmed to switch.</div>
+              <div className="status-legend-row"><span className="network-toggle-dot mainnet" /><span><strong>Mainnet</strong> — green dot, green pill. Live cluster RPC.</span></div>
+              <div className="status-legend-row"><span className="network-toggle-dot devnet" /><span><strong>Devnet</strong> — purple dot, purple-tinted pill. Test cluster.</span></div>
+              <div className="status-legend-row"><span>🔒</span><span><strong>Locked</strong> — switch disabled while a strategy is armed. Disarm first, then the ⇄ control returns.</span></div>
             </div>
+
             <div className="status-legend-section">
-              <div className="status-legend-section-title">Mode lights</div>
-              <div className="status-legend-row"><span className="status-dot gray" /><span>Observe (idle) — mode set but nothing locked-in yet.</span></div>
-              <div className="status-legend-row"><span className="status-dot green" /><span>Observing — silently logging hits. No toasts, no trades, no paper.</span></div>
-              <div className="status-legend-row"><span className="status-dot green" /><span>Notify N/M — all firing rules have notifications ON.</span></div>
-              <div className="status-legend-row"><span className="status-dot amber" /><span>Notify mixed — only some firing rules have notifications ON.</span></div>
-              <div className="status-legend-row"><span className="status-dot red" /><span>Notify OFF — firing rules will not notify.</span></div>
-              <div className="status-legend-row"><span className="status-dot green" /><span>Paper / LIVE — autopilot ready. Paper = simulated fills; LIVE = real SOL.</span></div>
-              <div className="status-legend-row"><span className="status-dot amber" /><span>Autopilot armed but trading wallet is empty.</span></div>
-              <div className="status-legend-row"><span className="status-dot red" /><span>Autopilot armed but nothing locked-in — nothing can fire.</span></div>
+              <div className="status-legend-section-title">Autopilot · execution row (WATCH / TRADE / SIMULATE)</div>
+              <div className="status-legend-kicker">These three are the &quot;streetlight&quot; for how the bot may act. Only one of WATCH or TRADE is active at a time. SIMULATE vs LIVE is orthogonal (signing &amp; chain risk).</div>
+              <div className="status-legend-row"><span className="autopilot-legend-swatch watch active" /><span><strong>WATCH</strong> (highlighted, blue) — global mode is Observe/Notify: no auto-trades. Use Silent vs Notify to choose logging-only vs toasts.</span></div>
+              <div className="status-legend-row"><span className="autopilot-legend-swatch trade active" /><span><strong>TRADE</strong> (highlighted, green) — global mode is Autopilot: rules may execute via Jupiter when armed &amp; locked-in.</span></div>
+              <div className="status-legend-row"><span className="autopilot-legend-swatch sim on" /><span><strong>SIMULATE</strong> (cyan / &quot;paper&quot;) — server uses quotes; no real signed swap. Safe rehearsal.</span></div>
+              <div className="status-legend-row"><span className="autopilot-legend-swatch sim off" /><span><strong>LIVE</strong> (red accent) — real signed execution path when Autopilot fires (host must have keys; never the only safety).</span></div>
             </div>
+
             <div className="status-legend-section">
-              <div className="status-legend-section-title">User Pilot cluster (USER) — independent</div>
-              <div className="status-legend-row"><span className="status-dot gray" /><span>No user alerts armed.</span></div>
-              <div className="status-legend-row"><span className="status-dot blue" /><span>User price alerts armed. Push toasts on cross — they do NOT trade.</span></div>
-              <div className="status-legend-row"><span className="status-dot blue pulse" /><span>User alert has fired since last clear. See User Pilot → History.</span></div>
+              <div className="status-legend-section-title">Autopilot cluster (AUTO) — status strip</div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>Not armed / idle — no strategy armed.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Armed but not locked-in — still missing lock/token/rule.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Locked-in — ready to evaluate and act per mode.</span></div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>Observe (idle) — watch mode but nothing locked-in yet.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Observing — logging hits, no toasts, no trades.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Notify N/M — all firing rules have user notifications on.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Notify mixed — some rules on, some off.</span></div>
+              <div className="status-legend-row"><span className="status-dot red" /><span>Notify off for all firing rules — no toasts for those.</span></div>
+              <div className="status-legend-row"><span className="status-dot green" /><span>Autopilot path ready — paper (simulate) or live per SIMULATE button.</span></div>
+              <div className="status-legend-row"><span className="status-dot amber" /><span>Autopilot but trading wallet empty.</span></div>
+              <div className="status-legend-row"><span className="status-dot red" /><span>Autopilot but nothing locked-in — cannot fire.</span></div>
             </div>
+
             <div className="status-legend-section">
-              <div className="status-legend-section-title">Other</div>
-              <div className="status-legend-row"><span className="status-dot live-pulse" /><span>LIVE feed — price stream SSE is active.</span></div>
-              <div className="status-legend-row"><span className="header-wallet-dot connected" /><span>Wallet connected.</span></div>
-              <div className="status-legend-row"><span className="header-wallet-dot disconnected" /><span>Wallet disconnected.</span></div>
-              <div className="status-legend-row"><span className="network-toggle-dot mainnet" /><span>Mainnet network.</span></div>
-              <div className="status-legend-row"><span className="network-toggle-dot devnet" /><span>Devnet network.</span></div>
+              <div className="status-legend-section-title">User Pilot (USER) — independent</div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>No user price alerts armed.</span></div>
+              <div className="status-legend-row"><span className="status-dot blue" /><span>User alerts armed (never trades).</span></div>
+              <div className="status-legend-row"><span className="status-dot blue pulse" /><span>At least one user alert fired since last clear.</span></div>
             </div>
+
+            <div className="status-legend-section">
+              <div className="status-legend-section-title">Feed, wallets, header info</div>
+              <div className="status-legend-row"><span className="status-dot live-pulse" /><span><strong>Bot / LIVE</strong> — same green family as mainnet: SSE price stream is healthy.</span></div>
+              <div className="status-legend-row"><span className="status-dot gray" /><span>Bot dim — stream or evaluator not live yet.</span></div>
+              <div className="status-legend-row"><span className="header-wallet-dot connected" /><span>Trading / Funding / Browser — lit = that selection active.</span></div>
+              <div className="status-legend-row"><span className="header-wallet-dot disconnected" /><span>Dim — wallet not selected for that slot.</span></div>
+              <div className="status-legend-row"><span className="status-legend-swatch-mint" /><span><strong>Token (CA / mint)</strong> — mono pill next to the price; green border when a mint is set; click copies the full address.</span></div>
+              <div className="status-legend-row"><span className="status-legend-swatch-bh" /><span>Recent <strong>block hash</strong> — sits to the right of the token pill; green border when RPC returned a hash; dim/amber when still waiting; click copies.</span></div>
+            </div>
+
+            <div className="status-legend-section status-legend-crossmap">
+              <div className="status-legend-section-title">Color cross-map</div>
+              <p><strong>Green (neon / #44cc44 family)</strong> — &quot;good &amp; hot&quot;: mainnet, live stream, healthy locked-in, all-notify, observing actively, live trading path when intended.</p>
+              <p><strong>Purple / indigo</strong> — devnet (different cluster, not an error).</p>
+              <p><strong>Amber / yellow</strong> — caution: partial state, waiting RPC, mixed notifies, or low funds.</p>
+              <p><strong>Red</strong> — blocked path, off notifications, or LIVE trading accent (intentional danger signal).</p>
+              <p><strong>Blue</strong> — user-pilot-only surfaces (independent of Autopilot).</p>
+              <p><strong>Gray</strong> — idle, unarmed, or not applicable.</p>
+            </div>
+
             <div className="status-legend-footer">
-              User Pilot alerts are <strong>completely independent</strong> of Autopilot strategies. They have their own arming, their own fire history, and never trigger any trade. Autopilot lights above will not react to User alerts, and User lights won&apos;t react to Autopilot strategies.
+              User Pilot alerts are <strong>independent</strong> of Autopilot: their lights do not control strategy trades, and Autopilot does not fire user alerts.
             </div>
           </div>
         </>
@@ -1282,23 +1324,42 @@ export default function TerminalPage() {
               {activeChange >= 0 ? '+' : ''}{activeChange.toFixed(2)}%
             </span>
           )}
-          <button
-            type="button"
-            className={`header-blockhash ${headerWallet.recentBlockhash ? 'live' : 'pending'}`}
-            onClick={copyBlockhash}
-            title={
-              headerWallet.recentBlockhash
-                ? `Click to copy full blockhash to clipboard\n${headerWallet.recentBlockhash}\nLast refresh: ${headerWallet.blockhashTs ? new Date(headerWallet.blockhashTs).toLocaleTimeString('en-US', { hour12: false }) : '—'}\n(Optimus/TEO runs signing RPC; this hash is from the poll above.)`
-                : 'No blockhash yet — click still copies once RPC returns (wallet poll every 30s). Check HELIUS_*_RPC_URL if stuck.'
-            }
-          >
-            <span className="header-blockhash-label">Block</span>
-            <span className="header-blockhash-ellipsis">
-              {headerWallet.recentBlockhash
-                ? `${headerWallet.recentBlockhash.slice(0, 8)}…${headerWallet.recentBlockhash.slice(-4)}`
-                : '— — — — — —'}
-            </span>
-          </button>
+          <div className="header-token-identity" title="Active mint (left) and latest block hash from wallet poll (right)">
+            <button
+              type="button"
+              className={`header-mint-addr ${activeMint ? 'live' : 'pending'}`}
+              onClick={copyMint}
+              title={
+                activeMint
+                  ? `Click to copy full token mint (CA) to clipboard\n${activeMint}\n(Active symbol: ${activeToken.symbol})`
+                  : 'No mint selected'
+              }
+            >
+              <span className="header-mint-addr-label">Token</span>
+              <span className="header-mint-addr-ellipsis">
+                {activeMint
+                  ? `${activeMint.slice(0, 8)}…${activeMint.slice(-4)}`
+                  : '— — — — — —'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`header-blockhash ${headerWallet.recentBlockhash ? 'live' : 'pending'}`}
+              onClick={copyBlockhash}
+              title={
+                headerWallet.recentBlockhash
+                  ? `Click to copy full blockhash to clipboard\n${headerWallet.recentBlockhash}\nLast refresh: ${headerWallet.blockhashTs ? new Date(headerWallet.blockhashTs).toLocaleTimeString('en-US', { hour12: false }) : '—'}\n(Optimus/TEO runs signing RPC; this hash is from the poll above.)`
+                  : 'No blockhash yet — click still copies once RPC returns (wallet poll every 30s). Check HELIUS_*_RPC_URL if stuck.'
+              }
+            >
+              <span className="header-blockhash-label">Block</span>
+              <span className="header-blockhash-ellipsis">
+                {headerWallet.recentBlockhash
+                  ? `${headerWallet.recentBlockhash.slice(0, 8)}…${headerWallet.recentBlockhash.slice(-4)}`
+                  : '— — — — — —'}
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="header-status">

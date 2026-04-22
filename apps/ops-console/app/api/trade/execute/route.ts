@@ -25,6 +25,7 @@ import { jupiterAuthHeaders, resolveJupiterKey } from '@/lib/jupiter/keys';
  *   outputMint: string,   // token to buy
  *   amountLamports: string, // amount in smallest unit
  *   slippageBps: number,
+ *   priorityFeeLamports?: number,  // optional; server-clamped. jitoTipLamports is ignored.
  *   side: 'buy' | 'sell',
  *   dryRun: boolean,
  *   botSign?: boolean,       // true = server signs with specified wallet
@@ -106,6 +107,12 @@ export async function POST(req: NextRequest) {
   }
 
   const slippage = Math.min(Math.max(Number(slippageBps) || 10, 1), 5000);
+
+  // Jito / MEV tips: never honor from client JSON (sandwich/MEV auction tips are out of scope).
+  const jitoFromClient = (body as { jitoTipLamports?: unknown }).jitoTipLamports;
+  if (jitoFromClient != null && Number(jitoFromClient) > 0) {
+    console.warn('[trade/execute] ignoring jitoTipLamports from client');
+  }
 
   // ── Idempotency check: if clientNonce is provided and matches an existing row,
   //    return that row's result instead of firing a second Jupiter order. This
@@ -224,6 +231,21 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Optional priority fee (Jupiter: total priority fee in lamports for the tx). Clamped to DB + absolute max.
+  const ABS_PRIORITY_LAMPORTS_CAP = 20_000_000;
+  const rawPri = (body as { priorityFeeLamports?: unknown }).priorityFeeLamports;
+  let priorityFeeForOrder: number | undefined;
+  if (typeof rawPri === 'number' && rawPri > 0 && Number.isFinite(rawPri)) {
+    const { data: priRow } = await supabaseAdmin
+      .from('bot_settings')
+      .select('value')
+      .eq('key', 'max_priority_fee_lamports')
+      .maybeSingle();
+    const stored = priRow?.value != null && priRow.value !== '' ? Number(priRow.value) : 5_000_000;
+    const cap = stored > 0 ? Math.min(stored, ABS_PRIORITY_LAMPORTS_CAP) : ABS_PRIORITY_LAMPORTS_CAP;
+    priorityFeeForOrder = Math.min(Math.floor(rawPri), cap);
+  }
+
   const orderUrl = new URL('https://api.jup.ag/swap/v2/order');
   orderUrl.searchParams.set('inputMint', inputMint);
   orderUrl.searchParams.set('outputMint', outputMint);
@@ -235,6 +257,9 @@ export async function POST(req: NextRequest) {
   // Only override slippage when user explicitly sets it (otherwise Jupiter uses RTSE)
   // Always pass slippage explicitly — Jupiter default is too high for our needs
   orderUrl.searchParams.set('slippageBps', String(slippage));
+  if (priorityFeeForOrder != null && priorityFeeForOrder > 0) {
+    orderUrl.searchParams.set('priorityFeeLamports', String(priorityFeeForOrder));
+  }
 
   const jupHeaders: Record<string, string> = {
     Accept: 'application/json',

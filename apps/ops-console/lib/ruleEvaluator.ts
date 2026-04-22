@@ -3,6 +3,10 @@
 import { showToast } from '@/lib/toast';
 import { authHeaders } from '@/lib/auth-headers';
 import { SOL_MINT, findToken } from '@/lib/tokens';
+import {
+  resolveEffectiveSlippageBps,
+  resolvePriorityFeeLamportsForRequest,
+} from '@/lib/execution-limits';
 
 /**
  * Client-side rule evaluator — "Alert-wake" pattern.
@@ -330,7 +334,10 @@ export interface LadderEvalContext {
   maxTradeSol?: number;          // safety cap
   executionBackend?: 'jupiter' | 'helius';
   networkMode?: 'devnet' | 'mainnet';
-  slippageBps?: number;          // execution slippage tolerance in basis points (defaults to 50)
+  slippageBps?: number;          // strategy default (before global cap)
+  /** Global ceilings from bot settings — must cap strategy + ladder execution. */
+  limits: { maxSlippageBps: number; maxPriorityFeeLamports: number };
+  priorityFeeLamports: number;   // strategy; 0 = auto
   ladderMode: 'off' | 'once' | 'loop';
   activeStep: number;           // -1 = not started, 0+ = current step index
   steps: LadderStepEval[];
@@ -402,6 +409,16 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
   const amountLamports = String(Math.floor(amount * (10 ** inputDecimals)));
 
   try {
+    const slip = resolveEffectiveSlippageBps(
+      ctx.limits.maxSlippageBps,
+      ctx.slippageBps ?? 50,
+      undefined,
+    );
+    const priLamports = resolvePriorityFeeLamportsForRequest(
+      ctx.limits.maxPriorityFeeLamports,
+      ctx.priorityFeeLamports ?? 0,
+    );
+
     const res = await fetch('/api/trade/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -409,7 +426,8 @@ async function fireLadderTrade(step: LadderStepEval, amount: number, ctx: Ladder
         inputMint,
         outputMint,
         amountLamports,
-        slippageBps: ctx.slippageBps ?? 50,
+        slippageBps: slip.bps,
+        priorityFeeLamports: priLamports > 0 ? priLamports : undefined,
         side: step.action,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,
@@ -489,6 +507,8 @@ export interface StrategyRuleEvalContext {
   strategyName: string;
   slippageBps: number;                  // strategy-level default slippage
   priorityFeeLamports: number;          // 0 = auto
+  /** Global max slippage + max priority (lamports); strategy/rule cannot exceed these. */
+  limits: { maxSlippageBps: number; maxPriorityFeeLamports: number };
   confirmBeforeTrade: boolean;          // re-check price before submitting tx
   addLog: (source: string, msg: string) => void;
   addBotLog: (level: string, source: string, message: string) => void;
@@ -746,8 +766,24 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
     amount = ctx.maxTradeSol;
   }
 
-  // Resolve slippage: per-rule override > strategy default
-  const slippageBps = (rule.slippage_bps && rule.slippage_bps > 0) ? rule.slippage_bps : ctx.slippageBps;
+  const slip = resolveEffectiveSlippageBps(
+    ctx.limits.maxSlippageBps,
+    ctx.slippageBps,
+    rule.slippage_bps,
+  );
+  const slippageBps = slip.bps;
+  if (slip.cappedByGlobal && slip.usedRuleOverride) {
+    ctx.addBotLog(
+      'warn',
+      'strategy',
+      `Rule #${idx + 1} slippage capped to global max ${slippageBps} bps (per-rule override exceeded bot settings ceiling)`,
+    );
+  }
+
+  const priLamports = resolvePriorityFeeLamportsForRequest(
+    ctx.limits.maxPriorityFeeLamports,
+    ctx.priorityFeeLamports,
+  );
 
   // ── Price confirmation: re-fetch spot price before submitting ──
   if (ctx.confirmBeforeTrade && !ctx.dryRun && rule.trigger !== 'immediate') {
@@ -797,7 +833,7 @@ async function fireStrategyRuleTrade(rule: StrategyRuleEval, amount: number, ctx
         outputMint,
         amountLamports,
         slippageBps,
-        priorityFeeLamports: ctx.priorityFeeLamports > 0 ? ctx.priorityFeeLamports : undefined,
+        priorityFeeLamports: priLamports > 0 ? priLamports : undefined,
         side,
         dryRun: ctx.dryRun,
         botSign: !ctx.dryRun,

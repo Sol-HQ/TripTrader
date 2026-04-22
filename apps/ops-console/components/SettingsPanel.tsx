@@ -34,6 +34,8 @@ export interface SettingsData {
   network: string;
   max_trade_size_sol: number;
   slippage_bps: number;
+  /** Server + client cap for Jupiter `priorityFeeLamports` (lamports). 0 = only absolute ceiling applies. */
+  max_priority_fee_lamports?: number;
   log_level: string;
   // ── Expanded trading config ──
   stop_loss_pct: number;
@@ -309,15 +311,34 @@ export default function SettingsPanel({ settings, onSave, networkMode = 'devnet'
         </div>
         <div className="setting-row">
           <span className="setting-key">
-            Slippage
-            <Tip text="Max slippage tolerance in basis points (1 bps = 0.01%). Applied globally to all Autopilot trades, ladders, and strategy rules. Per-rule overrides in the Autopilot panel take priority." />
+            Slippage (global max)
+            <Tip text="Hard ceiling in basis points (1 bps = 0.01%). Every strategy, ladder, and per-rule slippage is clamped to this value — you can go lower in a strategy, never higher. Jupiter platform fees on routes are separate and shown in the quote." />
           </span>
           <span className="setting-value-group">
-            <input className="setting-input setting-input-sm" type="number" min={1} max={500} step={1}
-              title="Slippage tolerance in basis points"
+            <input className="setting-input setting-input-sm" type="number" min={1} max={5000} step={1}
+              title="Global max slippage in basis points"
               value={settings.slippage_bps}
               onChange={(e) => onSave('slippage_bps', Number(e.target.value))} />
             <span className="setting-unit">bps ({(settings.slippage_bps / 100).toFixed(2)}%)</span>
+          </span>
+        </div>
+        <div className="setting-row">
+          <span className="setting-key">
+            Max priority fee
+            <Tip text="Upper bound in lamports for any optional per-strategy priority you set (Jupiter /order). 0 = no specific cap in settings (the API still enforces a hard safety ceiling). MEV / Jito tips are never sent from this app." />
+          </span>
+          <span className="setting-value-group">
+            <input
+              className="setting-input setting-input-sm"
+              type="number"
+              min={0}
+              max={20_000_000}
+              step={1000}
+              title="Max priority fee in lamports (0 = default API cap)"
+              value={settings.max_priority_fee_lamports ?? 0}
+              onChange={(e) => onSave('max_priority_fee_lamports', Number(e.target.value))}
+            />
+            <span className="setting-unit">lamports</span>
           </span>
         </div>
         {/* Execution Backend — hold-to-confirm. Swapping backends mid-session
