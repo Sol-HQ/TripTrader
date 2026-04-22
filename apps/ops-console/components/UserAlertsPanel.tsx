@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
+import { findToken, shortMint } from '@/lib/tokens';
+import { useTokenRegistry } from '@/lib/use-token-registry';
 import { showToast, requestNotificationPermission } from '@/lib/toast';
 import { TRIGGER_OPTIONS, TRIGGER_LABELS, type Rule } from '@/types/trading';
 import ClockTimers from '@/components/ClockTimers';

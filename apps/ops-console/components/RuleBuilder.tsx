@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useCallback } from 'react';
-import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
+import { findToken, shortMint } from '@/lib/tokens';
+import { useTokenRegistry } from '@/lib/use-token-registry';
 import { authHeaders } from '@/lib/auth-headers';
 import type { StrategySlot, StrategyRule } from '@/components/AutopilotPanel';
 import { resolveRuleUnits } from '@/lib/ruleLabels';

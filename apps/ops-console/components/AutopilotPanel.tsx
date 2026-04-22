@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
-import { findToken, shortMint, useTokenRegistry } from '@/lib/tokens';
+import { findToken, shortMint } from '@/lib/tokens';
+import { useTokenRegistry } from '@/lib/use-token-registry';
 import { resolveRuleUnits } from '@/lib/ruleLabels';
 import { solscanTx } from '@/lib/solscan';
 import { showToast } from '@/lib/toast';

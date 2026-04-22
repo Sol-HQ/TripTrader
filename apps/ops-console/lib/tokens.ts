@@ -8,7 +8,8 @@
  *
  * Every UI surface that lists tokens (header pills, Autopilot dropdowns,
  * User Pilot alert dropdowns, RuleBuilder, agent prompts) consumes the
- * *merged* list via `useTokenRegistry()` / `getAllTokens()`. That means
+ * *merged* list via `useTokenRegistry()` (see `use-token-registry.ts`) /
+ * `getAllTokens()`. That means
  * adding a mint through the `+ Add Token` form in the sidebar makes the
  * token appear everywhere without a code change.
  *
@@ -18,8 +19,6 @@
  *
  * See docs/TOKEN-INTEGRATION.md for the full integration map.
  */
-
-import { useEffect, useState } from 'react';
 
 export interface TokenInfo {
   mint: string;
@@ -146,21 +145,6 @@ export function subscribeTokenRegistry(
 /** Merged token list: seeds first, then watchlist-added tokens. */
 export function getAllTokens(): TokenInfo[] {
   return [...KNOWN_TOKENS, ..._runtimeTokens];
-}
-
-/**
- * React hook — subscribe to the merged registry.
- *
- * Usage:
- *   const tokens = useTokenRegistry();
- *   tokens.map((t) => <option value={t.mint}>{t.symbol}</option>)
- */
-export function useTokenRegistry(): TokenInfo[] {
-  const [tokens, setTokens] = useState<TokenInfo[]>(() => getAllTokens());
-  useEffect(() => {
-    return subscribeTokenRegistry(setTokens);
-  }, []);
-  return tokens;
 }
 
 /**

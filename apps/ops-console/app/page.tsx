@@ -28,9 +28,9 @@ import {
   shortMint,
   SOL_MINT,
   registerRuntimeTokens,
-  useTokenRegistry,
   type TokenInfo,
 } from '@/lib/tokens';
+import { useTokenRegistry } from '@/lib/use-token-registry';
 import type { Rule, WalletBalance, WalletConfig, WalletDiagnostics } from '@/types/trading';
 
 /* ─── Types ──────────────────────────────────────── */

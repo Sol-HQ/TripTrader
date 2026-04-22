@@ -31,6 +31,8 @@ If you've been away more than a day, read these three, in this order, before any
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
 
+**North star (UI ↔ Optimus).** The ops-console is the **handset**: one trusted human (you) at the front door, PIN- and key-gated. **OptimusKnight (TEO)** is the **always-on back office** — agents, execution-side processes, 24/7 service. The goal is to **call in from anywhere** (LAN, tunnel, phone) and have the same authority chain as this IDE: **dev chat = operator tools** (diagnostics, restart, project/system agents); **user-facing surfaces = trading and project context**; **general “dial out” Q&A** (e.g. Grok) stays a **clean, simple line** — pick up, connect, no confusion with signing or hot-path trading. Bespoke server actions (restart, allow-listed commands) will live behind **confirmations and audit**, not silent handoff to a manual SSH session.
+
 ---
 
 ## What Just Shipped — 2026-04-21 Session 13 (Cursor / Opus 4.7)
