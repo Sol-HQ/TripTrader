@@ -2,10 +2,10 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
-import { findToken, shortMint } from '@/lib/tokens';
+import { findToken, shortMint, SOL_MINT } from '@/lib/tokens';
 import { useTokenRegistry } from '@/lib/use-token-registry';
 import { authHeaders } from '@/lib/auth-headers';
-import { resolveRuleUnits } from '@/lib/ruleLabels';
+import { formatLaunchpadRuleFullLine, resolveRuleUnits } from '@/lib/ruleLabels';
 import { solscanTx } from '@/lib/solscan';
 import { showToast } from '@/lib/toast';
 import type { SettingsData } from '@/components/SettingsPanel';
@@ -23,6 +23,45 @@ const SequenceSimulator = dynamic(() => import('./SequenceSimulator'), { ssr: fa
 /* ─── Inline Tooltip ─────────────────────────────── */
 function Tip({ text }: { text: string }) {
   return <span className="setting-tip" title={text}>ⓘ</span>;
+}
+
+/** Live USD (+ SOL equivalent) for a mint — uses the same `prices` map as the chart stream. */
+function LiveTokenHint({
+  mint,
+  prices,
+  variant = 'full',
+}: {
+  mint: string;
+  prices: Record<string, { price: number; change24h: number }>;
+  variant?: 'full' | 'compact';
+}) {
+  if (!mint) return null;
+  const usd = prices[mint]?.price;
+  const solUsd = prices[SOL_MINT]?.price;
+  if (usd == null || !Number.isFinite(usd) || usd <= 0) {
+    if (variant === 'compact') {
+      return <span className="slot-live-pill slot-live-miss" title="Waiting for live quote">·</span>;
+    }
+    return (
+      <span className="sr-live-hint sr-live-miss" title="Waiting for live quote (price stream)">· live —</span>
+    );
+  }
+  const solEq = solUsd && solUsd > 0 ? usd / solUsd : null;
+  const usdStr = usd < 0.01 ? usd.toFixed(6) : usd.toFixed(4);
+  const tip = solEq != null
+    ? `$${usdStr} USD · ≈ ${solEq.toFixed(4)} SOL (at live SOL $${solUsd!.toFixed(2)})`
+    : `$${usdStr} USD`;
+  if (variant === 'compact') {
+    return (
+      <span className="slot-live-pill" title={tip}>${usdStr}</span>
+    );
+  }
+  return (
+    <span className="sr-live-hint" title={tip}>
+      · live ${usdStr} USD
+      {solEq != null && <span> · ≈{solEq.toFixed(4)} SOL</span>}
+    </span>
+  );
 }
 
 export interface BotLogEntry {
@@ -363,6 +402,23 @@ export default function AutopilotPanel({
     }
   }, [networkMode]);
 
+  /** Server-side fetch of TEO’s own `/api/execution/preflight` — use from Vercel/laptop so you never need a monitor on the headless box. Requires `TEO_OPS_CONSOLE_URL` + matching `SITE_PIN`. */
+  const runPreflightViaTeo = useCallback(async () => {
+    setPreflightLoading(true);
+    try {
+      const res = await fetch(
+        `/api/execution/preflight-via-teo?network=${encodeURIComponent(networkMode)}`,
+        { headers: authHeaders() },
+      );
+      const j = (await res.json()) as Record<string, unknown>;
+      setPreflight(j);
+    } catch (e) {
+      setPreflight({ error: (e as Error).message });
+    } finally {
+      setPreflightLoading(false);
+    }
+  }, [networkMode]);
+
   useEffect(() => {
     if (subView === 'safety') void runPreflight();
   }, [subView, runPreflight]);
@@ -376,7 +432,29 @@ export default function AutopilotPanel({
           `/api/execution/preflight?network=${encodeURIComponent(networkMode)}`,
           { headers: authHeaders() },
         );
-        const j = (await res.json()) as Record<string, unknown>;
+        let j = (await res.json()) as Record<string, unknown>;
+        // Mirror / laptop often has no keys (Vercel = signingHostBlocked). Ask TEO’s Next app when local isn’t “GO”.
+        if (!cancelled && j.preflightOk !== true) {
+          const r2 = await fetch(
+            `/api/execution/preflight-via-teo?network=${encodeURIComponent(networkMode)}`,
+            { headers: authHeaders() },
+          );
+          if (!cancelled && r2.ok) {
+            const t = (await r2.json()) as Record<string, unknown>;
+            if (t.preflightOk === true) {
+              j = { ...t, preflightSource: 'teo', localPreflight: j };
+            } else {
+              j = { ...j, teoPreflight: t, preflightSource: 'local' };
+            }
+          } else if (!cancelled && r2.status === 501) {
+            j = { ...j, teoPreflightUnavailable: true, preflightSource: 'local' };
+          } else if (!cancelled) {
+            const errBody = (await r2.json().catch(() => ({}))) as Record<string, unknown>;
+            j = { ...j, teoPreflightError: errBody.error ?? r2.status, preflightSource: 'local' };
+          }
+        } else if (!cancelled) {
+          j = { ...j, preflightSource: 'local' };
+        }
         if (!cancelled) setLaunchpadPreflight(j);
       } catch {
         if (!cancelled) setLaunchpadPreflight({ error: 'preflight failed' });
@@ -670,6 +748,7 @@ export default function AutopilotPanel({
       target_token: 'So11111111111111111111111111111111111111112',       // watch SOL price
       dependency: 'prev_filled',
       amount_source: 'prev_output',
+      amount_sol: '',
       amount_locked: false,
       chain_group: chainId,
       chain_leg: 'B',
@@ -1040,9 +1119,17 @@ export default function AutopilotPanel({
 
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
-          <p style={{ marginBottom: 12, opacity: 0.9 }}>
-            <strong>Simulate vs live:</strong> use the <strong>SIMULATE</strong> boss button next to WATCH / TRADE to rehearse (Jupiter quote path, no signed swap on-chain). Use <strong>LIVE</strong> only on a
-            host with keys (e.g. TEO), never on the Vercel mirror alone as your only control. Swaps and internal sends are signed by the <em>server</em> using env keys — not your browser wallet.
+          <p style={{ marginBottom: 12, opacity: 0.9 }} className="safety-where-signing">
+            <strong>Simulate vs live.</strong> Use <strong>SIMULATE</strong> to rehearse (quotes / logs; no on-chain server swap).
+            <strong> LIVE</strong> Autopilot means the <strong>server that serves this site</strong> signs with <code>TRADING_WALLET_PRIVATE_KEY</code> — that is
+            <em> not</em> your browser, and it is <em>not</em> your home machine unless the URL you opened is your home/TEO app.
+            A <strong>public URL + PIN</strong> proves you passed the screen lock; it does <strong>not</strong> move signing to a different host.
+            Stricter account sign-in (OAuth, etc.) is on the roadmap so “someone saw the link” is not enough.
+          </p>
+          <p style={{ marginBottom: 12, fontSize: 12, opacity: 0.85 }}>
+            <strong>Operator layout:</strong> for real money execution, the Next app that has <code>TRADING_WALLET_PRIVATE_KEY</code> must sign.
+            The Vercel (or other) copy is a <strong>read-only or SIMULATE</strong> window for signing — local preflight there shows <strong>no signing</strong> on purpose.
+            You do <strong>not</strong> need a keyboard on the headless box: set <code>TEO_OPS_CONSOLE_URL</code> on this deploy (tunnel or Tailscale URL to ops-console on TEO) and use <strong>Run preflight (TEO via URL)</strong> so this laptop checks the same checklist against TEO.
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1097,11 +1184,17 @@ export default function AutopilotPanel({
 
           <div className="strategy-section-label" style={{ marginTop: 20 }}>Preflight (signing host)</div>
           <p className="launchpad-desc" style={{ marginBottom: 8 }}>
-            Verifies you are not on Vercel, kill/ CB flags from DB, and that live routes are allowed before you go LIVE.
+            <strong>This host</strong> — Vercel read-only or laptop without keys will show <code>preflightOk: false</code> even when TEO is fine.
+            <strong> TEO via URL</strong> — server-side call to TEO’s ops-console (set <code>TEO_OPS_CONSOLE_URL</code>; <code>SITE_PIN</code> must match TEO). No monitor required on the headless unit.
           </p>
-          <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
-            {preflightLoading ? 'Checking…' : 'Run preflight'}
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
+              {preflightLoading ? 'Checking…' : 'Run preflight (this host)'}
+            </button>
+            <button type="button" className="autopilot-btn" onClick={() => void runPreflightViaTeo()} disabled={preflightLoading} title="GET /api/execution/preflight on TEO — requires TEO_OPS_CONSOLE_URL">
+              {preflightLoading ? 'Checking…' : 'Run preflight (TEO via URL)'}
+            </button>
+          </div>
           {preflight && (
             <pre
               style={{
@@ -1137,7 +1230,12 @@ export default function AutopilotPanel({
                   title={`${s.name}${tok ? ` — ${tok.symbol}` : ''}`}
                 >
                   <span className="slot-number">{s.id}</span>
-                  {tok && <span className="slot-token">{tok.symbol}</span>}
+                  {tok && (
+                    <>
+                      <span className="slot-token">{tok.symbol}</span>
+                      {s.token_mint ? <LiveTokenHint mint={s.token_mint} prices={prices} variant="compact" /> : null}
+                    </>
+                  )}
                   {s.armed && <span className="slot-armed-dot" />}
                 </button>
               );
@@ -1499,7 +1597,11 @@ export default function AutopilotPanel({
                                         onChange={(e) => {
                                           const val = e.target.value;
                                           if (val === 'prev_output') {
-                                            updateRule(activeStrategy.id, r.id, { amount_source: 'prev_output', amount_mode: 'spend' });
+                                            updateRule(activeStrategy.id, r.id, {
+                                              amount_source: 'prev_output',
+                                              amount_mode: 'spend',
+                                              amount_sol: '',
+                                            });
                                           } else {
                                             updateRule(activeStrategy.id, r.id, { amount_source: 'fixed', amount_mode: val as 'spend' | 'receive' });
                                           }
@@ -1548,7 +1650,23 @@ export default function AutopilotPanel({
                                     {/* Swap summary line */}
                                     <div className="sr-swap-summary">
                                       {r.trigger !== 'immediate' && targetTok && (
-                                        <span className="sr-summary-ping">📡 Watching {targetTok.symbol}</span>
+                                        <span className="sr-summary-ping">
+                                          📡 Watching {targetTok.symbol}
+                                          {r.target_token ? <LiveTokenHint mint={r.target_token} prices={prices} /> : null}
+                                        </span>
+                                      )}
+                                      {fromTok && toTok && r.trade_token && r.swap_to && (
+                                        <span className="sr-summary-pair-hints" aria-label="Live prices for from and to">
+                                          <span className="sr-pair-hint from">
+                                            {fromTok.symbol}
+                                            <LiveTokenHint mint={r.trade_token} prices={prices} />
+                                          </span>
+                                          <span className="sr-pair-mid">→</span>
+                                          <span className="sr-pair-hint to">
+                                            {toTok.symbol}
+                                            <LiveTokenHint mint={r.swap_to} prices={prices} />
+                                          </span>
+                                        </span>
                                       )}
                                       {fromTok && toTok && (
                                         <span className="sr-summary-pair">
@@ -2411,6 +2529,24 @@ export default function AutopilotPanel({
             <span className="launchpad-desc">Review and arm strategies here. This is the only place to arm/disarm. Each armed strategy runs independently.</span>
           </div>
 
+          <div className="launchpad-flight-deck" role="region" aria-label="Where trades actually execute">
+            <div className="launchpad-flight-deck-title">Flight deck — where does LIVE signing run?</div>
+            <p className="launchpad-flight-deck-p">
+              Your <strong>phone, laptop, or McDonald’s Wi‑Fi</strong> only opens a browser. Every tap talks to
+              the <strong>server behind the address bar</strong> (e.g. <code>vercel.app</code> vs your <strong>home / TEO</strong> URL).
+              Autopilot <strong>server trades</strong> are signed <strong>inside that server process</strong> (env keys) — <em>not</em> in the browser
+              and <em>not</em> “magically” at home unless <strong>this page’s host</strong> is your home stack.
+            </p>
+            <p className="launchpad-flight-deck-p">
+              <strong>Read-only mirror (e.g. Vercel):</strong> you can be fully PIN‑authed and still see <strong>Preflight: no signing</strong> — correct.
+              Use <strong>Simulate / Watch</strong> here, or open the <strong>TEO-served</strong> app (e.g. your domain via <strong>Cloudflare Tunnel</strong> to the box at <strong>:3100</strong>) for <strong>AUTOPILOT + LIVE + ARM</strong>.
+              Your PIN is <strong>access</strong> to the console; the <strong>host</strong> is where keys live.
+            </p>
+            <p className="launchpad-flight-deck-p" style={{ fontSize: 11, opacity: 0.9 }}>
+              Runbook (domain, email gate, TEO, no Vercel keys): see repo <code>docs/OPERATOR-REMOTE-TEO-SETUP.md</code>
+            </p>
+          </div>
+
           {/* ── Effective-mode banner: "armed" alone doesn't fire trades. What actually fires depends on the global execution mode. ── */}
           <div className={`launchpad-effective launchpad-effective-${executionMode}${executionMode === 'autopilot' && !dryRun ? ' live' : ''}`}>
             {executionMode === 'observe' && (
@@ -2440,36 +2576,50 @@ export default function AutopilotPanel({
             )}
           </div>
 
-          {launchpadPreflight && (
+          {launchpadPreflight && (() => {
+            const lp = launchpadPreflight as {
+              preflightOk?: boolean;
+              canSign?: boolean;
+              signingHostBlocked?: boolean;
+              hardStop?: boolean;
+              wallet?: { tradingKeyConfigured?: boolean; tradingSol?: number | null };
+            };
+            const plainOk = Boolean(lp.preflightOk);
+            const blockedMirror = Boolean(lp.signingHostBlocked);
+            return (
             <div
               className="launchpad-preflight-strip"
               style={{
                 margin: '8px 0 0',
                 padding: '10px 12px',
                 borderRadius: 8,
-                fontSize: 13,
+                fontSize: 12,
                 border: '1px solid var(--border-subtle, #333)',
-                background: launchpadPreflight.preflightOk ? 'rgba(0, 90, 60, 0.25)' : 'rgba(90, 50, 0, 0.3)',
+                background: plainOk ? 'rgba(0, 90, 60, 0.25)' : 'rgba(90, 50, 0, 0.3)',
               }}
             >
-              <strong>Preflight</strong>
-              {' '}
-              {launchpadPreflight.preflightOk ? 'OK — signing host + wallet' : 'Review before LIVE'}
-              {' · '}
-              canSign={String((launchpadPreflight as { canSign?: boolean }).canSign)}
-              {' · '}
-              tradingKey=
-              {String((launchpadPreflight as { wallet?: { tradingKeyConfigured?: boolean } }).wallet?.tradingKeyConfigured)}
-              {' · '}
-              SOL=
-              {(() => {
-                const sol = (launchpadPreflight as { wallet?: { tradingSol?: number | null } }).wallet?.tradingSol;
-                return sol == null ? '—' : sol.toFixed(4);
-              })()}
-              {' · '}
-              hardStop={String((launchpadPreflight as { hardStop?: boolean }).hardStop)}
+              <div className="launchpad-preflight-main">
+                <strong>Preflight</strong>
+                {plainOk
+                  ? ' — This deploy can sign server swaps. Keys + wallet look usable for LIVE (still respect kill / CB / mode).'
+                  : blockedMirror
+                    ? ' — LIVE signing not available on this host (typical: read-only cloud deploy; keys are not in this process). Use SIMULATE here or open the app on your TEO / home URL for real execution.'
+                    : ' — Check details below (halt, CB, or wallet config).'}
+              </div>
+              <div className="launchpad-preflight-telemetry" aria-label="Raw preflight values">
+                canSign={String(lp.canSign)}
+                {' · '}
+                tradingKey={String(lp.wallet?.tradingKeyConfigured)}
+                {' · '}
+                SOL={lp.wallet?.tradingSol == null ? '—' : lp.wallet.tradingSol.toFixed(4)}
+                {' · '}
+                hardStop={String(lp.hardStop)}
+                {' · '}
+                hostBlocked={String(blockedMirror)}
+              </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* Arm confirmation dialog */}
           {confirmArm && (() => {
@@ -2489,7 +2639,7 @@ export default function AutopilotPanel({
                       {cTok && <p>Token: <strong>{cTok.symbol}</strong> ({cTok.name})</p>}
                       <p>Rules: <strong>{cRules.length}</strong> active · Denomination: <strong>{cs.denomination ?? 'SOL'}</strong></p>
                       <p>Max trade: <strong>{cs.config.max_trade_sol} {cs.denomination ?? 'SOL'}</strong> · Slippage: <strong>{cs.config.slippage_bps} bps</strong></p>
-                      <p>Priority Fee: <strong>{cs.config.priority_fee_lamports ? `${cs.config.priority_fee_lamports} μlamp` : 'auto'}</strong> · Adaptive Poll: <strong>{cs.config.adaptive_poll !== false ? 'ON' : 'OFF'}</strong> · Confirm Price: <strong>{cs.config.confirm_before_trade !== false ? 'ON' : 'OFF'}</strong></p>
+                      <p>Priority Fee: <strong>{cs.config.priority_fee_lamports ? `${cs.config.priority_fee_lamports} lamports` : 'auto'}</strong> · Adaptive Poll: <strong>{cs.config.adaptive_poll !== false ? 'ON' : 'OFF'}</strong> · Confirm Price: <strong>{cs.config.confirm_before_trade !== false ? 'ON' : 'OFF'}</strong></p>
                       {!dryRun && executionMode === 'autopilot' && (
                         <div className="launchpad-confirm-warning">
                           ⚠️ <strong>LIVE TRADING</strong> — This strategy will execute real Jupiter swaps with real SOL.
@@ -2530,6 +2680,12 @@ export default function AutopilotPanel({
               const enabledRules = s.rules.filter((r) => r.enabled);
               const armedRules = s.rules.filter((r) => r.enabled && r.locked);
               const ready = armedRules.length > 0 && s.locked;
+              /** Autopilot + LIVE: server must be able to sign (TEO, not Vercel-only). */
+              const needsSigningHostToArm = executionMode === 'autopilot' && !dryRun;
+              const lp = launchpadPreflight as { preflightOk?: boolean; error?: string } | null;
+              const preflightPending = subView === 'launchpad' && needsSigningHostToArm && launchpadPreflight == null;
+              const preflightHostOk = Boolean(lp && !lp.error && lp.preflightOk);
+              const hostBlocksLiveArm = needsSigningHostToArm && (preflightPending || !preflightHostOk);
               const ladderActive = s.ladder_mode !== 'off' && s.ladder.length > 0;
 
               // "Clear for Launch" checklist stages
@@ -2553,6 +2709,7 @@ export default function AutopilotPanel({
                 // Sum SOL needed per wallet
                 const walletNeeds: Record<string, number> = {};
                 for (const r of armedRules) {
+                  if (r.action === 'swap' && r.amount_source === 'prev_output') continue;
                   const wKey = r.wallet_from || 'trading';
                   const amt = parseFloat(r.amount_sol) || 0;
                   if (amt > 0 && (r.denomination === 'SOL' || !r.denomination)) {
@@ -2576,12 +2733,24 @@ export default function AutopilotPanel({
                 return false;
               });
               return (
-                <div className={`launchpad-card ${ready ? 'ready' : ''} ${s.armed ? 'armed' : ''}`} key={s.id}>
+                <div className={`launchpad-card ${ready ? 'ready' : ''} ${s.armed ? 'armed' : ''} ${hostBlocksLiveArm && ready && !s.armed ? 'host-warn' : ''}`} key={s.id}>
                   <div className="launchpad-card-header">
                     <span className="launchpad-slot-num">{s.id}</span>
                     <span className="launchpad-card-name">{s.name}</span>
                     {s.armed && <span className="launchpad-armed-badge">ARMED</span>}
-                    {!s.armed && ready && <span className="launchpad-ready-badge">READY</span>}
+                    {!s.armed && ready && preflightPending && needsSigningHostToArm && (
+                      <span className="launchpad-ready-badge pending" title="Preflight is still loading">HOST…</span>
+                    )}
+                    {!s.armed && ready && !preflightPending && needsSigningHostToArm && !preflightHostOk && (
+                      <span className="launchpad-ready-badge host-blocked" title="Strategy locks are complete, but this host cannot sign live swaps (e.g. Vercel mirror). Simulate is OK.">
+                        NO HOST
+                      </span>
+                    )}
+                    {!s.armed && ready && (!needsSigningHostToArm || preflightHostOk) && !preflightPending && (
+                      <span className="launchpad-ready-badge go" title="Checklist + locks OK — you may ARM (respects mode)">
+                        GO
+                      </span>
+                    )}
                   </div>
                   <div className="launchpad-card-body">
 
@@ -2613,6 +2782,26 @@ export default function AutopilotPanel({
                       <span className="launchpad-label">Rules</span>
                       <span className="launchpad-value">{armedRules.length} armed / {enabledRules.length} on / {s.rules.length} total</span>
                     </div>
+                    <div
+                      className="launchpad-sequence"
+                      title="On your marks: checklist → rule locks & strategy lock → signing host (LIVE only) → ARM"
+                    >
+                      <span className={`seq-dot ${allClear ? 'on' : ''}`}>①</span>
+                      <span className="seq-join">·</span>
+                      <span className={`seq-dot ${ready ? 'on' : ''}`}>②</span>
+                      <span className="seq-join">·</span>
+                      <span
+                        className={`seq-dot ${
+                          !needsSigningHostToArm ? 'na' : preflightHostOk ? 'on' : preflightPending ? 'wait' : 'bad'
+                        }`}
+                        title={!needsSigningHostToArm ? 'Not required in this mode' : 'Signing host preflight (keys on TEO, not Vercel)'}
+                      >
+                        ③
+                      </span>
+                      <span className="seq-join">·</span>
+                      <span className={`seq-dot ${s.armed ? 'on' : ''}`}>④</span>
+                      <span className="seq-legend">marks → lock → host → arm</span>
+                    </div>
                     {ladderActive && (
                       <div className="launchpad-row">
                         <span className="launchpad-label">Ladder</span>
@@ -2623,20 +2812,18 @@ export default function AutopilotPanel({
                     {/* Rules detail list */}
                     {armedRules.length > 0 && (
                       <div className="launchpad-rules-preview">
-                        {armedRules.slice(0, 4).map((r, idx) => {
-                          const isSwap = r.action === 'swap';
-                          const rPayTok = r.trade_token ? findToken(r.trade_token)?.symbol : null;
-                          const rSwapTok = r.swap_to ? findToken(r.swap_to)?.symbol : null;
-                          const triggerLabel = rPayTok ?? 'Token';
-                          const triggerText = isSwap
-                            ? `${rPayTok ?? '???'} → ${rSwapTok ?? '???'}`
-                            : r.trigger === 'price_above' ? `${triggerLabel} ≥ $${r.value}`
-                            : `${triggerLabel} ≤ $${r.value}`;
+                        {armedRules.slice(0, 4).map((r) => {
+                          const globalN = s.rules.findIndex((x) => x.id === r.id) + 1;
+                          const act =
+                            r.action === 'swap' ? 'SWAP'
+                              : r.action === 'send' ? 'SEND'
+                                : r.action === 'trip_circuit' ? 'TRIP·CB'
+                                  : r.action === 'trip_kill' ? 'TRIP·KILL' : 'RULE';
                           return (
                             <div className="launchpad-rule-line" key={r.id}>
-                              <span className="launchpad-rule-num">{idx + 1}.</span>
-                              <span className={`launchpad-rule-action ${r.action}`}>{r.action.toUpperCase()}</span>
-                              {triggerText} → {r.amount_sol} {resolveRuleUnits(r).unit}
+                              <span className="launchpad-rule-num">{globalN}.</span>
+                              <span className={`launchpad-rule-action ${r.action}`}>{act}</span>
+                              <span className="launchpad-rule-text">{formatLaunchpadRuleFullLine(s, r)}</span>
                             </div>
                           );
                         })}
@@ -2660,7 +2847,7 @@ export default function AutopilotPanel({
                     </div>
                     <div className="launchpad-row">
                       <span className="launchpad-label">Priority Fee</span>
-                      <span className="launchpad-value">{s.config.priority_fee_lamports ? `${s.config.priority_fee_lamports} μlamp` : 'auto'}</span>
+                      <span className="launchpad-value">{s.config.priority_fee_lamports ? `${s.config.priority_fee_lamports} lamports` : 'auto'}</span>
                     </div>
                     <div className="launchpad-row">
                       <span className="launchpad-label">Adaptive Poll</span>
@@ -2738,7 +2925,10 @@ export default function AutopilotPanel({
                     )}
                     {ready && !s.armed && (
                       <span className="launchpad-status ready">
-                        <span className="status-dot green" /> 🔒 Locked &amp; Ready
+                        <span className="status-dot green" />
+                        {hostBlocksLiveArm && needsSigningHostToArm
+                          ? '🔒 Locked — use home signing host (TEO) to ARM LIVE, or use SIMULATE on this mirror'
+                          : '🔒 Locked & ready to ARM'}
                       </span>
                     )}
                     {ready && s.armed && (
@@ -2752,7 +2942,8 @@ export default function AutopilotPanel({
                     <button
                       className={`launchpad-arm-btn ${s.armed ? 'armed' : ''}`}
                       onClick={() => setConfirmArm({ id: s.id, action: s.armed ? 'disarm' : 'arm' })}
-                      disabled={!ready}
+                      disabled={!ready || hostBlocksLiveArm}
+                      title={hostBlocksLiveArm && needsSigningHostToArm && !s.armed ? 'LIVE autotrade requires a signing host with keys (OPEN /api/execution/preflight on TEO). This mirror is read-only for signing.' : undefined}
                     >
                       {s.armed ? '🛑 DISARM' : '⚡ ARM'}
                     </button>

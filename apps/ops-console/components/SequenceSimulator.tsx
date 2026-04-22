@@ -27,7 +27,7 @@ const DEFAULT_SCENARIO: ScenarioStep[] = [
 
 export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol }: Props) {
   const [scenario, setScenario] = useState<ScenarioStep[]>(DEFAULT_SCENARIO);
-  const [startPrice, setStartPrice] = useState<number>(currentPrice > 0 ? currentPrice : 100);
+  const [startPrice, setStartPrice] = useState<number>(currentPrice > 0 ? currentPrice : 0.0001);
   const [result, setResult] = useState<SimResult | null>(null);
   const [running, setRunning] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -43,12 +43,19 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
     const toTok = r.swap_to ? findToken(r.swap_to) : null;
     const fromSym = fromTok?.symbol ?? (r.trade_token ? r.trade_token.slice(0, 4) : '?');
     const toSym = toTok?.symbol ?? (r.swap_to ? r.swap_to.slice(0, 4) : '?');
-    const amt = r.amount_sol || '0';
     const action = r.action.toUpperCase();
-    // amount_mode=spend → amount is in FROM; receive → amount is in TO
-    const unit = r.amount_mode === 'receive' ? toSym : fromSym;
     const arrow = r.action === 'swap' ? `${fromSym} → ${toSym}` : '';
     const trig = r.trigger === 'immediate' ? 'immediate' : `${r.trigger.replace('_', ' ')} $${r.value}`;
+    if (r.action === 'swap' && r.amount_source === 'prev_output') {
+      const prevN = index > 0 ? index : '?';
+      return {
+        from: fromSym,
+        to: toSym,
+        summary: `Rule #${index + 1}: ${action} ← Rule ${prevN} full out ${arrow} — ${trig} (not a fixed on-screen amount)`,
+      };
+    }
+    const amt = r.amount_sol || '0';
+    const unit = r.amount_mode === 'receive' ? toSym : fromSym;
     return {
       from: fromSym,
       to: toSym,
@@ -203,6 +210,11 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
       const toTok = r.swap_to ? findToken(r.swap_to) : null;
       const fromSym = fromTok?.symbol ?? '?';
       const toSym = toTok?.symbol ?? '?';
+      // Never treat amount_sol as real size for prev_output (often stale placeholder, e.g. 0.05)
+      if (r.amount_source === 'prev_output') {
+        checks.push({ ruleIndex: i, issue: 'none', message: '' });
+        continue;
+      }
       const cfgAmt = parseFloat(r.amount_sol || '0');
       const fillPrice = parseFloat(r.value || '0');
       if (!fillPrice || !cfgAmt) {
@@ -296,8 +308,12 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
       const info = resolveRuleLabel(r, i);
       const check = inventoryChecks[i];
       const useLinked = linkAmounts && check?.suggestedAmount && check?.suggestedUnit && (check.issue === 'mismatch' || check.issue === 'insufficient');
-      const effAmt = useLinked ? check!.suggestedAmount! : r.amount_sol;
-      const effUnit = useLinked ? check!.suggestedUnit! : (r.amount_mode === 'receive' ? info.to : info.from);
+      const effAmt = r.amount_source === 'prev_output'
+        ? '(← prior fill)'
+        : useLinked ? check!.suggestedAmount! : r.amount_sol;
+      const effUnit = r.amount_source === 'prev_output'
+        ? ''
+        : useLinked ? check!.suggestedUnit! : (r.amount_mode === 'receive' ? info.to : info.from);
       const action = r.action.toUpperCase();
       const arrow = r.action === 'swap' ? `${info.from} → ${info.to}` : '';
       const trig = r.trigger === 'immediate' ? 'immediate' : `${r.trigger.replace('_', ' ')} $${r.value}`;
@@ -308,10 +324,12 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
         trigger: r.trigger,
         action: r.action,
         value: r.value,
-        amount_sol: effAmt,
+        amount_sol: r.amount_source === 'prev_output' ? '0' : effAmt,
         enabled: r.enabled,
         dependency: r.dependency,
-        label: `Rule #${i + 1}: ${action} ${effAmt} ${effUnit}${arrow ? ` (${arrow})` : ''} — ${trig}${linkedTag}`,
+        label: r.amount_source === 'prev_output'
+          ? `Rule #${i + 1}: ${action} ${effAmt} ${arrow} — ${trig} [size from prior fill at execution]${linkedTag}`
+          : `Rule #${i + 1}: ${action} ${effAmt} ${effUnit}${arrow ? ` (${arrow})` : ''} — ${trig}${linkedTag}`,
       });
     });
     return out;
@@ -367,6 +385,11 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
             &ldquo;spend 20 USDC → SOL&rdquo;, it shows &ldquo;SWAP 20 USDC (USDC → SOL)&rdquo;, not a made-up SOL number.</p>
           <p><strong>This does NOT arm or disarm anything.</strong> It never touches the real ruleEvaluator. Changing
             the scenario here has zero effect on what your armed strategy does in Launchpad.</p>
+          <p><strong>Like a step sequencer (audio):</strong> rules are steps in order; downstream steps wait on upstream
+            &ldquo;fills&rdquo; when dependencies say so. This preview uses your <strong>trigger prices</strong> and rule order only —
+            it does <strong>not</strong> run Jupiter, so <strong>← prev output</strong> size is not quoted here (the live bot resolves that at fill time).
+            Set <strong>Start price</strong> to match the token you care about (use <em>Use live</em> for the chart price), or
+            you will see weird crossing math.</p>
         </div>
       )}
 
@@ -386,9 +409,13 @@ export default function SequenceSimulator({ strategy, currentPrice, tokenSymbol 
                 {r.trigger === 'immediate' ? '⚡ immediate' : `${r.trigger === 'price_above' ? '📈' : '📉'} ${r.trigger.replace('_', ' ')} $${r.value}`}
               </span>
               <span className="sim-rule-action">
-                {r.action.toUpperCase()} {r.amount_sol} {r.amount_mode === 'receive' ? info.to : info.from}
-                {r.action === 'swap' && (
-                  <span className="sim-rule-pair"> ({info.from} → {info.to})</span>
+                {r.action === 'swap' && r.amount_source === 'prev_output' ? (
+                  <>SWAP <strong>← prior rule output</strong> ({info.from} → {info.to})</>
+                ) : (
+                  <>{r.action.toUpperCase()} {r.amount_sol} {r.amount_mode === 'receive' ? info.to : info.from}
+                    {r.action === 'swap' && (
+                      <span className="sim-rule-pair"> ({info.from} → {info.to})</span>
+                    )}</>
                 )}
               </span>
               {r.dependency !== 'none' && (

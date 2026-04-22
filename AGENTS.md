@@ -86,6 +86,8 @@ The UI is split into two zones:
 - Enabling external sends on mainnet without explicit approval.
 
 ## Key architecture docs (read these before large refactors)
+- [`docs/END-TO-END-TRADING-AND-WALLETS.md`](docs/END-TO-END-TRADING-AND-WALLETS.md) — wallets, strategies vs legacy rules, `trade/execute` flow, KNIGHT1/2, first tiny-swap checklist on TEO. Read before live funds.
+- [`docs/PILOT-VS-AUTOPILOT-AND-TEST-CHECKLIST.md`](docs/PILOT-VS-AUTOPILOT-AND-TEST-CHECKLIST.md) — **Pilot (alarms/notes) vs Autobot (strategies)**, what “two rule systems” means, checklist plain English, simulator truth, safety toasts, agent/Optimus one-pager.
 - [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) — TEO-centric two-machine layout.
 - [`docs/TOKEN-INTEGRATION.md`](docs/TOKEN-INTEGRATION.md) — how tokens flow from Quick-Add → registry → every consumer. Required reading when touching any dropdown that lists tokens.
 - [`docs/TIMER-DRIVER-ARCHITECTURE.md`](docs/TIMER-DRIVER-ARCHITECTURE.md) — Master Clock anchors every timer; countdowns store absolute timestamps + durations, never decrementing counters.

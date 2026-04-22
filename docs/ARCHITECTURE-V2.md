@@ -111,6 +111,8 @@ Two independent paths. If one is broken, the other works.
 
 All three resolve to the **same TEO**, all three ride through the **same PIN gate**.
 
+Solo operator with a **custom domain** and **phone/remote control**: the trading UI for LIVE must be that same origin (Tunnel or Tailscale to **:3100** on TEO), not the Vercel mirror. Step-by-step: [`OPERATOR-REMOTE-TEO-SETUP.md`](./OPERATOR-REMOTE-TEO-SETUP.md).
+
 ### 4.3 Why the `/agent` chat-only URL
 
 Phone use. When the operator is out and wants to quickly tell the agent "check BONK, flip autopilot off, run `/git status`", loading the whole dashboard is wasteful. `/agent` is a full-screen chat pointing at the same agent-gateway, PIN-gated, big font, thumb-friendly. Same auth as `/`, same model picker under the hood.
@@ -190,6 +192,8 @@ Gateway tries (1); on 429 or 5xx, drops to (2); on failure, (3); on failure, (4)
 ```
 
 **No other path signs.** The trading-bot `jupiter.ts` module is a stub. All production signing is in `apps/ops-console/app/api/{trade/execute, wallet/send, wallet/transfer}`. These API routes run on TEO in production.
+
+**Expanded walkthrough** (strategies vs legacy rules, wallet reads, first tiny swap checklist): [`END-TO-END-TRADING-AND-WALLETS.md`](./END-TO-END-TRADING-AND-WALLETS.md).
 
 ---
 

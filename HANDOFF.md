@@ -23,11 +23,12 @@
 
 ## Start Here — Read in this order
 
-If you've been away more than a day, read these three, in this order, before anything else:
+If you've been away more than a day, read these, in this order, before anything else:
 
 1. **[`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md)** — canonical architecture. Where keys live, what machine does what, how git/deploys move, what breaks if X dies.
-2. **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — how the operator (I.o.) actually drives the stack day-to-day: where to click, how to recover, what to ignore.
-3. **This file, below** — what just shipped and what's pending.
+2. **[`docs/END-TO-END-TRADING-AND-WALLETS.md`](docs/END-TO-END-TRADING-AND-WALLETS.md)** — **before loading SOL:** wallets, strategy rules + User Pilot, `trade/execute` path, TEO vs Vercel, diagrams, first test checklist.
+3. **[`docs/OPERATOR-GUIDE.md`](docs/OPERATOR-GUIDE.md)** — how the operator (I.o.) actually drives the stack day-to-day: where to click, how to recover, what to ignore.
+4. **This file, below** — what just shipped and what's pending.
 
 For quick agent re-grounding, also skim **[`CURSOR-MANTRA.md`](CURSOR-MANTRA.md)** (one page).
 

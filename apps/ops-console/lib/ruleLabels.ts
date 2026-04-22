@@ -34,3 +34,80 @@ export function resolveRuleUnits(r: RuleLike, fallbackUnit: string = 'SOL'): Rul
   const pairArrow = r.action === 'swap' ? `${from} → ${to}` : '';
   return { from, to, unit, pairArrow };
 }
+
+/** Strategy list (for prev_output “Rule N” indexing) */
+export interface LaunchpadRuleContext {
+  rules: { id: string }[];
+}
+
+export type LaunchpadRuleShape = RuleLike & {
+  id: string;
+  action?: string;
+  trigger?: string;
+  value?: string;
+  target_token?: string;
+  amount_source?: 'fixed' | 'prev_output';
+  amount_mode?: 'spend' | 'receive';
+  amount_sol?: string;
+  trade_token?: string;
+  swap_to?: string;
+  wallet_to?: string;
+};
+
+/**
+ * Single honest Launchpad line: trigger + pair + size. For `amount_source: 'prev_output'`,
+ * does **not** use `amount_sol` (that default is not the executed size).
+ */
+export function formatLaunchpadRuleFullLine(
+  strategy: LaunchpadRuleContext,
+  r: LaunchpadRuleShape,
+): string {
+  if (r.action === 'trip_circuit' || r.action === 'trip_kill') {
+    const tag = r.action === 'trip_circuit' ? 'Trip circuit breaker' : 'Trip kill switch';
+    if (r.trigger === 'immediate') return `${tag} (immediate)`;
+    const v = (r.value ?? '').trim();
+    if (!v) return `${tag} — set trigger`;
+    const w = r.target_token ? findToken(r.target_token)?.symbol ?? 'watch' : 'watch';
+    const op = r.trigger === 'price_above' ? '≥' : '≤';
+    return `${tag} when ${w} ${op} $${v}`;
+  }
+  if (r.action === 'send') {
+    const ru = resolveRuleUnits(r);
+    const amt = (r.amount_sol || '').trim() || '0';
+    const dest = r.wallet_to ? `${r.wallet_to.slice(0, 4)}…` : 'destination';
+    return `Send ${amt} ${ru.unit} → ${dest}`;
+  }
+  if (r.action !== 'swap') {
+    return `${(r.amount_sol || '').trim() || '0'} ${resolveRuleUnits(r).unit}`;
+  }
+
+  const { from, to } = resolveRuleUnits(r);
+  const route = `${from} → ${to}`;
+  let when = '';
+  if (r.trigger !== 'immediate') {
+    const v = (r.value ?? '').trim();
+    if (v !== '') {
+      const w = r.target_token ? findToken(r.target_token)?.symbol ?? from : from;
+      const op = r.trigger === 'price_above' ? '≥' : '≤';
+      when = `When ${w} ${op} $${v} · `;
+    }
+  } else {
+    when = 'Immediate · ';
+  }
+
+  let size: string;
+  if (r.amount_source === 'prev_output') {
+    const i = strategy.rules.findIndex((x) => x.id === r.id);
+    if (i <= 0) {
+      size = `← prev output (invalid: first rule cannot chain)`;
+    } else {
+      const prevN = i;
+      size = `← full Rule ${prevN} out (entire ${from} balance) → ${to}`;
+    }
+  } else {
+    const { unit } = resolveRuleUnits(r);
+    const amt = (r.amount_sol || '').trim() || '0';
+    size = r.amount_mode === 'receive' ? `receive ≥ ${amt} ${unit}` : `spend ${amt} ${unit}`;
+  }
+  return `${when}${route} · ${size}`;
+}

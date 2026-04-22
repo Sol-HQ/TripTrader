@@ -12,6 +12,8 @@
 
 Details, diagrams, dataflow, port assignments, secret-location table → [`docs/ARCHITECTURE-V2.md`](ARCHITECTURE-V2.md). This guide is the operator's **how-to**; ARCHITECTURE-V2 is the **what-and-why**.
 
+**Wallets, strategy rules, and first test swap (read before funding real SOL):** [`docs/END-TO-END-TRADING-AND-WALLETS.md`](./END-TO-END-TRADING-AND-WALLETS.md) — maps GitHub / Vercel / Supabase / TEO, `trade/execute`, KNIGHT1 vs KNIGHT2, Autopilot vs User Pilot, and a **TEO-only** checklist.
+
 ---
 
 ## 1. The two roles (not three machines any more)
