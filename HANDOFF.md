@@ -9,8 +9,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | Session 14 — `git push` unblocked 7 ahead commits to GitHub; header shows **Timers N** (clock-timer count); `MasterClock` explicit `top-left`; Optimus (TEO) gateway **restarted** via `/api/tool` (PID:4400 → `Start-ScheduledTask KnighTrader-AgentGateway`); + naming below. Session 13 = env matrix + Vercel sync script. |
-| **Date** | 2026-04-21 (Session 14 — push + UI parity + Optimus restart) |
+| **Last commit** | `297a2c7` — Vercel build fix: `useTokenRegistry` moved to `lib/use-token-registry.ts` (`"use client"`) so `lib/tokens.ts` has no React hooks; API routes that import `SOL_MINT` / `findToken` no longer break `next build`. + North star paragraph in this file. Prior: Session 14 header timers / clock / push. |
+| **Date** | 2026-04-21 |
 | **Naming** | **OptimusKnight = TEO** (192.168.100.150) — dedicated headless autobot: agent-gateway, trading-bot, Ollama. This laptop = PRIMARY — dev “workhorse / wizard”; **only here** holds the canonical git working tree and syncs to GitHub. |
 | **Agent discipline** | After every material commit, **`git push origin main` same turn** so GitHub/Vercel are not hours stale. Do not end a session on “operator should push.” **Future (Rail 0+):** operator says e.g. “restart Optimus” in **UI dev / systems agent** chat → headless **confirms, executes, reports** (no silent handoff). |
 | **Branch** | `main` |
