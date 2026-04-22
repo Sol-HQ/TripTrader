@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { getExecutionGateState } from '@/lib/execution-gate';
 import { getWalletConfig, fetchAllWalletBalances } from '@/lib/wallet-manager';
+import { getTradingHostApiBase, isVercelRuntime } from '@/lib/trading-host-proxy';
 
 /**
  * GET /api/execution/preflight?network=devnet|mainnet
@@ -12,13 +13,46 @@ export async function GET(req: NextRequest) {
   const authErr = requireAuth(req);
   if (authErr) return authErr;
 
-  const onVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
-  const gates = await getExecutionGateState();
-  const liveBlocked = gates.tradingHalted || gates.circuitBreakerTripped;
-
+  const onVercel = isVercelRuntime();
   const networkParam = req.nextUrl.searchParams.get('network');
   const network: 'devnet' | 'mainnet' =
     networkParam === 'mainnet' ? 'mainnet' : 'devnet';
+
+  /** One env points Vercel at the same Next app on the trading machine — preflight runs there. */
+  const tradeBase = getTradingHostApiBase();
+  if (onVercel && tradeBase) {
+    const pin = process.env.SITE_PIN?.trim();
+    if (pin) {
+      try {
+        const url = `${tradeBase}/api/execution/preflight?network=${encodeURIComponent(network)}`;
+        const r = await fetch(url, {
+          headers: { Authorization: `Bearer ${pin}` },
+          signal: AbortSignal.timeout(20_000),
+          cache: 'no-store',
+        });
+        const text = await r.text();
+        return new NextResponse(text, {
+          status: r.status,
+          headers: { 'content-type': r.headers.get('content-type') ?? 'application/json' },
+        });
+      } catch (e) {
+        return NextResponse.json(
+          {
+            error: (e as Error).message,
+            preflightOk: false,
+            tradingHostPreflightFailed: true,
+            tradeProxyBase: tradeBase,
+            hint:
+              'Could not reach TRADING_HOST_API_BASE (or TEO_OPS_CONSOLE_URL). Use a public HTTPS URL the Vercel server can reach (tunnel), same SITE_PIN on both sides.',
+          },
+          { status: 502 },
+        );
+      }
+    }
+  }
+
+  const gates = await getExecutionGateState();
+  const liveBlocked = gates.tradingHalted || gates.circuitBreakerTripped;
 
   let config: ReturnType<typeof getWalletConfig>;
   try {

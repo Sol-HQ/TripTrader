@@ -7,6 +7,7 @@ import {
   getConnectionForNetwork,
 } from '@/lib/wallet-manager';
 import { SOL_MINT } from '@/lib/tokens';
+import { isSigningCapableForUi } from '@/lib/trading-host-proxy';
 
 /**
  * GET /api/wallet/balances
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest) {
       coldAddress: null,
       tradingKeyConfigured: !!process.env.TRADING_WALLET_PRIVATE_KEY,
       fundingKeyConfigured: !!process.env.FUNDING_WALLET_PRIVATE_KEY,
-      signingHost: !(process.env.VERCEL || process.env.VERCEL_ENV),
+      signingHost: isSigningCapableForUi(),
     };
   }
 

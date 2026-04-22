@@ -151,10 +151,11 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
     ? walletConfig?.fundingAddress ?? null
     : null;
 
+  const proxyRemote = Boolean(walletConfig?.tradesProxiedToTradingHost);
   const keyMaterialOk = swapWallet === 'trading'
-    ? walletConfig?.tradingKeyConfigured ?? false
+    ? (walletConfig?.tradingKeyConfigured || proxyRemote) ?? false
     : swapWallet === 'funding'
-    ? walletConfig?.fundingKeyConfigured ?? false
+    ? (walletConfig?.fundingKeyConfigured || proxyRemote) ?? false
     : true; // Browser wallet doesn't need a server key
 
   const onSigningHost = walletConfig?.signingHost !== false;

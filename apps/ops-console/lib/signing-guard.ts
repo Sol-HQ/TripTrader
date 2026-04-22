@@ -4,10 +4,11 @@ import { NextResponse } from 'next/server';
  * Signing safety guard.
  *
  * Refuses to sign or send a Solana transaction if the server process is
- * running on Vercel. Wallet private keys must live on a dedicated signing
- * host (e.g. TEO/Optimus) or the operator’s local dev machine — not in
- * serverless. The Vercel runtime is multi-tenant,
- * shared, and short-lived — not a place for key material.
+ * running on Vercel. Signing routes on Vercel should **return early** and
+ * `forwardRequestToTradingHost` (see `lib/trading-host-proxy.ts`) so keys
+ * stay on the trading machine. Any route that still calls this on Vercel
+ * without that proxy is blocked. Wallet private keys must not be loaded
+ * in serverless. The Vercel runtime is multi-tenant, shared, and short‑lived.
  *
  * This is a hard boundary, independent of requireAuth. Even a perfectly
  * authenticated request cannot bypass it: if the process is on Vercel, it

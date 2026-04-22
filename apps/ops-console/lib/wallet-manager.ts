@@ -12,6 +12,7 @@
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import type { WalletConfig } from '@/types/trading';
+import { getTradingHostApiBase, isSigningCapableForUi } from './trading-host-proxy';
 
 // ── RPC Connection (per-network singletons) ────────────────────
 
@@ -400,7 +401,10 @@ export async function signAndSendTransaction(
 // ── Wallet Config Summary (safe for client) ─────────────────────
 
 export function getWalletConfig(): WalletConfig {
-  const signingHost = !(process.env.VERCEL || process.env.VERCEL_ENV);
+  const signingHost = isSigningCapableForUi();
+  const tradesProxiedToTradingHost = Boolean(
+    (process.env.VERCEL || process.env.VERCEL_ENV) && getTradingHostApiBase(),
+  );
   let tradingAddress: string | null = null;
   let tradingKeyConfigured = false;
   let tradingKeyError: string | undefined;
@@ -438,6 +442,7 @@ export function getWalletConfig(): WalletConfig {
     tradingKeyConfigured,
     fundingKeyConfigured: !!fundingKp,
     signingHost,
+    ...(tradesProxiedToTradingHost ? { tradesProxiedToTradingHost: true } : {}),
     ...(tradingKeyError ? { tradingKeyError } : {}),
     ...(fundingKeyError ? { fundingKeyError } : {}),
   };

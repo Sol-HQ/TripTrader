@@ -26,10 +26,12 @@ export interface WalletConfig {
   tradingKeyConfigured: boolean;
   fundingKeyConfigured: boolean;
   /**
-   * When false (e.g. Vercel), this process never signs — assertCanSign() blocks execution.
-   * The UI should not treat “no private key in env here” as an operator mistake; keys live on a signing host.
+   * When false (e.g. Vercel without TRADING_HOST_API_BASE), this process never signs locally.
+   * If `tradesProxiedToTradingHost` is true, LIVE still works by forwarding to the trading host.
    */
   signingHost: boolean;
+  /** Vercel + TRADING_HOST_API_BASE: /api/trade/execute is forwarded to the machine with the key. */
+  tradesProxiedToTradingHost?: boolean;
   tradingKeyError?: string | null;
   fundingKeyError?: string | null;
 }

@@ -1,14 +1,25 @@
 # Vercel + trading box — plain English (copy this whole file)
 
+## Update: LIVE from your Vercel tab (as of this repo)
+
+Set **one** public HTTPS base URL on the **Vercel** project so it matches where the same Next app runs **on the machine with the key**:
+
+- **`TRADING_HOST_API_BASE`** (or the existing **`TEO_OPS_CONSOLE_URL`** — same value)  
+- **`SITE_PIN`** the same on Vercel and the trading host.
+
+Then Vercel **does not** sign locally. It **forwards** `POST /api/trade/execute`, wallet send/transfer, and fetches preflight from that URL. The **headless** Next process still holds the key and signs.
+
+You still need that URL to be a **name or tunnel the internet can reach** (not a private `192.168` from Vercel’s network). You do **not** need to learn jargon — you paste **the same link you use to open the dashboard on the box**, once, into Vercel env. See `lib/trading-host-proxy.ts`.
+
+---
+
 ## The confusing part, in one picture
 
-- **`https://…vercel.app`** = the app **runs on Vercel’s servers** when you use that address. The browser always talks to **that** host first.
-- **Your headless box (Optimus, etc.)** = can run the **same** Next app on **port 3100** at home, with **`TRADING_WALLET_PRIVATE_KEY`** in **that** machine’s environment only.
-- They are **two different “servers”** behind **two different URLs**, even if the **code** is the same Git repo. Same UI build; **not** the same process where the key lives.
+- **`https://…vercel.app`** = the app **UI** is served from Vercel’s servers when you use that address. API calls from the browser go to **Vercel first**.
+- **Your headless box (Optimus, etc.)** = runs the **same** Next app with **`TRADING_WALLET_PRIVATE_KEY`** on that machine.
+- **Without** the env above, those are **two** processes: Vercel **cannot** load your key. **With** `TRADING_HOST_API_BASE`, Vercel’s API routes **proxy** the request to the box so LIVE works from the Vercel tab.
 
-**Important for LIVE trades:** the route `/api/trade/execute` calls `assertCanSign()`. If `VERCEL` is set (hosted deploy), the server **refuses to sign** — by design. So **LIVE server signing does not run inside the Vercel process**, even if other env vars “point to” your box for other features.
-
-Other env vars (Supabase, Helius, `HEADLESS_URL` for the **agent gateway**, etc.) can point at services on or behind your network. **That is not the same** as the wallet private key being used for `/api/trade/execute` on Vercel. Those are separate code paths.
+Other env vars (Supabase, Helius, `HEADLESS_URL` for the **agent gateway**, etc.) are separate code paths; they do not replace the trade proxy.
 
 ---
 
@@ -20,7 +31,7 @@ Examples:
 
 - `https://trader.yourdomain.com` (DNS → Cloudflare Tunnel → your box :3100) → **can** sign, if the key is on that box and this is **not** a Vercel build for that host.
 - `http://192.168.1.10:3100` on your home LAN when **you** open it from the house → **can** sign in dev, key on that machine.
-- `https://xyz.vercel.app` (only Vercel) → **will not** sign LIVE (guard blocks; keys not in that process).
+- `https://xyz.vercel.app` (only Vercel) → with **`TRADING_HOST_API_BASE` set to your box’s https URL** → LIVE is **forwarded** to the box. Without that env, signing stays blocked on Vercel.
 
 So: **it is the UI** (browser), but **“which site” = which company’s server answers `fetch('/api/...')`**. That is the “axis” you were missing — it is not an internal flip-flop inside one deployment; it is **which deploy you opened**.
 
@@ -30,9 +41,9 @@ So: **it is the UI** (browser), but **“which site” = which company’s serve
 
 For **data** (DB, some APIs, agent gateway): often yes, env points at your stack.
 
-For **LIVE wallet signing in this repo today**: the **Vercel-deployed** server is still the one receiving `/api/trade/execute` when the bar says `vercel.app`, and that process **blocks signing**. So for **LIVE** from a single Vercel-only URL, you would need a **new** product feature: proxy trades to the box. **That is not what the current code does.**
+For **LIVE** from the Vercel bar: set **`TRADING_HOST_API_BASE`** (or `TEO_OPS_CONSOLE_URL`) to the **https origin** of the Next app on the key machine, plus **matching `SITE_PIN`**. The **implementation** is server→server forward — see `lib/trading-host-proxy.ts`.
 
-**Simulate** and **read-only** flows on Vercel are fine. **LIVE** signing: open the app on a **URL that hits the box’s Next** (tunnel/domain), or run local dev with key.
+**Simulate** still works on Vercel even without a proxy. **LIVE** without the proxy env still cannot sign on Vercel (no key there).
 
 ---
 

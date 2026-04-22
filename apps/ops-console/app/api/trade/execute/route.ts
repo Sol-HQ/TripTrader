@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { assertCanSign } from '@/lib/signing-guard';
+import { shouldProxySigningToTradingHost, forwardRequestToTradingHost } from '@/lib/trading-host-proxy';
 import { getExecutionGateState, liveExecutionHardBlocked } from '@/lib/execution-gate';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getTradingPublicKey, getFundingPublicKey, signAndSendTransaction, signTransactionOnly, getConnectionForNetwork } from '@/lib/wallet-manager';
@@ -37,6 +38,10 @@ import { jupiterAuthHeaders, resolveJupiterKey } from '@/lib/jupiter/keys';
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req);
   if (authErr) return authErr;
+  // Hosted (e.g. Vercel) has no keys: forward the whole request to the trading host’s Next app.
+  if (shouldProxySigningToTradingHost()) {
+    return forwardRequestToTradingHost(req, '/api/trade/execute');
+  }
   const signErr = assertCanSign();
   if (signErr) return signErr;
 

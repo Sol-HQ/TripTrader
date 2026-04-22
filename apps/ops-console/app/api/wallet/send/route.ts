@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { assertCanSign } from '@/lib/signing-guard';
+import { shouldProxySigningToTradingHost, forwardRequestToTradingHost } from '@/lib/trading-host-proxy';
 import { getExecutionGateState, liveExecutionHardBlocked } from '@/lib/execution-gate';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getWalletConfig } from '@/lib/wallet-manager';
@@ -21,6 +22,9 @@ import { getWalletConfig } from '@/lib/wallet-manager';
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req);
   if (authErr) return authErr;
+  if (shouldProxySigningToTradingHost()) {
+    return forwardRequestToTradingHost(req, '/api/wallet/send');
+  }
   const signErr = assertCanSign();
   if (signErr) return signErr;
 
