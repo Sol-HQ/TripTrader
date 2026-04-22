@@ -112,7 +112,7 @@ export default function TeoLivenessBadge() {
           health?.ok
             ? `TEO/Optimus ${health.teo?.hostname ?? ''} · provider=${health.teo?.provider} · uptime=${fmtUptime(
                 health.teo?.uptime,
-              )} · latency=${health.latencyMs}ms (signing + agent gateway on your trading host; Vercel only mirrors UI)`
+              )} · latency=${health.latencyMs}ms (agent gateway on your trading host — UI in the browser, signing on that machine)`
             : `${health?.error ?? 'checking TEO gateway'} — Optimus/TEO is the machine that should run :4400. Private LAN is not routable from the public internet.`
         }
         style={{

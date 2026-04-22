@@ -35,7 +35,7 @@ There are **two evaluators** in the client hot path (see `app/page.tsx` on each 
 This is the **boring safety list**, not a mystery:
 
 1. **Be on the machine that signs** (TEO) for anything **LIVE**, or use **Simulate** on any mirror. Open [`docs/END-TO-END-TRADING-AND-WALLETS.md`](./END-TO-END-TRADING-AND-WALLETS.md) and follow **its §6** literally.
-2. **Preflight** (Autopilot → **Safety**): **Run preflight (this host)** is truthful for wherever you opened the app (on Vercel, `preflightOk` is **supposed** to be false). **You do not need a monitor on the headless TEO box:** set **`TEO_OPS_CONSOLE_URL`** on the mirror (or laptop) to the HTTPS (or Tailscale) base URL of **ops-console on TEO** (the Next app on `:3100`, not `:4400`), keep **`SITE_PIN` the same** on both, then use **Run preflight (TEO via URL)** or open **Launchpad** (it auto-merges TEO preflight when the local host is not “GO”). That hits `GET /api/execution/preflight-via-teo`, which server-side fetches TEO’s `GET /api/execution/preflight`.
+2. **Signing check** (Autopilot → **Safety**): **Check this page** = the server for the URL you opened. If that’s not the machine with the key, use **Check trading box** (set **`TEO_OPS_CONSOLE_URL`** to your trading machine’s app URL, same **`SITE_PIN`** on both) or open **Launchpad** (it may merge the trading-box result automatically). No separate “preflight” product — it’s a quick JSON health read before LIVE.
 3. **Start on devnet** (optional but wise): a **tiny** balance, one **manual** server swap, confirm tx lands.
 4. **Then** Autopilot **Simulate** (paper): rules fire, quotes log, no SOL sent.
 5. **Then** a **very small** LIVE test if you’re comfortable.

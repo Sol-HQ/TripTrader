@@ -209,14 +209,14 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
                   canServerSign
                     ? 'This server can sign for this wallet.'
                     : hostedMirror
-                    ? 'Hosted deployment: this process never holds signing keys. Use ops-console on your trading host to swap.'
+                    ? 'This deploy has no signing keys. Open this app on your trading machine to server-sign, or use browser wallet.'
                     : 'Private key is not available in this server process.'
                 }
               >
                 {canServerSign
                   ? '🔑 Key loaded'
                   : hostedMirror
-                  ? '◔ Hosted (no signing here)'
+                  ? '◔ No server key here'
                   : '⚠ No key on server'}
               </span>
             </>
@@ -239,7 +239,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
           {noWalletSelected
             ? '⬆ Click Trading, Funding, or Browser in the header to begin'
             : hostedMirror
-            ? '◔ This URL is a read-only mirror for server wallets; open ops-console on the trading host to server-sign swaps'
+            ? '◔ This site’s server doesn’t hold your key — open the app on your trading box for server-signed swaps, or use browser wallet'
             : isServerWallet
             ? '🔧 Server-signed mode — Jupiter quote → your wallet key signs → Helius sends'
             : '🌐 Browser mode — Jupiter Terminal handles wallet connection + signing'}

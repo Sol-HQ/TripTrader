@@ -64,6 +64,60 @@ function LiveTokenHint({
   );
 }
 
+/** Plain-English result for Safety → “Signing check” (API still returns the same JSON for tools). */
+function SigningCheckSimple({ data }: { data: Record<string, unknown> | null }) {
+  if (!data) return null;
+  if (data.error) {
+    return (
+      <p className="signing-check-err" style={{ marginTop: 12, fontSize: 13, color: 'var(--error, #e55)' }}>
+        Check failed: {String(data.error)}
+        {data.hint != null && <span> — {String(data.hint)}</span>}
+      </p>
+    );
+  }
+  const ok = data.preflightOk === true;
+  const halted = data.tradingHalted === true;
+  const cb = data.circuit_breaker_tripped === true;
+  const w = data.wallet as { tradingKeyConfigured?: boolean; tradingSol?: number | null; ok?: boolean } | undefined;
+  const remote = data.proxied === true || data.source === 'teo-ops-console';
+  return (
+    <div className="signing-check-simple" style={{ marginTop: 12, fontSize: 13, lineHeight: 1.45 }}>
+      <p style={{ fontWeight: 600, color: ok ? 'var(--accent-green, #0c6)' : 'var(--error, #e55)' }}>
+        {ok
+          ? '✓ This server can sign LIVE trades (kill switch and breaker OK).'
+          : '✗ LIVE signing is not available from this check (see below).'}
+      </p>
+      {remote && data.teoBase != null && String(data.teoBase).length > 0 && (
+        <p style={{ fontSize: 12, opacity: 0.9, marginTop: 4 }}>Result from your trading app at <code>{String(data.teoBase)}</code></p>
+      )}
+      <ul style={{ margin: '8px 0 0', paddingLeft: 18, opacity: 0.95 }}>
+        <li>Trading halted: {halted ? 'yes (turn off in Safety above)' : 'no'}</li>
+        <li>Circuit breaker: {cb ? 'tripped (reset in Safety above)' : 'ok'}</li>
+        <li>
+          Key on this server: {w?.tradingKeyConfigured ? 'yes' : 'no'}
+          {w?.tradingSol != null && ` · trading wallet ≈ ${Number(w.tradingSol).toFixed(4)} SOL`}
+        </li>
+      </ul>
+      <details style={{ marginTop: 10, fontSize: 11, opacity: 0.75 }}>
+        <summary style={{ cursor: 'pointer' }}>Technical details</summary>
+        <pre
+          style={{
+            marginTop: 8,
+            padding: 10,
+            background: 'var(--bg-muted, #1a1a1f)',
+            borderRadius: 6,
+            overflow: 'auto',
+            maxHeight: 160,
+            fontSize: 10,
+          }}
+        >
+          {JSON.stringify(data, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
 export interface BotLogEntry {
   id: number;
   ts: number;
@@ -402,7 +456,7 @@ export default function AutopilotPanel({
     }
   }, [networkMode]);
 
-  /** Server-side fetch of TEO’s own `/api/execution/preflight` — use from Vercel/laptop so you never need a monitor on the headless box. Requires `TEO_OPS_CONSOLE_URL` + matching `SITE_PIN`. */
+  /** Asks your trading machine’s copy of this app (same API). Set `TEO_OPS_CONSOLE_URL` + same `SITE_PIN` on both. */
   const runPreflightViaTeo = useCallback(async () => {
     setPreflightLoading(true);
     try {
@@ -433,7 +487,7 @@ export default function AutopilotPanel({
           { headers: authHeaders() },
         );
         let j = (await res.json()) as Record<string, unknown>;
-        // Mirror / laptop often has no keys (Vercel = signingHostBlocked). Ask TEO’s Next app when local isn’t “GO”.
+        // If this deploy can’t sign (e.g. cloud UI without keys), ask the trading host’s app when possible.
         if (!cancelled && j.preflightOk !== true) {
           const r2 = await fetch(
             `/api/execution/preflight-via-teo?network=${encodeURIComponent(networkMode)}`,
@@ -457,7 +511,7 @@ export default function AutopilotPanel({
         }
         if (!cancelled) setLaunchpadPreflight(j);
       } catch {
-        if (!cancelled) setLaunchpadPreflight({ error: 'preflight failed' });
+        if (!cancelled) setLaunchpadPreflight({ error: 'signing check failed' });
       }
     })();
     return () => { cancelled = true; };
@@ -1088,7 +1142,7 @@ export default function AutopilotPanel({
         <button
           className={`autopilot-subtab ${subView === 'safety' ? 'active' : ''}`}
           onClick={() => setSubView('safety')}
-          title="Kill switch, circuit breaker, signing-host preflight"
+          title="Kill switch, circuit breaker, signing check"
         >
           Safety
           {(settings.trading_halted || settings.circuit_breaker_tripped) && (
@@ -1120,16 +1174,9 @@ export default function AutopilotPanel({
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
           <p style={{ marginBottom: 12, opacity: 0.9 }} className="safety-where-signing">
-            <strong>Simulate vs live.</strong> Use <strong>SIMULATE</strong> to rehearse (quotes / logs; no on-chain server swap).
-            <strong> LIVE</strong> Autopilot means the <strong>server that serves this site</strong> signs with <code>TRADING_WALLET_PRIVATE_KEY</code> — that is
-            <em> not</em> your browser, and it is <em>not</em> your home machine unless the URL you opened is your home/TEO app.
-            A <strong>public URL + PIN</strong> proves you passed the screen lock; it does <strong>not</strong> move signing to a different host.
-            Stricter account sign-in (OAuth, etc.) is on the roadmap so “someone saw the link” is not enough.
-          </p>
-          <p style={{ marginBottom: 12, fontSize: 12, opacity: 0.85 }}>
-            <strong>Operator layout:</strong> for real money execution, the Next app that has <code>TRADING_WALLET_PRIVATE_KEY</code> must sign.
-            The Vercel (or other) copy is a <strong>read-only or SIMULATE</strong> window for signing — local preflight there shows <strong>no signing</strong> on purpose.
-            You do <strong>not</strong> need a keyboard on the headless box: set <code>TEO_OPS_CONSOLE_URL</code> on this deploy (tunnel or Tailscale URL to ops-console on TEO) and use <strong>Run preflight (TEO via URL)</strong> so this laptop checks the same checklist against TEO.
+            <strong>Simulate vs LIVE.</strong> <strong>SIMULATE</strong> = real quotes and logs, no chain spend.
+            <strong> LIVE</strong> = the <strong>backend for the website you opened</strong> signs with the hot wallet key — not the browser.
+            Use the same app URL you installed on your <strong>trading machine</strong> when you want LIVE to run there.
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1182,34 +1229,21 @@ export default function AutopilotPanel({
             </button>
           </div>
 
-          <div className="strategy-section-label" style={{ marginTop: 20 }}>Preflight (signing host)</div>
+          <div className="strategy-section-label" style={{ marginTop: 20 }}>Signing check</div>
           <p className="launchpad-desc" style={{ marginBottom: 8 }}>
-            <strong>This host</strong> — Vercel read-only or laptop without keys will show <code>preflightOk: false</code> even when TEO is fine.
-            <strong> TEO via URL</strong> — server-side call to TEO’s ops-console (set <code>TEO_OPS_CONSOLE_URL</code>; <code>SITE_PIN</code> must match TEO). No monitor required on the headless unit.
+            Quick health read: can this <strong>website’s server</strong> sign, and are kill switch / breaker off?
+            <strong> Check this page</strong> = the server behind the URL in your address bar.
+            <strong> Check trading box</strong> = same check on the install that has the keys (needs <code>TEO_OPS_CONSOLE_URL</code> + same <code>SITE_PIN</code>).
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
-              {preflightLoading ? 'Checking…' : 'Run preflight (this host)'}
+              {preflightLoading ? 'Checking…' : 'Check this page'}
             </button>
-            <button type="button" className="autopilot-btn" onClick={() => void runPreflightViaTeo()} disabled={preflightLoading} title="GET /api/execution/preflight on TEO — requires TEO_OPS_CONSOLE_URL">
-              {preflightLoading ? 'Checking…' : 'Run preflight (TEO via URL)'}
+            <button type="button" className="autopilot-btn" onClick={() => void runPreflightViaTeo()} disabled={preflightLoading} title="Requires TEO_OPS_CONSOLE_URL">
+              {preflightLoading ? 'Checking…' : 'Check trading box'}
             </button>
           </div>
-          {preflight && (
-            <pre
-              style={{
-                marginTop: 12,
-                padding: 12,
-                background: 'var(--bg-muted, #1a1a1f)',
-                borderRadius: 8,
-                fontSize: 12,
-                overflow: 'auto',
-                maxHeight: 200,
-              }}
-            >
-              {JSON.stringify(preflight, null, 2)}
-            </pre>
-          )}
+          <SigningCheckSimple data={preflight} />
         </div>
       )}
 
@@ -2496,7 +2530,7 @@ export default function AutopilotPanel({
       {subView === 'aplog' && (
         <div className="autopilot-botlog">
           <p className="launchpad-desc" style={{ margin: '0 0 8px' }}>
-            Autopilot-only run log: <strong>SSE/price stream</strong> status lines plus <strong>evaluator and tick</strong> bot lines while <strong>global mode = Autopilot</strong>. Not the bottom Event log. In dev, also mirrored to <code>console.log(&apos;[AP]&apos;, …)</code>.
+            Autopilot-only run log: <strong>SSE/price stream</strong> status lines plus <strong>evaluator and tick</strong> bot lines while <strong>global mode = Autopilot</strong>. Not the bottom Event log. In dev, also copied to <code>console.log(&apos;[AP]&apos;, …)</code>.
           </p>
           {apRunLogs.length > 0 && <button className="autopilot-btn" onClick={onClearApRunLogs} style={{ marginBottom: 8 }}>Clear A.P. Run</button>}
           {apRunLogs.length === 0 ? (
@@ -2530,20 +2564,18 @@ export default function AutopilotPanel({
           </div>
 
           <div className="launchpad-flight-deck" role="region" aria-label="Where trades actually execute">
-            <div className="launchpad-flight-deck-title">Flight deck — where does LIVE signing run?</div>
+            <div className="launchpad-flight-deck-title">Where LIVE runs</div>
             <p className="launchpad-flight-deck-p">
-              Your <strong>phone, laptop, or McDonald’s Wi‑Fi</strong> only opens a browser. Every tap talks to
-              the <strong>server behind the address bar</strong> (e.g. <code>vercel.app</code> vs your <strong>home / TEO</strong> URL).
-              Autopilot <strong>server trades</strong> are signed <strong>inside that server process</strong> (env keys) — <em>not</em> in the browser
-              and <em>not</em> “magically” at home unless <strong>this page’s host</strong> is your home stack.
+              You use <strong>this website</strong> in the browser — chat, rules, launchpad, all of it. When you choose <strong>Autopilot · LIVE</strong>, the computer that
+              <strong> runs this app’s backend</strong> builds and signs the transaction (Jupiter, RPC, your hot wallet). That is the machine where you put the key — e.g. your
+              headless trading box — <em>not</em> the browser tab.
             </p>
             <p className="launchpad-flight-deck-p">
-              <strong>Read-only mirror (e.g. Vercel):</strong> you can be fully PIN‑authed and still see <strong>Preflight: no signing</strong> — correct.
-              Use <strong>Simulate / Watch</strong> here, or open the <strong>TEO-served</strong> app (e.g. your domain via <strong>Cloudflare Tunnel</strong> to the box at <strong>:3100</strong>) for <strong>AUTOPILOT + LIVE + ARM</strong>.
-              Your PIN is <strong>access</strong> to the console; the <strong>host</strong> is where keys live.
+              If the URL you opened is <strong>only the public UI</strong> (no key in that server), you’ll still get quotes and <strong>Simulate</strong> here; for real sends,
+              open <strong>this same app on the machine that has the key</strong> (or keep one URL that always points at that host). The strip below is just: “can <em>this</em> page’s server sign?”
             </p>
             <p className="launchpad-flight-deck-p" style={{ fontSize: 11, opacity: 0.9 }}>
-              Runbook (domain, email gate, TEO, no Vercel keys): see repo <code>docs/OPERATOR-REMOTE-TEO-SETUP.md</code>
+              Remote setup (domain, tunnel): <code>docs/OPERATOR-REMOTE-TEO-SETUP.md</code>
             </p>
           </div>
 
@@ -2585,7 +2617,7 @@ export default function AutopilotPanel({
               wallet?: { tradingKeyConfigured?: boolean; tradingSol?: number | null };
             };
             const plainOk = Boolean(lp.preflightOk);
-            const blockedMirror = Boolean(lp.signingHostBlocked);
+            const signingBlockedHere = Boolean(lp.signingHostBlocked);
             return (
             <div
               className="launchpad-preflight-strip"
@@ -2599,14 +2631,14 @@ export default function AutopilotPanel({
               }}
             >
               <div className="launchpad-preflight-main">
-                <strong>Preflight</strong>
+                <strong>Signing</strong>
                 {plainOk
-                  ? ' — This deploy can sign server swaps. Keys + wallet look usable for LIVE (still respect kill / CB / mode).'
-                  : blockedMirror
-                    ? ' — LIVE signing not available on this host (typical: read-only cloud deploy; keys are not in this process). Use SIMULATE here or open the app on your TEO / home URL for real execution.'
-                    : ' — Check details below (halt, CB, or wallet config).'}
+                  ? ' — This page’s server can run LIVE (keys look loaded; still respect kill switch, breaker, and mode).'
+                  : signingBlockedHere
+                    ? ' — This page’s server is not the one with your key (or can’t sign here). Use Simulate on this URL, or open the app on your trading machine to arm LIVE.'
+                    : ' — Something else blocked readiness (halt, breaker, or wallet). See Safety → Signing check.'}
               </div>
-              <div className="launchpad-preflight-telemetry" aria-label="Raw preflight values">
+              <div className="launchpad-preflight-telemetry" aria-label="Signing check fields">
                 canSign={String(lp.canSign)}
                 {' · '}
                 tradingKey={String(lp.wallet?.tradingKeyConfigured)}
@@ -2615,7 +2647,7 @@ export default function AutopilotPanel({
                 {' · '}
                 hardStop={String(lp.hardStop)}
                 {' · '}
-                hostBlocked={String(blockedMirror)}
+                hostBlocked={String(signingBlockedHere)}
               </div>
             </div>
             );
@@ -2680,7 +2712,7 @@ export default function AutopilotPanel({
               const enabledRules = s.rules.filter((r) => r.enabled);
               const armedRules = s.rules.filter((r) => r.enabled && r.locked);
               const ready = armedRules.length > 0 && s.locked;
-              /** Autopilot + LIVE: server must be able to sign (TEO, not Vercel-only). */
+              /** Autopilot + LIVE: the server for this page must be able to sign. */
               const needsSigningHostToArm = executionMode === 'autopilot' && !dryRun;
               const lp = launchpadPreflight as { preflightOk?: boolean; error?: string } | null;
               const preflightPending = subView === 'launchpad' && needsSigningHostToArm && launchpadPreflight == null;
@@ -2739,10 +2771,10 @@ export default function AutopilotPanel({
                     <span className="launchpad-card-name">{s.name}</span>
                     {s.armed && <span className="launchpad-armed-badge">ARMED</span>}
                     {!s.armed && ready && preflightPending && needsSigningHostToArm && (
-                      <span className="launchpad-ready-badge pending" title="Preflight is still loading">HOST…</span>
+                      <span className="launchpad-ready-badge pending" title="Signing check loading">HOST…</span>
                     )}
                     {!s.armed && ready && !preflightPending && needsSigningHostToArm && !preflightHostOk && (
-                      <span className="launchpad-ready-badge host-blocked" title="Strategy locks are complete, but this host cannot sign live swaps (e.g. Vercel mirror). Simulate is OK.">
+                      <span className="launchpad-ready-badge host-blocked" title="This website’s server can’t sign LIVE here. Use Simulate, or open the app on your trading box.">
                         NO HOST
                       </span>
                     )}
@@ -2784,7 +2816,7 @@ export default function AutopilotPanel({
                     </div>
                     <div
                       className="launchpad-sequence"
-                      title="On your marks: checklist → rule locks & strategy lock → signing host (LIVE only) → ARM"
+                      title="On your marks: checklist → rule locks & strategy lock → this page can sign? (LIVE only) → ARM"
                     >
                       <span className={`seq-dot ${allClear ? 'on' : ''}`}>①</span>
                       <span className="seq-join">·</span>
@@ -2794,7 +2826,7 @@ export default function AutopilotPanel({
                         className={`seq-dot ${
                           !needsSigningHostToArm ? 'na' : preflightHostOk ? 'on' : preflightPending ? 'wait' : 'bad'
                         }`}
-                        title={!needsSigningHostToArm ? 'Not required in this mode' : 'Signing host preflight (keys on TEO, not Vercel)'}
+                        title={!needsSigningHostToArm ? 'Not required in this mode' : 'Can this app’s server sign LIVE? (keys in that process)'}
                       >
                         ③
                       </span>
@@ -2927,7 +2959,7 @@ export default function AutopilotPanel({
                       <span className="launchpad-status ready">
                         <span className="status-dot green" />
                         {hostBlocksLiveArm && needsSigningHostToArm
-                          ? '🔒 Locked — use home signing host (TEO) to ARM LIVE, or use SIMULATE on this mirror'
+                          ? '🔒 Locked — open this app on the machine with the key to ARM LIVE, or use SIMULATE on this URL'
                           : '🔒 Locked & ready to ARM'}
                       </span>
                     )}
@@ -2943,7 +2975,7 @@ export default function AutopilotPanel({
                       className={`launchpad-arm-btn ${s.armed ? 'armed' : ''}`}
                       onClick={() => setConfirmArm({ id: s.id, action: s.armed ? 'disarm' : 'arm' })}
                       disabled={!ready || hostBlocksLiveArm}
-                      title={hostBlocksLiveArm && needsSigningHostToArm && !s.armed ? 'LIVE autotrade requires a signing host with keys (OPEN /api/execution/preflight on TEO). This mirror is read-only for signing.' : undefined}
+                      title={hostBlocksLiveArm && needsSigningHostToArm && !s.armed ? 'LIVE needs this app’s server to have the wallet key. Open the trading machine’s URL or use Safety → Check trading box.' : undefined}
                     >
                       {s.armed ? '🛑 DISARM' : '⚡ ARM'}
                     </button>
