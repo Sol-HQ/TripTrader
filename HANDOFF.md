@@ -21,7 +21,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Last commit** | `01f1a91` — `HANDOFF` table bumped to list `225667f` Optimist-Transition + sync push. `225667f` = `docs/Optimist-Transition.md`, appended 2026-04-22 `HANDOFF` / `AGENTS` / `README` / TEO runbook / `BUILD-HISTORY` / teo rule. |
+| **Last commit** | Run `git log -1 origin/main` on any clone. **Handoff content** landed with `225667f` (*docs: Optimist-Transition handoff log…*). |
 | **Date** | 2026-04-22 (handoff); prior 2026-04-21 |
 | **Naming** | **OptimusKnight = TEO** (192.168.100.150) — dedicated headless autobot: agent-gateway, trading-bot, Ollama. This laptop = PRIMARY — dev “workhorse / wizard”; **only here** holds the canonical git working tree and syncs to GitHub. |
 | **Agent discipline** | After every material commit, **`git push origin main` same turn** so GitHub/Vercel are not hours stale. Do not end a session on “operator should push.” **Future (Rail 0+):** operator says e.g. “restart Optimus” in **UI dev / systems agent** chat → headless **confirms, executes, reports** (no silent handoff). |
