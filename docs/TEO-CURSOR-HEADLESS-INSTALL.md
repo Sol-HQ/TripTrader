@@ -1,6 +1,8 @@
-# TEO / headless — Cursor IDE + toolchain install (copy-paste runbook)
+# Optimus (TEO) — Cursor IDE + toolchain install (copy-paste runbook)
 
-**Purpose:** One document to bring a **new Cursor install on the Windows headless box** to parity with the old VS Code + bootstrap stack: **extensions, CLI dependencies, network protocols, and agent behavior**. Canonical extension IDs match [`scripts/bootstrap-headless.ps1`](../scripts/bootstrap-headless.ps1) (Phase 5) unless noted.
+> **Target host: Optimus** — the Windows headless machine where Cursor and this stack should run. **TEO** in `AGENTS.md` is the same role.
+
+**Purpose:** One document to bring a **new Cursor install on Optimus** to parity with the old VS Code + bootstrap stack: **extensions, CLI dependencies, network protocols, and agent behavior**. Canonical extension IDs match [`scripts/bootstrap-headless.ps1`](../scripts/bootstrap-headless.ps1) (Phase 5) unless noted.
 
 **Copy-paste companions (same info, different shape):**
 - **Rules text for Cursor →** [`docs/PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md`](./PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md)
@@ -11,7 +13,7 @@
 
 ---
 
-## 1. Install Cursor on TEO
+## 1. Install Cursor on Optimus
 
 1. Download and install **Cursor** from [cursor.com](https://cursor.com) (Windows x64).
 2. Open Cursor once, sign in if required.
@@ -42,7 +44,7 @@ These match **Phase 2–4** of `scripts/bootstrap-headless.ps1`. Install anythin
 
 | Layer | What | How / notes |
 |--------|------|-------------|
-| **OS** | Windows 10/11 x64 | TEO is already on this. |
+| **OS** | Windows 10/11 x64 | Optimus is already on this. |
 | **Node** | **20 LTS** | `winget install OpenJS.NodeJS.LTS` (or from nodejs.org). |
 | **Git** | Latest | `winget install Git.Git` |
 | **PowerShell** | **7+** | `winget install Microsoft.PowerShell` — use for scripts in this doc. |
@@ -74,7 +76,7 @@ pnpm install
 | **HTTP** | **11434** | Ollama (default) | Local LLM if gateway uses it. |
 | **HTTPS** | 443 (outbound) | GitHub, npm registry, Vercel, Helius, Jupiter, Supabase, LLM APIs | Normal dev and runtime. |
 | **WebSocket** | wss (Helius) / app-defined | `trading-bot` | Stream feeds if bot runs. |
-| **TCP** | **22** (inbound) | OpenSSH | Only if you enabled SSH on TEO. |
+| **TCP** | **22** (inbound) | OpenSSH | Only if you enabled SSH on Optimus. |
 
 **Cloudflare Tunnel (if you use it):** route public hostname to `http://127.0.0.1:3100` — see [`CLOUDFLARE-ZERO-TRUST-ADD-ROUTE.md`](./CLOUDFLARE-ZERO-TRUST-ADD-ROUTE.md).
 
@@ -134,7 +136,7 @@ pnpm install
 
 ## 6. Agent + human instructions (where to paste)
 
-1. **Project rules (recommended):** the repo includes [`.cursor/rules/teo-headless-station.mdc`](../.cursor/rules/teo-headless-station.mdc) — keep it in the clone on TEO.
+1. **Project rules (recommended):** the repo includes [`.cursor/rules/teo-headless-station.mdc`](../.cursor/rules/teo-headless-station.mdc) — keep it in the clone **on Optimus.**
 2. **Global “Rules for AI” in Cursor:** copy the text from [`docs/PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md`](./PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md) into **Cursor Settings → General → Rules for AI** (or the project rules UI if you use that flow).
 3. **Root [`AGENTS.md`](../AGENTS.md)** is still the long-form mission + architecture — agents should read it first for large work.
 
@@ -142,7 +144,7 @@ pnpm install
 
 ## 7. Environment secrets (not in git)
 
-On TEO, copy/create real env files as in [`docs/runbooks/env-setup-2026-04-21.md`](./runbooks/env-setup-2026-04-21.md) — especially `apps/ops-console/.env.local` and `services/agent-gateway/.env`. Never commit them.
+On **Optimus**, copy/create real env files as in [`docs/runbooks/env-setup-2026-04-21.md`](./runbooks/env-setup-2026-04-21.md) — especially `apps/ops-console/.env.local` and `services/agent-gateway/.env`. Never commit them.
 
 ---
 

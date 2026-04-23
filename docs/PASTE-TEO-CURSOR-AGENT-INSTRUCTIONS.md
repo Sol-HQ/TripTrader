@@ -1,6 +1,6 @@
-# Copy-paste: Cursor “Rules for AI” — TEO / knighTrader headless station
+# Copy-paste: Cursor “Rules for AI” — Optimus (TEO) / knighTrader headless station
 
-**Use:** In Cursor on the headless (TEO) machine: **Settings → General → Rules for AI** (or project rules), paste the block below. It complements repository [`AGENTS.md`](../AGENTS.md).
+**Use:** In Cursor **on Optimus** (the headless trading box; architecture name **TEO**): **Settings → General → Rules for AI** (or project rules), paste the block below. It complements repository [`AGENTS.md`](../AGENTS.md).
 
 ---
 
@@ -22,5 +22,5 @@ ALWAYS:
 
 ---
 
-**Optional short prefix for a new chat on TEO:**  
-*“We’re on the headless TEO box; read AGENTS.md and docs/TEO-CURSOR-LIVE-FOLDER.md before you edit. Ports 3100 / 4400 per package.json and agent-gateway .env.”*
+**Optional short prefix for a new chat on Optimus:**  
+*“We’re on Optimus (TEO); read AGENTS.md and docs/TEO-CURSOR-LIVE-FOLDER.md before you edit. Ports 3100 / 4400 per package.json and agent-gateway .env.”*

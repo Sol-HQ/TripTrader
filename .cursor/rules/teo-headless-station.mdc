@@ -1,13 +1,14 @@
 ---
-description: TEO headless station context — knighTrader signing host + Cursor prep
+description: Optimus (TEO) headless station — knighTrader signing host + Cursor prep
 globs: 
 alwaysApply: true
 ---
 
-# TEO / headless workstation (project rule)
+# Optimus / TEO headless workstation (project rule)
 
+- **Naming:** **Optimus** = the physical Windows headless box. **TEO** = the same host in architecture docs (primary signing machine). This rule matches that context.
 - **Read first:** `AGENTS.md` at the repo root (mission, architecture v2, non-negotiables, forbidden behaviors).
-- **Session workflow on this machine:** `docs/TEO-CURSOR-LIVE-FOLDER.md` (git pull, `pnpm dev` → `:3100`, gateway → `:4400`, verification, Supabase loop).
+- **Session workflow on Optimus:** `docs/TEO-CURSOR-LIVE-FOLDER.md` (git pull, `pnpm dev` → `:3100`, gateway → `:4400`, verification, Supabase loop).
 - **Full Cursor + extension + CLI setup:** `docs/TEO-CURSOR-HEADLESS-INSTALL.md` and `.vscode/extensions.json`.
 - **Do not** commit or log `.env`, `.env.local`, or wallet keys. Vercel has no signing keys; TEO (or a tunnel to it) is the control plane for LIVE trading.
 - **Migrations:** if `supabase/migrations/` changes, follow `docs/runbooks/supabase-migrations.md` end-to-end.
