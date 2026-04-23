@@ -1,5 +1,7 @@
 # Optimus / TEO — Cursor “live folder” runbook
 
+**Where this file lives (read this once):** It is **committed in the repository** on branch `main` and **pushed to GitHub** (`origin`). It is **not** a private note that exists only on one computer. On **Optimus**, after `git clone` or `git pull origin main`, the path `docs/TEO-CURSOR-LIVE-FOLDER.md` **is** the instructions—no separate “cloud copy” to fetch. If your folder is up to date with `main`, you have it.
+
 > **Optimus** = your physical Windows headless trading box. In repo architecture, that host is also **TEO** (primary signing host). **This runbook is meant to be used on Optimus,** not on the dev laptop or other PCs.
 
 **Purpose:** A single first-read when you open this repo in **Cursor on Optimus (TEO)**. It is written for both the **human operator** and **coding agents** so nobody relies on memory or vague “same as always” steps.

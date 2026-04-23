@@ -1,5 +1,7 @@
 # Optimus (TEO) — Cursor IDE + toolchain install (copy-paste runbook)
 
+**Where this file lives:** Same as every doc under `docs/`: it is in **git** on `main`, **pushed to** `origin` (GitHub). It is **not** “local only.” Optimus: `git pull` → you either have this file or you need to pull. No second system to “hit.”
+
 > **Target host: Optimus** — the Windows headless machine where Cursor and this stack should run. **TEO** in `AGENTS.md` is the same role.
 
 **Purpose:** One document to bring a **new Cursor install on Optimus** to parity with the old VS Code + bootstrap stack: **extensions, CLI dependencies, network protocols, and agent behavior**. Canonical extension IDs match [`scripts/bootstrap-headless.ps1`](../scripts/bootstrap-headless.ps1) (Phase 5) unless noted.

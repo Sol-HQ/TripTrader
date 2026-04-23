@@ -1,5 +1,7 @@
 # Copy-paste: Cursor “Rules for AI” — Optimus (TEO) / knighTrader headless station
 
+**Repo:** This file is in **version control** (`main` on GitHub). After `git pull` on Optimus, open it from the clone—do not depend on a chat export. Path: `docs/PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md`.
+
 **Use:** In Cursor **on Optimus** (the headless trading box; architecture name **TEO**): **Settings → General → Rules for AI** (or project rules), paste the block below. It complements repository [`AGENTS.md`](../AGENTS.md).
 
 ---
