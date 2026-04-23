@@ -3,6 +3,8 @@
 A **private Solana trading terminal** for a small, trusted group — real-time charts, manual swaps, AI-assisted autopilot, and server-signed execution.
 
 > **Architecture v2 (2026-04-21):** TEO is the 24/7 trader (runs ops-console + agent-gateway + signs live trades). Laptop and phone are viewers. Vercel is a read-only mirror. Canonical reference: [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md).
+>
+> **Optimus / handoff (2026-04-22):** If you work on the **headless** machine or resume after a long break, `git pull` and read [`docs/Optimist-Transition.md`](docs/Optimist-Transition.md) + [`docs/TEO-CURSOR-LIVE-FOLDER.md`](docs/TEO-CURSOR-LIVE-FOLDER.md) before asking the chat to re-derive context.
 
 ## Stack
 

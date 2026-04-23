@@ -13,3 +13,4 @@ alwaysApply: true
 - **Do not** commit or log `.env`, `.env.local`, or wallet keys. Vercel has no signing keys; TEO (or a tunnel to it) is the control plane for LIVE trading.
 - **Migrations:** if `supabase/migrations/` changes, follow `docs/runbooks/supabase-migrations.md` end-to-end.
 - **Optional user paste:** `docs/PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md` mirrors stricter “Rules for AI” text for the operator’s global Cursor settings.
+- **Long handoff from another session:** `docs/Optimist-Transition.md` (dated narrative + checklist; `git pull` to receive).

@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-04-22T (local time not in git) — Append: Optimus transition + domain handoff
+
+**Do not remove prior sections above/below.** This block is **appended** for session continuity.
+
+| Item | Detail |
+|------|--------|
+| **Handoff doc** | [`docs/Optimist-Transition.md`](docs/Optimist-Transition.md) — chat digest, `knightrader.space`, Cloudflare NS (bill/lorna), Vercel registrar change, zone Active, next: tunnel `ops.knightrader.space` → `http://127.0.0.1:3100`, Vercel `TRADING_HOST_API_BASE` / `TEO_OPS_CONSOLE_URL` + `SITE_PIN`, checklist. Optional **verbatim** Cursor export pasted into that file. |
+| **Sync** | **GitHub:** `main` after push of this handoff. **Supabase:** no new migration from this session; re-run `supabase db push` only if new files appear under `supabase/migrations/` on pull. **Optimus:** `git pull origin main` then follow `docs/TEO-CURSOR-LIVE-FOLDER.md`. |
+| **Why** | Stop re-explaining the same Cloudflare/Optimus steps in chat; single repo-backed source of truth. |
+
+---
+
 ## Current State
 
 | Field | Value |

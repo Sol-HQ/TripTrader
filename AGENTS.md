@@ -97,3 +97,10 @@ The UI is split into two zones:
 - [`docs/JUPITER-KEYS.md`](docs/JUPITER-KEYS.md) — KNIGHT1 (trade + data fallback) vs KNIGHT2 (DATA ONLY). Required reading before touching any Jupiter call — the resolver throws if a transaction surface requests KNIGHT2.
 - [`docs/runbooks/supabase-migrations.md`](docs/runbooks/supabase-migrations.md) — **agents apply their own migrations.** How to author, push via `supabase db push --linked` or MCP `apply_migration`, verify, and clear advisors. Required reading any time you touch a `.sql` file under `supabase/migrations/`.
 - [`docs/BUILD-HISTORY.md`](docs/BUILD-HISTORY.md) — session log of what shipped and why.
+- [`docs/Optimist-Transition.md`](docs/Optimist-Transition.md) — **2026-04-22+ handoff:** Optimus/TEO context, `knightrader.space` + Cloudflare + Vercel NS steps, chat digest, “awaken on Optimus” checklist, optional paste area for a **verbatim** exported Cursor log. **Read after `git pull` on the headless box** when resuming this thread.
+
+---
+
+## Handoff & transition (2026-04-22)
+
+Long-running work moved from chat into **`docs/Optimist-Transition.md`** (append-only sessions encouraged). For day-to-day Optimus work, still use **`docs/TEO-CURSOR-LIVE-FOLDER.md`**. `HANDOFF.md` also carries a dated pointer—do not treat chat as the source of truth for ops steps.

@@ -8,6 +8,8 @@
 
 **Authority:** Aligned with [`AGENTS.md`](../AGENTS.md) and [`docs/ARCHITECTURE-V2.md`](./ARCHITECTURE-V2.md). If anything here disagrees with those, fix **this** file or the v2 doc — not informal chat.
 
+**Resuming a long handoff (domain, Cloudflare, Vercel, “what we did in chat”)?** Read [`docs/Optimist-Transition.md`](./Optimist-Transition.md) after `git pull`, then this file for daily commands.
+
 **First time Cursor on Optimus?** Use [`docs/TEO-CURSOR-HEADLESS-INSTALL.md`](./TEO-CURSOR-HEADLESS-INSTALL.md) (extensions, winget/Node/pnpm, ports, copy-paste agent rules) and the companion paste files: [`PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md`](./PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md), [`PASTE-TEO-EXTENSIONS-INSTALL.ps1`](./PASTE-TEO-EXTENSIONS-INSTALL.ps1). The repo also ships [`.vscode/extensions.json`](../.vscode/extensions.json) and [`.cursor/rules/teo-headless-station.mdc`](../.cursor/rules/teo-headless-station.mdc).
 
 ---

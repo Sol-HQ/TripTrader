@@ -95,6 +95,18 @@
 
 ## Session Log
 
+### Session 2026-04-22 — Optimus / Cursor handoff, extension parity, knightrader.space (see commit on `main`)
+
+**What (high level):** Documented **Optimus (TEO)** as the physical headless host; added **TEO Cursor runbooks** (`docs/TEO-CURSOR-LIVE-FOLDER.md`, `docs/TEO-CURSOR-HEADLESS-INSTALL.md`, paste rules, `docs/PASTE-TEO-EXTENSIONS-INSTALL.ps1`, `.vscode/extensions.json`, `.cursor/rules/teo-headless-station.mdc`); **Cursor vs VS Code** extension parity with Visual Studio Marketplace links (`docs/EXTENSIONS-CURSOR-AND-VSCODE.md`); clarified that handoff files live **in git** on `main`, not “local only.” Operator purchased **`knightrader.space`**, moved **DNS to Cloudflare** (nameservers `bill.ns.cloudflare.com`, `lorna.ns.cloudflare.com` from Vercel registrar), zone **Active**; next operator steps: **Zero Trust tunnel** public hostname to **`http://127.0.0.1:3100`**, Vercel **`TRADING_HOST_API_BASE` / `TEO_OPS_CONSOLE_URL`**, `SITE_PIN` match. Consolidated narrative: **`docs/Optimist-Transition.md`**.
+
+**Why:** Reproducible setup on the headless box without relying on chat history; single **handoff** file for the other machine; domain ownership enables stable `https://ops.knightrader.space`-style origin for Vercel preflight / trading host proxy (see `lib/trading-host-proxy.ts`).
+
+**Supabase / Rust / stack:** No migration authored in this session thread; **GitHub** = push `main` so Optimus `git pull` matches laptop. **“Ressel”** (as spoken) not applicable—no new Rust tooling in this handoff.
+
+**Where we stand:** Cloudflare **protects** the zone; **tunnel route** + **:3100** on **Optimus** + **Vercel env** remain to validate end-to-end (checklist in `docs/Optimist-Transition.md`).
+
+---
+
 ### Session 1 — Foundation (commits 9d9f817 → 05ff5dd)
 
 **What:** Initial project scaffold, rule engine, Jupiter integration, provider fallback chain.
@@ -522,6 +534,7 @@ Copy-Item "C:\Users\iokit\start-gateway.bat" "$env:APPDATA\Microsoft\Windows\Sta
 |------|---------|
 | `AGENTS.md` | Agent behavior rules and forbidden actions |
 | `HANDOFF.md` | Cross-machine sync — latest state and next steps |
+| `docs/Optimist-Transition.md` | 2026-04-22+ Optimus/TEO + domain + Cloudflare handoff (append sessions here) |
 | `HEADLESS-IDENTITY.md` | TEO machine identity, role, and allowed actions |
 | `docs/BUILD-HISTORY.md` | **This file** — complete project history |
 | `docs/architecture/agent-wiring.md` | Gateway internals + Mermaid diagrams |
