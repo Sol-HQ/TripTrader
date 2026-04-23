@@ -4,6 +4,8 @@
 
 **Authority:** Aligned with [`AGENTS.md`](../AGENTS.md) and [`docs/ARCHITECTURE-V2.md`](./ARCHITECTURE-V2.md). If anything here disagrees with those, fix **this** file or the v2 doc — not informal chat.
 
+**First time Cursor on TEO?** Use [`docs/TEO-CURSOR-HEADLESS-INSTALL.md`](./TEO-CURSOR-HEADLESS-INSTALL.md) (extensions, winget/Node/pnpm, ports, copy-paste agent rules) and the companion paste files: [`PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md`](./PASTE-TEO-CURSOR-AGENT-INSTRUCTIONS.md), [`PASTE-TEO-EXTENSIONS-INSTALL.ps1`](./PASTE-TEO-EXTENSIONS-INSTALL.ps1). The repo also ships [`.vscode/extensions.json`](../.vscode/extensions.json) and [`.cursor/rules/teo-headless-station.mdc`](../.cursor/rules/teo-headless-station.mdc).
+
 ---
 
 ## 1. What “this machine” is
