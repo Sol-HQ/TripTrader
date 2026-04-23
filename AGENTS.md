@@ -86,6 +86,7 @@ The UI is split into two zones:
 - Enabling external sends on mainnet without explicit approval.
 
 ## Key architecture docs (read these before large refactors)
+- [`docs/TEO-CURSOR-LIVE-FOLDER.md`](docs/TEO-CURSOR-LIVE-FOLDER.md) — **when working on the headless machine (TEO) in Cursor:** git pull, exact `pnpm` commands, ports `:3100` / `:4400`, env files, Supabase + GitHub sync expectations, verification PowerShell. Read first on that host.
 - [`docs/END-TO-END-TRADING-AND-WALLETS.md`](docs/END-TO-END-TRADING-AND-WALLETS.md) — wallets, strategies vs legacy rules, `trade/execute` flow, KNIGHT1/2, first tiny-swap checklist on TEO. Read before live funds.
 - [`docs/PILOT-VS-AUTOPILOT-AND-TEST-CHECKLIST.md`](docs/PILOT-VS-AUTOPILOT-AND-TEST-CHECKLIST.md) — **Pilot (alarms/notes) vs Autobot (strategies)**, what “two rule systems” means, checklist plain English, simulator truth, safety toasts, agent/Optimus one-pager.
 - [`docs/ARCHITECTURE-V2.md`](docs/ARCHITECTURE-V2.md) — TEO-centric two-machine layout.
