@@ -1,5 +1,6 @@
-# Install recommended VS Code / Cursor extensions for knighTrader on Optimus (TEO headless)
+# Install recommended extensions on Optimus (Cursor) — same Extension IDs as VS Code + Marketplace
 # Source: scripts/bootstrap-headless.ps1 Phase 5 + .vscode/extensions.json
+# Parity / links / VSIX: docs/EXTENSIONS-CURSOR-AND-VSCODE.md
 # Run in PowerShell 7+:  pwsh -File .\docs\PASTE-TEO-EXTENSIONS-INSTALL.ps1
 # Prerequisite: "Shell Command: Install 'cursor' command in PATH" (Cursor) — or set $CursorExe below.
 #   Optional:  $env:CursorExe = "C:\Users\...\AppData\Local\Programs\cursor\Cursor.exe"

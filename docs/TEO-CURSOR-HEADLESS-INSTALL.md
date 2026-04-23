@@ -82,13 +82,13 @@ pnpm install
 
 **Cloudflare Tunnel (if you use it):** route public hostname to `http://127.0.0.1:3100` — see [`CLOUDFLARE-ZERO-TRUST-ADD-ROUTE.md`](./CLOUDFLARE-ZERO-TRUST-ADD-ROUTE.md).
 
-**Firewall:** allow **inbound 3100** and **4400** on the **LAN** only if other machines on the home network must hit TEO by IP; public access should go through the tunnel, not a wide-open router forward.
+**Firewall:** allow **inbound 3100** and **4400** on the **LAN** only if other machines on the home network must hit Optimus by IP; public access should go through the tunnel, not a wide-open router forward.
 
 ---
 
 ## 5. VS Code / Cursor — extension list (source of truth)
 
-**35 extensions** (IDs are Marketplace publisher.extension — same in VS Code and Cursor in almost all cases).
+**35 extensions** — each **Extension ID** is the **same string** in VS Code, Cursor, and the [Visual Studio Marketplace](https://marketplace.visualstudio.com/vscode). They are **not** “VS Code–only”; Cursor installs from the same ecosystem (often via Open VSX). **Per-row Marketplace links, Open VSX notes, VSIX fallback, and matching your main `code --list-extensions`** → [`docs/EXTENSIONS-CURSOR-AND-VSCODE.md`](./EXTENSIONS-CURSOR-AND-VSCODE.md).
 
 | # | Extension ID | Role |
 |---|----------------|------|
