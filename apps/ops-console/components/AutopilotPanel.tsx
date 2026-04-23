@@ -437,6 +437,8 @@ export default function AutopilotPanel({
   const [logFilter, setLogFilter] = useState<string>('all');
   const [preflight, setPreflight] = useState<Record<string, unknown> | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
+  const [vercelBaseCopied, setVercelBaseCopied] = useState<string | null>(null);
+  const [vercelBaseErr, setVercelBaseErr] = useState<string | null>(null);
   const [launchpadPreflight, setLaunchpadPreflight] = useState<Record<string, unknown> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -1229,7 +1231,47 @@ export default function AutopilotPanel({
             </button>
           </div>
 
-          <div className="strategy-section-label" style={{ marginTop: 20 }}>Signing check</div>
+          <div className="strategy-section-label" style={{ marginTop: 20 }}>What to paste in Vercel</div>
+          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12 }}>
+            <strong>TRADING_HOST_API_BASE</strong> and <strong>TEO_OPS_CONSOLE_URL</strong> are the <em>same single line of text</em> in the Vercel dashboard: the <code>https://…</code> where this app runs <strong>on the computer that has the wallet key</strong> — nothing after <code>.com</code> (no <code>/autopilot</code>).
+            It is <strong>not</strong> your <code>vercel.app</code> link. If you use a tunnel to the trading PC, it often looks like <code>https://something.trycloudflare.com</code> or <code>https://knight.yourdomain.com</code>.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+            <button
+              type="button"
+              className="autopilot-btn"
+              onClick={async () => {
+                setVercelBaseErr(null);
+                setVercelBaseCopied(null);
+                try {
+                  const res = await fetch('/api/ops/trading-base-for-vercel', { headers: authHeaders() });
+                  const j = (await res.json()) as { value?: string; error?: string; whatToDo?: string; warning?: string | null };
+                  if (!res.ok) {
+                    setVercelBaseErr(j.whatToDo || j.error || 'Could not read URL');
+                    return;
+                  }
+                  if (j.value) {
+                    await navigator.clipboard.writeText(j.value);
+                    setVercelBaseCopied(j.value);
+                    showToast('success', 'Copied for Vercel', 'Paste as TRADING_HOST_API_BASE (same value as TEO_OPS_CONSOLE_URL if you use both).');
+                  }
+                  if (j.warning) setVercelBaseErr(j.warning);
+                } catch (e) {
+                  setVercelBaseErr((e as Error).message);
+                }
+              }}
+            >
+              Copy the https line (open this site on the trading PC first)
+            </button>
+            {vercelBaseCopied && (
+              <code style={{ fontSize: 11, wordBreak: 'break-all', maxWidth: '100%' }} title="Value that was copied">{vercelBaseCopied}</code>
+            )}
+            {vercelBaseErr && (
+              <span className="launchpad-desc" style={{ color: 'var(--error, #e55)', fontSize: 11 }}>{vercelBaseErr}</span>
+            )}
+          </div>
+
+          <div className="strategy-section-label" style={{ marginTop: 4 }}>Signing check</div>
           <p className="launchpad-desc" style={{ marginBottom: 8 }}>
             Quick read: can the <strong>server behind the URL in your address bar</strong> sign, and are kill switch / circuit breaker off?
             <br />
