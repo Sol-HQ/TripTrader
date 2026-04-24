@@ -1750,6 +1750,14 @@ button.header-mint-addr {
   box-shadow: 0 0 18px rgba(60, 255, 120, 0.55);
   animation: firing-trading-flash 0.7s ease-in-out infinite;
 }
+.autopilot-firing-pill.firing-warning {
+  background: rgba(255, 215, 60, 0.18);
+  color: #ffe14d;
+  border-color: #ffd24d;
+  text-shadow: 0 0 6px rgba(255, 215, 60, 0.7);
+  box-shadow: 0 0 16px rgba(255, 215, 60, 0.6);
+  animation: firing-warning-flash 0.55s ease-in-out infinite;
+}
 .autopilot-firing-pill.firing-halted {
   background: rgba(255, 60, 60, 0.2);
   color: #ff6e6e;
@@ -1764,6 +1772,10 @@ button.header-mint-addr {
 @keyframes firing-trading-flash {
   0%, 100% { box-shadow: 0 0 8px rgba(60, 255, 120, 0.4); transform: scale(1); }
   50%      { box-shadow: 0 0 26px rgba(60, 255, 120, 0.9); transform: scale(1.04); }
+}
+@keyframes firing-warning-flash {
+  0%, 100% { box-shadow: 0 0 8px rgba(255, 215, 60, 0.45); transform: scale(1); }
+  50%      { box-shadow: 0 0 24px rgba(255, 215, 60, 0.95); transform: scale(1.04); }
 }
 @keyframes firing-halted-pulse {
   0%, 100% { box-shadow: 0 0 8px rgba(255, 60, 60, 0.5); }

@@ -1060,39 +1060,45 @@ export default function AutopilotPanel({
   }, 0);
   const isActivelyTrading = lastFireAcrossAll > 0 && (nowTick - lastFireAcrossAll) < recentFireWindowMs;
   const isHalted = !!settings.trading_halted || !!settings.circuit_breaker_tripped;
-  type FiringState = 'halted' | 'trading' | 'running' | 'armed' | 'idle';
+  // Yellow-warning state: an error log was recorded in the last 30 s while a
+  // strategy clock is running. Catches "trading is on but something in the
+  // sequence is unhappy" (RPC errors, Jupiter quote failures, balance gaps).
+  const recentErrorWindowMs = 30_000;
+  const hasRecentErrorLog = botLogs.some((e) => e.level === 'error' && (nowTick - e.ts) < recentErrorWindowMs);
+  const isWarning = (runningStrategies.length > 0) && hasRecentErrorLog;
+  type FiringState = 'halted' | 'warning' | 'trading' | 'running' | 'armed' | 'idle';
   const firingState: FiringState =
     isHalted ? 'halted' :
+    isWarning ? 'warning' :
     isActivelyTrading ? 'trading' :
     runningStrategies.length > 0 ? 'running' :
     armedCount > 0 ? 'armed' :
     'idle';
   const firingPillLabel =
     firingState === 'halted' ? 'HALTED' :
+    firingState === 'warning' ? `LIVE · ATTN · ${dryRun ? 'SIM' : 'LIVE'}` :
     firingState === 'trading' ? `TRADING · ${dryRun ? 'SIM' : 'LIVE'}` :
     firingState === 'running' ? `LIVE · waiting · ${dryRun ? 'SIM' : 'LIVE'}` :
     firingState === 'armed' ? `ARMED · need FIRE · ${armedCount}` :
     'OFF';
   const firingPillTitle =
     firingState === 'halted' ? 'Kill switch or circuit breaker is ON. Clear the red banner at the top.' :
+    firingState === 'warning' ? 'Trading is live but an error was recorded in the last 30 s — open the Logs tab.' :
     firingState === 'trading' ? `A rule fired in the last 10 s. ${runningStrategies.length} strategy clock(s) running.` :
     firingState === 'running' ? `${runningStrategies.length} strategy clock(s) running but no rules firing yet — engine is waiting for triggers.` :
     firingState === 'armed' ? `${armedCount} strategy(ies) armed but no clock started. Open Launchpad and click ▶ FIRE.` :
     'No strategies armed. Edit + lock rules in Strategies, then ARM in Launchpad.';
 
-  // Per-active-strategy GO/STOP readiness — powers the starter-pistol button
-  // in the identity bar. Three visual states:
-  //   - not-ready : missing armed/locked/TRADE-mode (button shows guidance)
-  //   - ready     : all greens, clock not started (PULSING green GO button)
-  //   - running   : started_at set (gold RUNNING + STOP button)
-  const goReady = !!activeStrategy && activeStrategy.armed && activeStrategy.locked && executionMode === 'autopilot' && activeStrategy.rules.some((r) => r.enabled && r.locked);
+  // Per-active-strategy clock state — used by the Strategies-subtab identity
+  // bar to show a compact RUNNING mirror or a "FIRE in Launchpad" redirect.
+  // The actual FIRE / STOP button lives on each Launchpad card and computes
+  // its own goReady inline.
   const goRunning = !!activeStrategy?.started_at;
   const goReason = !activeStrategy ? ''
     : !activeStrategy.locked ? 'Lock the strategy first'
     : !activeStrategy.armed ? 'Arm the strategy in Launchpad first'
     : !activeStrategy.rules.some((r) => r.enabled && r.locked) ? 'No armed rules (ON + LOCK at least one)'
-    : executionMode !== 'autopilot' ? 'Click TRADE in the bar above first — you’re in WATCH'
-    : 'Ready — click GO to start clocking';
+    : 'Ready — open Launchpad and click FIRE';
 
   return (
     <div className="autopilot-panel">
@@ -3142,22 +3148,21 @@ export default function AutopilotPanel({
                       </span>
                     )}
                     {/* ── Fire-readiness ladder + GO / STOP ──────────────────
-                        Surfaces the remaining preconditions the firing engine
-                        in page.tsx checks every tick. Without this the user
-                        had to navigate to Strategies → identity bar to find
-                        a disabled GO button with no explanation. */}
+                        FIRE is the master switch. Clicking it auto-flips
+                        executionMode to 'autopilot' (TRADE) — the user does
+                        not need to manually click TRADE in the top bar. The
+                        WATCH/TRADE/SIM/LIVE buttons up top are now read-outs
+                        of state, not pre-requisites for firing. */}
                     {s.armed && (() => {
-                      const inTradeMode = executionMode === 'autopilot';
                       const hasArmedRules = armedRules.length > 0;
                       const isRunning = !!s.started_at;
                       const fireSteps: { label: string; pass: boolean; hint: string }[] = [
                         { label: 'Locked', pass: s.locked, hint: 'Strategy lock — toggle in Strategies tab' },
                         { label: 'Armed', pass: s.armed, hint: 'You are here' },
-                        { label: 'TRADE mode', pass: inTradeMode, hint: 'Click TRADE in the top bar (currently WATCH — engine will not auto-execute)' },
                         { label: 'Rules ON+LOCK', pass: hasArmedRules, hint: 'Enable + lock at least one rule' },
-                        { label: 'Clock', pass: isRunning, hint: 'Click ▶ FIRE below to start the per-strategy clock' },
+                        { label: 'Clock', pass: isRunning, hint: 'Click ▶ FIRE to start the per-strategy clock and auto-engage TRADE mode' },
                       ];
-                      const fireReady = fireSteps.slice(0, 4).every((st) => st.pass);
+                      const fireReady = fireSteps.slice(0, 3).every((st) => st.pass);
                       const blockingHint = fireSteps.find((st) => !st.pass)?.hint ?? '';
                       return (
                         <div className={`launchpad-fire-block ${isRunning ? 'running' : fireReady ? 'fire-ready' : 'fire-blocked'}`}>
@@ -3185,9 +3190,18 @@ export default function AutopilotPanel({
                             <button
                               type="button"
                               className={`launchpad-fire-btn ${fireReady ? 'ready' : 'blocked'}`}
-                              onClick={() => fireReady && startStrategy(s.id)}
+                              onClick={() => {
+                                if (!fireReady) return;
+                                // Master switch: ensure we're in TRADE mode before starting the
+                                // clock, otherwise the engine in page.tsx will skip every tick.
+                                if (executionMode !== 'autopilot') {
+                                  onModeChange('autopilot');
+                                  showToast('info', 'TRADE mode auto-engaged', 'FIRE flipped the master switch to autopilot.');
+                                }
+                                startStrategy(s.id);
+                              }}
                               disabled={!fireReady}
-                              title={fireReady ? 'FIRE — start the per-strategy clock. The engine will evaluate this strategy on every tick and fire matching rules.' : blockingHint}
+                              title={fireReady ? 'FIRE — start the per-strategy clock. Auto-engages TRADE mode if not already on.' : blockingHint}
                             >
                               {fireReady
                                 ? (dryRun ? '▶ FIRE (Simulate)' : '▶ FIRE — LIVE')
