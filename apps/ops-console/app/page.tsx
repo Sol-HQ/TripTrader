@@ -1526,7 +1526,7 @@ export default function TerminalPage() {
             <button
               className="header-wallet-card-btn"
               onClick={() => setActiveWalletType(activeWalletType === 'trading' ? null : 'trading')}
-              title={activeWalletType === 'trading' ? 'Click to disconnect trading wallet' : 'Click to connect trading wallet'}
+              title={activeWalletType === 'trading' ? 'Deselect Trading' : 'Use Trading wallet for manual swaps (server)'}
             >
               <span className={`header-wallet-dot ${activeWalletType === 'trading' ? 'connected' : 'disconnected'}`} />
               <span className="header-wallet-name">Trading</span>
@@ -1542,7 +1542,7 @@ export default function TerminalPage() {
             <button
               className="header-wallet-card-btn"
               onClick={() => setActiveWalletType(activeWalletType === 'funding' ? null : 'funding')}
-              title={activeWalletType === 'funding' ? 'Click to disconnect funding wallet' : 'Click to connect funding wallet'}
+              title={activeWalletType === 'funding' ? 'Deselect Funding' : 'Use Funding wallet for manual swaps (server)'}
             >
               <span className={`header-wallet-dot ${activeWalletType === 'funding' ? 'connected' : 'disconnected'}`} />
               <span className="header-wallet-name">Funding</span>

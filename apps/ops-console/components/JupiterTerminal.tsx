@@ -208,17 +208,17 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
                 }`}
                 title={
                   canServerSign
-                    ? 'This server can sign for this wallet.'
+                    ? 'Server can sign for this wallet.'
                     : hostedMirror
-                    ? 'This deploy has no signing keys. Open this app on your trading machine to server-sign, or use browser wallet.'
-                    : 'Private key is not available in this server process.'
+                    ? 'Read-only deploy — open your trading host URL to server-sign, or use Browser wallet.'
+                    : 'No private key in this server process.'
                 }
               >
                 {canServerSign
-                  ? '🔑 Key loaded'
+                  ? '🔑 Server signing'
                   : hostedMirror
-                  ? '◔ No server key here'
-                  : '⚠ No key on server'}
+                  ? '◔ Read-only'
+                  : '⚠ No server key'}
               </span>
             </>
           )}
@@ -238,12 +238,12 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
         </div>
         <div className="jup-wallet-mode-hint">
           {noWalletSelected
-            ? '⬆ Click Trading, Funding, or Browser in the header to begin'
+            ? '⬆ Pick Trading, Funding, or Browser in the header'
             : hostedMirror
-            ? '◔ This site’s server doesn’t hold your key — open the app on your trading box for server-signed swaps, or use browser wallet'
+            ? '◔ Read-only here — use trading host app to server-sign, or switch to Browser'
             : isServerWallet
-            ? '🔧 Server-signed mode — Jupiter quote → your wallet key signs → Helius sends'
-            : '🌐 Browser mode — Jupiter Terminal handles wallet connection + signing'}
+            ? '🔧 Server-signed: quote → sign → send'
+            : '🌐 Browser wallet signs in the widget'}
         </div>
       </div>
 

@@ -4,6 +4,18 @@
 >
 > **Purpose:** One place to resume on **Optimus** (or any clone) after `git pull`—without re-deriving context from chat. This file is **in the repo** on `main`; it is not a private side file.
 
+## At a glance - where things stand (2026-04-22)
+
+| Topic | State |
+|--------|--------|
+| **Keys / signing** | **Optimus (TEO)** only - not Vercel. Same HTTPS origin as the box (tunnel e.g. https://ops.knightrader.space or LAN). PIN, strategies, go - no extra wiring in the normal path. |
+| **Cloudflare** | Zone knightrader.space on Cloudflare; NS bill + lorna at registrar. Next: Zero Trust tunnel hostname (e.g. ops.knightrader.space) to http://127.0.0.1:3100 on Optimus; Vercel TRADING_HOST_API_BASE / TEO_OPS_CONSOLE_URL + SITE_PIN if you use the Vercel URL. |
+| **Git** | main on origin - git pull on both machines. |
+| **Supabase** | Migrations via docs/runbooks/supabase-migrations.md when supabase/migrations/ changes. |
+| **Agents (chat)** | Headless box: agent-gateway :4400 + HEADLESS_URL; monitor on Optimus can be off. |
+
+**UI note:** Hosted vs trading-host copy was toned down (wallet/Jupiter one-liners, Safety tab, teo-config LAN hint, server wallet tooltips say select not connect). Find: git log --oneline -S 'calmer copy' -1 on main.
+
 ---
 
 ## Verbatim chat export (fill in from Cursor if you need 100% word-for-word)

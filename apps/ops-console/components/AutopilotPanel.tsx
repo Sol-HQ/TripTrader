@@ -84,18 +84,18 @@ function SigningCheckSimple({ data }: { data: Record<string, unknown> | null }) 
     <div className="signing-check-simple" style={{ marginTop: 12, fontSize: 13, lineHeight: 1.45 }}>
       <p style={{ fontWeight: 600, color: ok ? 'var(--accent-green, #0c6)' : 'var(--error, #e55)' }}>
         {ok
-          ? '✓ This server can sign LIVE trades (kill switch and breaker OK).'
-          : '✗ LIVE signing is not available from this check (see below).'}
+          ? '✓ LIVE signing OK (kill / breaker off).'
+          : '✗ LIVE signing not available from this check.'}
       </p>
       {remote && data.teoBase != null && String(data.teoBase).length > 0 && (
-        <p style={{ fontSize: 12, opacity: 0.9, marginTop: 4 }}>Result from your trading app at <code>{String(data.teoBase)}</code></p>
+        <p style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>From <code>{String(data.teoBase)}</code></p>
       )}
-      <ul style={{ margin: '8px 0 0', paddingLeft: 18, opacity: 0.95 }}>
-        <li>Trading halted: {halted ? 'yes (turn off in Safety above)' : 'no'}</li>
-        <li>Circuit breaker: {cb ? 'tripped (reset in Safety above)' : 'ok'}</li>
+      <ul style={{ margin: '8px 0 0', paddingLeft: 18, opacity: 0.9 }}>
+        <li>Kill switch: {halted ? 'on' : 'off'}</li>
+        <li>Circuit breaker: {cb ? 'tripped' : 'ok'}</li>
         <li>
           Key on this server: {w?.tradingKeyConfigured ? 'yes' : 'no'}
-          {w?.tradingSol != null && ` · trading wallet ≈ ${Number(w.tradingSol).toFixed(4)} SOL`}
+          {w?.tradingSol != null && ` · ≈${Number(w.tradingSol).toFixed(4)} SOL`}
         </li>
       </ul>
       <details style={{ marginTop: 10, fontSize: 11, opacity: 0.75 }}>
@@ -1175,10 +1175,8 @@ export default function AutopilotPanel({
 
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
-          <p style={{ marginBottom: 12, opacity: 0.9 }} className="safety-where-signing">
-            <strong>Simulate vs LIVE.</strong> <strong>SIMULATE</strong> = real quotes and logs, no chain spend.
-            <strong> LIVE</strong> = the <strong>backend for the website you opened</strong> signs with the hot wallet key — not the browser.
-            Use the same app URL you installed on your <strong>trading machine</strong> when you want LIVE to run there.
+          <p style={{ marginBottom: 10, opacity: 0.88, fontSize: 13 }} className="safety-where-signing">
+            <strong>Simulate</strong> = quotes + logs, no spend. <strong>LIVE</strong> = the <strong>server for this site</strong> signs (not the browser). Use your <strong>trading host</strong> URL (e.g. tunnel to Optimus) for LIVE.
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1231,12 +1229,12 @@ export default function AutopilotPanel({
             </button>
           </div>
 
-          <div className="strategy-section-label" style={{ marginTop: 20 }}>What to paste in Vercel</div>
-          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12 }}>
-            <strong>TRADING_HOST_API_BASE</strong> and <strong>TEO_OPS_CONSOLE_URL</strong> are the <em>same single line of text</em> in the Vercel dashboard: the <code>https://…</code> where this app runs <strong>on the computer that has the wallet key</strong> — nothing after <code>.com</code> (no <code>/autopilot</code>).
-            It is <strong>not</strong> your <code>vercel.app</code> link. If you use a tunnel to the trading PC, it often looks like <code>https://something.trycloudflare.com</code> or <code>https://knight.yourdomain.com</code>.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+          <details style={{ marginTop: 16, marginBottom: 8, fontSize: 12, opacity: 0.95 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Vercel env (only if you use the Vercel URL for this app)</summary>
+            <p className="launchpad-desc" style={{ margin: '8px 0 10px' }}>
+              <code>TRADING_HOST_API_BASE</code> and <code>TEO_OPS_CONSOLE_URL</code> = one line: the <code>https://…</code> origin where the app with keys runs (tunnel to Optimus, e.g. <code>ops.knightrader.space</code>), no path. Not your <code>vercel.app</code> URL.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
             <button
               type="button"
               className="autopilot-btn"
@@ -1269,26 +1267,18 @@ export default function AutopilotPanel({
             {vercelBaseErr && (
               <span className="launchpad-desc" style={{ color: 'var(--error, #e55)', fontSize: 11 }}>{vercelBaseErr}</span>
             )}
-          </div>
+            </div>
+          </details>
 
-          <div className="strategy-section-label" style={{ marginTop: 4 }}>Signing check</div>
-          <p className="launchpad-desc" style={{ marginBottom: 8 }}>
-            Quick read: can the <strong>server behind the URL in your address bar</strong> sign, and are kill switch / circuit breaker off?
-            <br />
-            <strong>Check this page</strong> = ask that server. <strong>Check trading box</strong> = ask your key machine (only if you set <code>TEO_OPS_CONSOLE_URL</code> — see below).
+          <div className="strategy-section-label" style={{ marginTop: 12 }}>Signing check</div>
+          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12 }}>
+            <strong>Check this page</strong> = this origin’s server. <strong>Check trading box</strong> = via <code>TEO_OPS_CONSOLE_URL</code> (only if you opened a different site, e.g. Vercel, and set that env).
+            If the address bar is already your trading host, you only need <strong>Check this page</strong>.
           </p>
-          <p className="launchpad-desc" style={{ marginBottom: 6, fontSize: 12, opacity: 0.9 }}>
-            <strong>Only use the trading machine’s URL in the browser?</strong> You do <em>not</em> need to type <code>TEO_OPS_CONSOLE_URL</code> anywhere. Click <strong>Check this page</strong> and read the green/red block.
-          </p>
-          <details style={{ marginBottom: 10, fontSize: 12, opacity: 0.92 }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>I use Vercel (or another URL) in the tab but keys stay on the trading box — what do I type?</summary>
-            <ol style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.5 }}>
-              <li>On the <strong>non-box</strong> deploy (e.g. Vercel <strong>Settings → Environment variables</strong>): set <code>TEO_OPS_CONSOLE_URL</code> to the <strong>https base</strong> of the app on the trading machine (no trailing slash), and <code>SITE_PIN</code> to the <strong>exact same</strong> value as on the box.</li>
-              <li>On the <strong>trading machine</strong> (<code>apps/ops-console/.env.local</code> or your service env): <code>SITE_PIN</code> must match; keys already there for LIVE.</li>
-              <li>Redeploy Vercel after env changes. The public Vercel server must be able to reach that URL (tunnel / DNS — not a raw home LAN IP).</li>
-            </ol>
-            <p style={{ margin: '8px 0 0' }}>
-              One Vercel URL but keys on the box? Read <code>docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md</code> first, then <code>docs/SIGNING-CHECK-ENV.md</code> for the env table.
+          <details style={{ marginBottom: 10, fontSize: 12, opacity: 0.9 }}>
+            <summary style={{ cursor: 'pointer' }}>Vercel in the tab, keys on Optimus</summary>
+            <p style={{ margin: '6px 0' }}>
+              In Vercel: <code>TEO_OPS_CONSOLE_URL</code> = <code>https://</code> of the app on the box (e.g. tunnel), <code>SITE_PIN</code> = match, redeploy. More: <code>docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md</code>, <code>docs/SIGNING-CHECK-ENV.md</code>.
             </p>
           </details>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>

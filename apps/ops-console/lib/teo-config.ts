@@ -93,7 +93,7 @@ export function isOnVercel(): boolean {
  */
 export function lanFromVercelHint(url: string): string {
   if (isOnVercel() && isPrivateLanUrl(url)) {
-    return `This UI is served by Vercel, but HEADLESS_URL (${url}) points to a private LAN address that is only reachable from your home network. Run ops-console locally on PRIMARY (pnpm dev, then open http://localhost:3100) — or expose TEO via a tunnel (Cloudflare Tunnel, Tailscale, ngrok) and set HEADLESS_URL to the tunnel's public hostname.`;
+    return `Vercel can’t reach LAN (${url}). Use a public tunnel hostname for HEADLESS_URL, or open ops-console from your trading machine.`;
   }
   return '';
 }

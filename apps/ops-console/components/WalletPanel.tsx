@@ -192,13 +192,7 @@ export default function WalletPanel({
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">1</span>
                 <span>
-                  The hosted app does not store private keys. For signing and transfers, use ops-console on your trading host (e.g. TEO/Optimus) or run <code>pnpm dev</code> locally.
-                </span>
-              </div>
-              <div className="wallet-setup-step">
-                <span className="wallet-step-num">2</span>
-                <span>
-                  To see balances only here, set <code>TRADING_WALLET_ADDRESS</code> / <code>FUNDING_WALLET_ADDRESS</code> in Vercel (public addresses, not secrets).
+                  <strong>Hosted deploy</strong> — no signing here. Open ops-console on your <strong>trading host</strong> (Optimus / tunnel URL) to trade and transfer, or set public <code>TRADING_WALLET_ADDRESS</code> / <code>FUNDING_WALLET_ADDRESS</code> in Vercel for read-only balances.
                 </span>
               </div>
             </div>
@@ -253,10 +247,10 @@ export default function WalletPanel({
   return (
     <div className="wallet-panel">
       {hostedReadonly && (
-        <div className="wallet-hosted-banner" title="Vercel and similar hosts never run assertCanSign; balances here are from public RPC + public addresses.">
-          <span className="wallet-hosted-banner-icon">ℹ</span>
+        <div className="wallet-hosted-banner" title="This deploy is read-only. Open your trading host URL to sign.">
+          <span className="wallet-hosted-banner-icon">◔</span>
           <span>
-            <strong>Hosted view:</strong> this deployment does not sign transactions. What you see below reflects addresses and balances for this app only. Server-side signing and keys live on your trading host (e.g. TEO/Optimus) or a local <code>pnpm dev</code> — not in this process.
+            <strong>Read-only here</strong> — server signing is on your trading host. Balances use public addresses + RPC.
           </span>
         </div>
       )}
@@ -331,8 +325,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config?.fundingKeyConfigured
-                      ? 'Key in env, but this deployment never signs — remove keys from hosted env; use a signing host.'
-                      : 'View-only on this service — no funding private key in this process.'
+                      ? 'Read-only — signing on trading host'
+                      : 'Read-only (no key in this app)'
                     : config?.fundingKeyConfigured
                     ? `Key loaded — can sign transfers (${networkMode})`
                     : `Address-only — read-only mode (${networkMode})`}
@@ -359,8 +353,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config.fundingKeyConfigured
-                      ? 'Key in env, but this deployment never signs — remove keys from hosted env.'
-                      : 'View-only on this service — no funding private key in this process.'
+                      ? 'Read-only here — keys belong on trading host only'
+                      : 'Read-only (no key in this app)'
                     : config.fundingKeyConfigured
                     ? 'Key loaded — can transfer'
                     : 'Watch-only'}
@@ -439,8 +433,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config?.tradingKeyConfigured
-                      ? 'Key in env, but this deployment never signs — remove keys from hosted env; use a signing host.'
-                      : 'View-only on this service — private keys are not in this process (expected on Vercel).'
+                      ? 'Read-only — sign on trading host'
+                      : 'Read-only (no key on this deploy)'
                     : config?.tradingKeyConfigured
                     ? `Key loaded — trades active (${networkMode})`
                     : `Key not loaded — read-only (${networkMode})`}
@@ -473,8 +467,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config.tradingKeyConfigured
-                      ? 'Key in env, but this deployment never signs — remove keys from hosted env.'
-                      : 'View-only on this service — address is shown; signing is on your trading host.'
+                      ? 'Read-only — sign on trading host'
+                      : 'Read-only (no key on this deploy)'
                     : config.tradingKeyConfigured
                     ? 'Key loaded — trades active'
                     : 'Address found — key not loaded (this process)'}
@@ -493,7 +487,7 @@ export default function WalletPanel({
                     Set <code>TRADING_WALLET_PRIVATE_KEY</code> in .env.local (base58 secret key)
                   </>
                 ) : (
-                  <>Set <code>TRADING_WALLET_ADDRESS</code> for a read-only balance view here, or open ops-console on the machine that holds keys.</>
+                  <>Set <code>TRADING_WALLET_ADDRESS</code> for balances here, or open the app on your <strong>trading host</strong> to sign.</>
                 )}
               </div>
               {diagnostics?.tradingKeyEnvSet && (
