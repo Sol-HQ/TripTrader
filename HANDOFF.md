@@ -17,6 +17,7 @@
 | **Mobile fix** | `MasterClock.tsx` got stable `kt-master-clock`/`--collapsed`/`--expanded` className hooks. `globals.css` end-of-file: `@media (max-width: 600px)` relocates clock to bottom-right pill (was overlapping wrapped header brand), `touch-action: pan-y` on chart-wrapper iframe so vertical pan reaches the page, finger-friendly scrollbars on `pointer: coarse`. |
 | **Build/deploy** | `pnpm --filter ops-console build` → green; `KnighTrader-OpsConsole` task restarted; `https://knightrader.space/` → HTTP 200 verified. |
 | **Memory** | Repo memory `dns-and-env-state-2026-04-23.md` written. |
+| **Vercel** | Push to `Sol-HQ/TripTrader@main` (commit `13d692d`) will trigger Vercel's auto-build via the GitHub integration. CLI was not authenticated on Optimus this session — no manual `vercel deploy` issued. Vercel mirror is non-critical (no DNS, no keys); just verify the build status in the Vercel dashboard at leisure. |
 
 ---
 
