@@ -12,6 +12,7 @@ import type { SettingsData } from '@/components/SettingsPanel';
 import type { Rule } from '@/types/trading';
 import ClockTimers from '@/components/ClockTimers';
 import { useClockTimers } from '@/lib/clock-timers';
+import { useMasterClock, formatCompactDuration } from '@/lib/master-clock';
 import {
   clampSlippageBps,
   resolveEffectiveSlippageBps,
@@ -155,6 +156,8 @@ export interface StrategySlot {
   ladder_active_step: number; // index of current step (0-based, -1 = not started)
   locked: boolean;            // locked = no edits allowed, must unlock to modify
   locked_network?: 'devnet' | 'mainnet'; // snapshot of network mode when strategy was armed
+  /** GO timestamp (ms). null/undefined = clock not running. Set by per-strategy GO button; cleared on STOP/disarm/reset. Session-only — not persisted to Supabase. */
+  started_at?: number;
   config: StrategyConfig;
 }
 
@@ -168,6 +171,8 @@ export interface StrategyRule {
   locked: boolean;        // per-rule lock — must be ON + locked to fire
   status: 'pending' | 'active' | 'filled' | 'confirmed'; // confirmed = tx landed on-chain
   fired_at?: number;     // timestamp of last fill
+  /** When this rule first became eligible to fire in current run (set by evaluator on first tick after strategy GO). Used for per-rule stopwatch. */
+  evaluation_started_at?: number;
   tx_signature?: string; // on-chain signature once confirmed
   // Per-rule denomination & token
   denomination: 'SOL' | 'USD' | 'token'; // what the amount is denominated in
@@ -846,7 +851,23 @@ export default function AutopilotPanel({
 
   const resetRules = useCallback((stratId: number) => {
     setStrategies((prev) => prev.map((s) => s.id === stratId
-      ? { ...s, rules: s.rules.map((r) => ({ ...r, status: 'pending' as const, fired_at: undefined, filled_output: undefined })) }
+      ? { ...s, started_at: undefined, rules: s.rules.map((r) => ({ ...r, status: 'pending' as const, fired_at: undefined, evaluation_started_at: undefined, filled_output: undefined })) }
+      : s
+    ));
+  }, []);
+
+  /* ─── Per-strategy GO / STOP (the starter pistol) ────────────────── */
+  /** Click GO when armed + locked + TRADE mode — sets started_at and the
+   *  firing engine begins evaluating this strategy's rules on the next tick.
+   *  Without started_at, page.tsx skips the strategy even in autopilot mode. */
+  const startStrategy = useCallback((stratId: number) => {
+    const ts = Date.now();
+    setStrategies((prev) => prev.map((s) => s.id === stratId ? { ...s, started_at: ts } : s));
+  }, []);
+  /** STOP — clears started_at and resets per-rule clocks. Does not unlock or disarm. */
+  const stopStrategy = useCallback((stratId: number) => {
+    setStrategies((prev) => prev.map((s) => s.id === stratId
+      ? { ...s, started_at: undefined, rules: s.rules.map((r) => ({ ...r, evaluation_started_at: undefined })) }
       : s
     ));
   }, []);
@@ -889,8 +910,9 @@ export default function AutopilotPanel({
   const toggleLock = useCallback((stratId: number) => {
     setStrategies((prev) => prev.map((s) => {
       if (s.id !== stratId) return s;
-      // Unlocking is always allowed
-      if (s.locked) return { ...s, locked: false };
+      // Unlocking is always allowed \u2014 also clears the run clock so the user can't
+      // resume a half-edited strategy without explicitly re-locking and hitting GO.
+      if (s.locked) return { ...s, locked: false, started_at: undefined };
       // Locking requires progressive validation
       const enabledRules = s.rules.filter((r) => r.enabled);
       if (enabledRules.length === 0) {
@@ -1021,6 +1043,25 @@ export default function AutopilotPanel({
   const activeTokenInfo = activeStrategy.token_mint ? findToken(activeStrategy.token_mint) : null;
   const isWatchBucket = executionMode === 'observe' || executionMode === 'alert';
 
+  // Master-clock subscription — 1 Hz tick from the same source as the LCD widget,
+  // so per-strategy / per-rule stopwatches stay in lockstep with everything else.
+  const masterClock = useMasterClock();
+  const nowTick = masterClock.local.getTime();
+
+  // Per-active-strategy GO/STOP readiness — powers the starter-pistol button
+  // in the identity bar. Three visual states:
+  //   - not-ready : missing armed/locked/TRADE-mode (button shows guidance)
+  //   - ready     : all greens, clock not started (PULSING green GO button)
+  //   - running   : started_at set (gold RUNNING + STOP button)
+  const goReady = !!activeStrategy && activeStrategy.armed && activeStrategy.locked && executionMode === 'autopilot' && activeStrategy.rules.some((r) => r.enabled && r.locked);
+  const goRunning = !!activeStrategy?.started_at;
+  const goReason = !activeStrategy ? ''
+    : !activeStrategy.locked ? 'Lock the strategy first'
+    : !activeStrategy.armed ? 'Arm the strategy in Launchpad first'
+    : !activeStrategy.rules.some((r) => r.enabled && r.locked) ? 'No armed rules (ON + LOCK at least one)'
+    : executionMode !== 'autopilot' ? 'Click TRADE in the bar above first — you’re in WATCH'
+    : 'Ready — click GO to start clocking';
+
   return (
     <div className="autopilot-panel">
       {/* ── Header: Status + Mode Controls ── */}
@@ -1070,9 +1111,11 @@ export default function AutopilotPanel({
             )}
             <button
               type="button"
-              className={`autopilot-exec-boss trade ${executionMode === 'autopilot' ? 'active' : ''}`}
+              className={`autopilot-exec-boss trade ${executionMode === 'autopilot' ? 'active' : ''} ${armedCount > 0 && executionMode !== 'autopilot' ? 'pulse-needed' : ''}`}
               onClick={() => onModeChange('autopilot')}
-              title="TRADE: Autopilot — rules can execute Jupiter swaps when armed and locked-in (also respects SIMULATE vs LIVE below)."
+              title={armedCount > 0 && executionMode !== 'autopilot'
+                ? `${armedCount} strategy ready — click TRADE to enable Autopilot, then hit each strategy's GO button`
+                : "TRADE: Autopilot — rules can execute Jupiter swaps when armed and locked-in (also respects SIMULATE vs LIVE below)."}
             >
               <span className="autopilot-exec-boss-dot trade" />
               TRADE
@@ -1335,6 +1378,37 @@ export default function AutopilotPanel({
                 />
                 <div className="strategy-identity-actions">
                   {activeStrategy.armed && <span className="strategy-armed-indicator">● ARMED</span>}
+                  {/* Per-strategy GO / RUNNING / STOP — the starter pistol.
+                      Without started_at, the firing engine in page.tsx skips this strategy
+                      even when global mode is TRADE. This button is the explicit "begin" gesture. */}
+                  {goRunning ? (
+                    <>
+                      <span
+                        className="strategy-go-running"
+                        title={`Strategy clock running for ${formatCompactDuration(nowTick - (activeStrategy.started_at ?? nowTick))}. Rules are firing on each price tick.`}
+                      >
+                        ⏱ RUNNING {formatCompactDuration(nowTick - (activeStrategy.started_at ?? nowTick))}
+                      </span>
+                      <button
+                        type="button"
+                        className="strategy-stop-btn"
+                        onClick={() => stopStrategy(activeStrategy.id)}
+                        title="STOP — halt this strategy's clock. Does not unlock or disarm. Click GO again to resume."
+                      >
+                        ■ STOP
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`strategy-go-btn ${goReady ? 'ready' : 'blocked'}`}
+                      onClick={() => goReady && startStrategy(activeStrategy.id)}
+                      disabled={!goReady}
+                      title={goReason}
+                    >
+                      ▶ GO
+                    </button>
+                  )}
                   <button
                     className={`strategy-lock-btn ${activeStrategy.locked ? 'locked' : ''}`}
                     onClick={() => toggleLock(activeStrategy.id)}
@@ -1996,12 +2070,30 @@ export default function AutopilotPanel({
                                       {r.tx_signature.slice(0, 16)}...{r.tx_signature.slice(-8)}
                                     </a>
                                     {r.fired_at && <span className="sr-tx-time"> at {new Date(r.fired_at).toLocaleTimeString()}</span>}
+                                    {r.fired_at && activeStrategy.started_at && (
+                                      <span className="sr-rule-clock fired" title="Time from strategy GO to on-chain confirmation">
+                                        +{formatCompactDuration(r.fired_at - activeStrategy.started_at)}
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                                 {r.status === 'filled' && (
                                   <div className="sr-tx-pending">
                                     ✓ Filled — awaiting on-chain confirmation...
                                     {r.fired_at && <span className="sr-tx-time"> fired {new Date(r.fired_at).toLocaleTimeString()}</span>}
+                                    {r.fired_at && activeStrategy.started_at && (
+                                      <span className="sr-rule-clock fired" title="Time from strategy GO to fill">
+                                        +{formatCompactDuration(r.fired_at - activeStrategy.started_at)}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {/* Live armed clock — visible only while the strategy clock is running
+                                    AND this rule is armed but hasn't fired yet. Ticks once per second
+                                    via masterClock.local. */}
+                                {activeStrategy.started_at && ruleActive && r.status === 'pending' && (
+                                  <div className="sr-rule-clock-live" title="Live time since strategy GO. Rule is armed and waiting for trigger.">
+                                    ⏱ armed +{formatCompactDuration(nowTick - activeStrategy.started_at)}
                                   </div>
                                 )}
                               </div>
@@ -2723,7 +2815,7 @@ export default function AutopilotPanel({
                         if (confirmArm.action === 'arm') {
                           updateStrategy(confirmArm.id, { armed: true, locked_network: networkMode });
                         } else {
-                          updateStrategy(confirmArm.id, { armed: false, locked_network: undefined });
+                          // Disarm clears the GO clock too \u2014 a strategy must be re-armed AND re-GO'd to fire again.\n                          updateStrategy(confirmArm.id, { armed: false, locked_network: undefined, started_at: undefined });
                         }
                         setConfirmArm(null);
                       }}>

@@ -15,6 +15,7 @@ import AgentChat from '@/components/AgentChat';
 import NotificationPermissionBar from '@/components/NotificationPermissionBar';
 import ChartAnnotations from '@/components/ChartAnnotations';
 import MasterClock from '@/components/MasterClock';
+import TradingInMotionBanner from '@/components/TradingInMotionBanner';
 import { useClockTimers } from '@/lib/clock-timers';
 import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
@@ -829,7 +830,9 @@ export default function TerminalPage() {
           const globalMode = sTick?.execution_mode ?? 'observe';
           if (globalMode === 'autopilot') {
             const ladderStrats = strategiesRef.current.filter(
-              (s) => s.armed && s.enabled && s.token_mint === mint && s.ladder_mode !== 'off' && s.ladder.length > 0
+              // started_at is the per-strategy GO clock — nothing fires until the user pulls the trigger
+              // even when global execution_mode is 'autopilot'. Set in AutopilotPanel via startStrategy().
+              (s) => s.armed && s.enabled && s.token_mint === mint && s.ladder_mode !== 'off' && s.ladder.length > 0 && s.started_at != null
             );
             for (const strat of ladderStrats) {
               evaluateLadder({
@@ -879,7 +882,8 @@ export default function TerminalPage() {
             }
 
             const ruleStrats = strategiesRef.current.filter(
-              (s) => s.armed && s.enabled && s.token_mint === mint && s.rules.length > 0
+              // Same per-strategy GO gate as ladder above — see startStrategy() in AutopilotPanel.
+              (s) => s.armed && s.enabled && s.token_mint === mint && s.rules.length > 0 && s.started_at != null
             );
             for (const strat of ruleStrats) {
               evaluateStrategyRules({
@@ -1287,6 +1291,16 @@ export default function TerminalPage() {
         </>
       )}
       {/* ── Header ──────────────────────────────── */}
+      {/* Trading-in-motion banner — pinned above header, only visible while at least
+          one strategy has been GO'd in TRADE mode. Traffic-light state mirrors hard-stop. */}
+      <TradingInMotionBanner
+        strategies={liftedStrategies}
+        executionMode={settings?.execution_mode}
+        dryRun={Boolean(settings?.dry_run)}
+        tradingHalted={Boolean(settings?.trading_halted)}
+        circuitBreakerTripped={Boolean(settings?.circuit_breaker_tripped)}
+        botLogs={botLogs}
+      />
       <header className="terminal-header">
         <div className="header-notification-nudge" aria-hidden={false}>
           <NotificationPermissionBar />
