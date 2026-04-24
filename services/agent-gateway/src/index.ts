@@ -29,6 +29,8 @@ import {
 } from './agents/project-agent.js';
 import { tradingGuruChat } from './agents/trading-guru.js';
 import { getInference } from './inference.js';
+import { mountDeployRoutes } from './routes/deploy.js';
+import { startDeployWatchdog } from './lib/deploy-watchdog.js';
 
 /* ─── Crash protection ──────────────────────────── */
 process.on('uncaughtException', (err) => {
@@ -104,6 +106,9 @@ app.use('/api/guru', authenticate);
 // the model or inflate resource usage. /api/health stays public because
 // uptime monitors need a cheap 200.
 app.use('/api/warm', authenticate);
+// Rail 0.D — deploy pipeline. Same Bearer wall.
+app.use('/api/deploy', authenticate);
+app.use('/api/db-push', authenticate);
 
 /* ─── Rate limiting (simple in-memory) ───────────── */
 
@@ -128,8 +133,16 @@ app.use('/api/system', rateLimit);
 app.use('/api/project', rateLimit);
 app.use('/api/tool', rateLimit);
 app.use('/api/guru', rateLimit);
+// /api/deploy and /api/db-push are intentionally NOT rate-limited —
+// the lock + idempotency in deploy-runner provides the right protection,
+// and a 30 req/min cap could block legitimate bursts (webhook + manual).
+// Concurrent deploys are rejected by the lock with 409, not 429.
 
 /* ─── Routes ─────────────────────────────────────── */
+
+// Rail 0.D deploy pipeline (mounted before the chat routes — order doesn't
+// matter for express, but keeps the surface area visible at the top).
+mountDeployRoutes(app);
 
 // Health check (no auth required — basic status only)
 app.get('/api/health', async (_req, res) => {
@@ -394,4 +407,7 @@ app.listen(PORT, '0.0.0.0', async () => {
   if (inf.provider === 'ollama') {
     warmUpOllama().catch(() => {});
   }
+
+  // Rail 0.D — start the watchdog (no-op unless DEPLOY_WATCHDOG_ENABLED=1).
+  startDeployWatchdog();
 });

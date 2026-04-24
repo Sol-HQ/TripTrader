@@ -70,6 +70,18 @@ The UI is split into two zones:
 - External sends restricted to devnet network mode
 - Full findings log: [`docs/SECURITY-FINDINGS-2026-04-20.md`](docs/SECURITY-FINDINGS-2026-04-20.md)
 
+## Rail 0.D — Auto-deploy pipeline
+- Commits to `main` on `Sol-HQ/TripTrader` auto-deploy to Optimus via three independent triggers:
+  1. **GitHub webhook** → `https://knightrader.space/api/github/webhook` (HMAC-SHA256 verified, refs/heads/main only)
+  2. **Manual button** in the ops-console header (`DeployButton.tsx` → SSE log overlay)
+  3. **Watchdog timer** — opt-in via `DEPLOY_WATCHDOG_ENABLED=1`, jittered every 18-22min, fires only if `git ls-remote` shows drift
+- All three converge on `services/agent-gateway/src/lib/deploy-runner.ts` which: `git fetch` → `git reset --hard <sha>` → conditional `pnpm install` (only if lockfile/package.json changed) → `pnpm --filter ops-console build` → restart Windows scheduled tasks → health-probe `:3100` and `:4400`
+- **Migrations are NEVER auto-applied.** The runner detects pending migrations and reports them. Operator runs `/db-push` slash or POSTs `/api/db-push` with `{confirm:"PUSH-MIGRATIONS"}` to actually apply.
+- In-process mutex (`deploy-lock.ts`) serializes deploys — only one runs at a time. 30-min auto-release for hung deploys.
+- Audit row written to Supabase `deploy_history` table (migration `020_deploy_history.sql`) on every run.
+- Telegram notifications graceful no-op until `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` are set.
+- Slash commands: `/deploy [sha]`, `/deploy-status`, `/db-push [--dry-run]`.
+
 ## Agent classes
 - **Code agents**: generate and refactor code under repo rules.
 - **Ops agents**: read state, summarize incidents, propose mitigations.

@@ -16,6 +16,7 @@ import NotificationPermissionBar from '@/components/NotificationPermissionBar';
 import ChartAnnotations from '@/components/ChartAnnotations';
 import MasterClock from '@/components/MasterClock';
 import TradingInMotionBanner from '@/components/TradingInMotionBanner';
+import DeployButton from '@/components/DeployButton';
 import { useClockTimers } from '@/lib/clock-timers';
 import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
 import { StickyNotesSpawner, StickyNotesHost } from '@/components/StickyNotes';
@@ -1587,6 +1588,8 @@ export default function TerminalPage() {
             </span>
           </div>
         </div>
+        {/* Rail 0.D — manual deploy trigger + live log */}
+        <DeployButton />
       </header>
 
       {/* ── Chart Area ──────────────────────────── */}

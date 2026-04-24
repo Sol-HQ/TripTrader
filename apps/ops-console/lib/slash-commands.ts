@@ -14,7 +14,7 @@
  *   docs/TEO-COMMAND-MAP.md — authoritative reference
  */
 
-export type SlashAgent = 'system' | 'project' | 'meta';
+export type SlashAgent = 'system' | 'project' | 'meta' | 'deploy';
 
 /**
  * Direct tool dispatch — bypass the LLM entirely.
@@ -381,6 +381,30 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     },
   },
 
+  /* ─── Rail 0.D — Deploy / DB push ───────────── */
+  {
+    trigger: '/deploy',
+    agent: 'deploy',
+    label: 'Trigger Optimus deploy',
+    description: 'Pull origin/main on Optimus, rebuild ops-console, restart services. Optional: /deploy <commit-sha> to pin a specific commit.',
+    prompt: (arg) => `deploy${arg ? ` ${arg}` : ''}`,
+  },
+  {
+    trigger: '/deploy-status',
+    aliases: ['/deploys'],
+    agent: 'deploy',
+    label: 'Show in-flight deploy',
+    description: 'Returns the currently running deploy (if any) on Optimus.',
+    prompt: () => 'deploy-status',
+  },
+  {
+    trigger: '/db-push',
+    agent: 'deploy',
+    label: 'Apply Supabase migrations',
+    description: 'Run `supabase db push --linked` on Optimus. Append --dry-run to preview without applying. Never auto-runs from a deploy.',
+    prompt: (arg) => `db-push${arg ? ` ${arg}` : ''}`,
+  },
+
   /* ─── Power-user: raw direct-tool call ───────── */
   {
     trigger: '/tool',
@@ -453,6 +477,7 @@ export function renderHelp(): string {
     meta: [],
     system: [],
     project: [],
+    deploy: [],
   };
   for (const c of SLASH_COMMANDS) byAgent[c.agent].push(c);
 
@@ -473,6 +498,7 @@ export function renderHelp(): string {
     section('— Meta —', byAgent.meta),
     section('— System Agent (OS on TEO) —', byAgent.system),
     section('— Project Agent (codebase on TEO) —', byAgent.project),
+    section('— Deploy / DB (Rail 0.D) —', byAgent.deploy),
     '',
     'Tip: You can also type plain English. The agent will pick the right tool.',
     'See docs/TEO-COMMAND-MAP.md for full capability reference.',

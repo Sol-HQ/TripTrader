@@ -239,6 +239,67 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
         // In headless mode, "/foo" commands are expanded to full prompts
         // for the right agent (see lib/slash-commands.ts).
         const slash = parseSlashCommand(text);
+        if (slash && slash.cmd.agent === 'deploy') {
+          // Rail 0.D — call the ops-console proxy directly. No LLM, no TEO tool router.
+          const trig = slash.cmd.trigger;
+          const arg = slash.arg.trim();
+          let url = '';
+          let init: RequestInit = { headers: { 'Content-Type': 'application/json', ...authHeaders() } };
+          let label = '';
+          if (trig === '/deploy') {
+            url = '/api/deploy';
+            label = 'POST /api/deploy';
+            init = {
+              ...init,
+              method: 'POST',
+              body: JSON.stringify({ trigger: 'manual', stream: false, targetSha: arg || undefined }),
+              signal: AbortSignal.timeout(30 * 60_000),
+            };
+          } else if (trig === '/deploy-status' || trig === '/deploys') {
+            url = '/api/deploy';
+            label = 'GET /api/deploy';
+            init = { ...init, method: 'GET', signal: AbortSignal.timeout(10_000) };
+          } else if (trig === '/db-push') {
+            url = '/api/db-push';
+            label = 'POST /api/db-push';
+            init = {
+              ...init,
+              method: 'POST',
+              body: JSON.stringify({ confirm: 'PUSH-MIGRATIONS', dryRun: arg.includes('--dry-run') }),
+              signal: AbortSignal.timeout(180_000),
+            };
+          }
+          const t0 = Date.now();
+          try {
+            const r = await fetch(url, init);
+            const txt = await r.text();
+            let pretty = txt;
+            try { pretty = JSON.stringify(JSON.parse(txt), null, 2); } catch { /* keep raw */ }
+            const ms = Date.now() - t0;
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: Date.now() + 1,
+                role: 'assistant',
+                content: `🚀 ${label} (${r.status}, ${ms}ms)\n\`\`\`\n${pretty}\n\`\`\``,
+                ts: Date.now(),
+                meta: { provider: 'meta', mode: 'deploy' },
+              },
+            ]);
+          } catch (err) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: Date.now() + 1,
+                role: 'assistant',
+                content: `🚀 ${label} failed: ${err instanceof Error ? err.message : String(err)}`,
+                ts: Date.now(),
+                meta: { provider: 'meta', mode: 'deploy' },
+              },
+            ]);
+          }
+          return;
+        }
         if (slash && slash.cmd.agent === 'meta') {
           const content =
             slash.cmd.trigger === '/help'
