@@ -2925,9 +2925,15 @@ export default function AutopilotPanel({
                   }
                 }
                 for (const [wKey, needed] of Object.entries(walletNeeds)) {
-                  const bal = walletBalances[wKey] ?? walletBalances['trading'];
+                  // Only warn when we actually know this wallet's balance.
+                  // Previously fell back to walletBalances['trading'] which
+                  // produced false "insufficient" warnings against the wrong
+                  // wallet (e.g. a funding-wallet rule compared to trading
+                  // wallet balance). Better to skip the warning than mislead.
+                  const bal = walletBalances[wKey];
                   if (bal !== undefined && needed > bal) {
-                    balanceWarnings.push(`${wKey === 'trading' ? 'Trading' : wKey.charAt(0).toUpperCase() + wKey.slice(1)} wallet needs ${needed.toFixed(4)} SOL but has ${bal.toFixed(4)}`);
+                    const label = wKey === 'trading' ? 'Trading' : wKey.charAt(0).toUpperCase() + wKey.slice(1);
+                    balanceWarnings.push(`${label} wallet needs ${needed.toFixed(4)} SOL but has ${bal.toFixed(4)}`);
                   }
                 }
               }
