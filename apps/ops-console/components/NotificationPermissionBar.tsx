@@ -88,10 +88,22 @@ export default function NotificationPermissionBar() {
           disabled={busy}
           onClick={async () => {
             setBusy(true);
+            // Belt-and-braces: even though requestNotificationPermission()
+            // already races against a 10 s timeout, guard the UI here too so
+            // any unexpected throw or hang can't leave the button spinning.
+            const safetyTimer = setTimeout(() => setBusy(false), 12_000);
             try {
               const p = await requestNotificationPermission();
               if (p === 'granted') setVisible(false);
+              if (p === 'denied') {
+                setDenied(true);
+                setVisible(true);
+              }
+            } catch {
+              // requestNotificationPermission already toasts on its own errors;
+              // nothing to surface here, just clear busy.
             } finally {
+              clearTimeout(safetyTimer);
               setBusy(false);
             }
           }}

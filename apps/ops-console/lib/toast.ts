@@ -109,7 +109,30 @@ export async function requestNotificationPermission(): Promise<
     );
     return 'denied';
   }
-  const p = await Notification.requestPermission();
+  // Race the browser prompt against a 10 s ceiling. Some Chromium builds
+  // (notably with strict OS-level notification policies, or when the prompt
+  // is suppressed) leave Notification.requestPermission() pending forever,
+  // which in turn left the "Enable" button spinning with no escape. Timing
+  // out lets the UI recover and surface a useful hint.
+  let p: NotificationPermission;
+  try {
+    p = await Promise.race<NotificationPermission>([
+      Notification.requestPermission(),
+      new Promise<NotificationPermission>((_, reject) =>
+        setTimeout(() => reject(new Error('notif-prompt-timeout')), 10_000),
+      ),
+    ]);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showToast(
+      'warning',
+      'Browser did not answer the notification prompt',
+      'Either the OS blocked it, the prompt was dismissed, or the browser is configured to suppress it. Check the address-bar lock icon → Site settings → Notifications.',
+    );
+    // Re-sync from the browser in case it actually granted/denied silently.
+    notifPermission = Notification.permission;
+    return notifPermission === 'default' ? 'default' : notifPermission;
+  }
   notifPermission = p;
   if (p === 'granted') {
     showToast('success', 'Browser notifications on', 'Alert-level toasts can show OS banners when the tab is in background.');

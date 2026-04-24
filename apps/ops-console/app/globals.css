@@ -1709,6 +1709,70 @@ button.header-mint-addr {
   color: var(--accent-red);
 }
 
+/* ── Firing-state mirror pill (read-only) — what the engine is actually doing.
+   Distinct from the WATCH/TRADE/SIM mode buttons (which set intent). This pill
+   reflects: did the engine actually fire something recently? ───────────────── */
+.autopilot-firing-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: 0.08em;
+  cursor: help;
+  transition: all 0.2s;
+}
+.autopilot-firing-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: currentColor;
+}
+.autopilot-firing-pill.firing-idle {
+  background: rgba(120, 130, 145, 0.12);
+  color: #8b95a6;
+  border-color: rgba(120, 130, 145, 0.3);
+}
+.autopilot-firing-pill.firing-armed {
+  background: rgba(255, 184, 60, 0.15);
+  color: #ffc15c;
+  border-color: rgba(255, 184, 60, 0.5);
+  animation: firing-armed-blink 1.6s ease-in-out infinite;
+}
+.autopilot-firing-pill.firing-running {
+  background: rgba(60, 200, 255, 0.14);
+  color: #6ed1ff;
+  border-color: rgba(60, 200, 255, 0.55);
+  box-shadow: 0 0 12px rgba(60, 200, 255, 0.25);
+}
+.autopilot-firing-pill.firing-trading {
+  background: rgba(60, 255, 120, 0.18);
+  color: var(--neon-green, #3cff78);
+  border-color: var(--neon-green, #3cff78);
+  text-shadow: var(--neon-green-text);
+  box-shadow: 0 0 18px rgba(60, 255, 120, 0.55);
+  animation: firing-trading-flash 0.7s ease-in-out infinite;
+}
+.autopilot-firing-pill.firing-halted {
+  background: rgba(255, 60, 60, 0.2);
+  color: #ff6e6e;
+  border-color: #ff5050;
+  box-shadow: 0 0 14px rgba(255, 60, 60, 0.6);
+  animation: firing-halted-pulse 0.9s ease-in-out infinite;
+}
+@keyframes firing-armed-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@keyframes firing-trading-flash {
+  0%, 100% { box-shadow: 0 0 8px rgba(60, 255, 120, 0.4); transform: scale(1); }
+  50%      { box-shadow: 0 0 26px rgba(60, 255, 120, 0.9); transform: scale(1.04); }
+}
+@keyframes firing-halted-pulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(255, 60, 60, 0.5); }
+  50%      { box-shadow: 0 0 22px rgba(255, 60, 60, 0.95); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .autopilot-firing-pill { animation: none !important; }
+}
+
 .autopilot-controls {
   display: flex;
   gap: 6px;
@@ -4054,6 +4118,77 @@ button.header-mint-addr {
 .launchpad-arm-btn.armed { background: var(--neon-red-dim); color: var(--neon-red); border-color: var(--neon-red); text-shadow: var(--neon-red-text); box-shadow: var(--neon-red-glow); }
 .launchpad-arm-btn.armed:hover { background: rgba(255, 68, 68, 0.25); }
 .launchpad-arm-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* ── Fire-readiness ladder + GO/STOP — the actual "make trading happen" button.
+   Lives on each Launchpad card after ARM. The 5-step ladder shows exactly which
+   precondition the firing engine in page.tsx is missing. ───────────────────── */
+.launchpad-fire-block {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-top: 8px; padding: 8px 10px;
+  border: 1px solid var(--border-subtle, #2a2f3a);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+.launchpad-fire-block.fire-ready { border-color: var(--neon-green); box-shadow: 0 0 10px rgba(60, 255, 120, 0.18); }
+.launchpad-fire-block.fire-blocked { border-color: rgba(255, 184, 60, 0.4); }
+.launchpad-fire-block.running { border-color: var(--neon-green); background: rgba(60, 255, 120, 0.06); box-shadow: 0 0 18px rgba(60, 255, 120, 0.25); }
+.launchpad-fire-ladder {
+  display: flex; flex-wrap: wrap; gap: 4px 8px;
+  font-size: 10px; letter-spacing: 0.04em;
+}
+.launchpad-fire-step {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-dim);
+  cursor: help;
+}
+.launchpad-fire-step.pass { color: var(--neon-green); background: rgba(60, 255, 120, 0.08); }
+.launchpad-fire-step.fail { color: #ffce85; background: rgba(255, 184, 60, 0.08); }
+.launchpad-fire-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; opacity: 0.8;
+}
+.launchpad-fire-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--border-active);
+  border-radius: var(--radius-sm);
+  font-size: 12px; font-weight: 800; letter-spacing: 0.08em;
+  cursor: pointer; transition: all 0.15s;
+}
+.launchpad-fire-btn.ready {
+  background: var(--neon-green-dim, rgba(60, 255, 120, 0.18));
+  color: var(--neon-green);
+  border-color: var(--neon-green);
+  text-shadow: var(--neon-green-text);
+  box-shadow: 0 0 12px rgba(60, 255, 120, 0.35);
+  animation: pulse-fire 1.4s ease-in-out infinite;
+}
+.launchpad-fire-btn.ready:hover { transform: scale(1.02); }
+.launchpad-fire-btn.blocked {
+  background: rgba(255, 184, 60, 0.08);
+  color: #ffce85;
+  border-color: rgba(255, 184, 60, 0.4);
+  cursor: not-allowed;
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.launchpad-fire-btn.running {
+  background: rgba(60, 255, 120, 0.18);
+  color: var(--neon-green);
+  border-color: var(--neon-green);
+  text-shadow: var(--neon-green-text);
+  animation: pulse-fire 0.9s ease-in-out infinite;
+}
+@keyframes pulse-fire {
+  0%, 100% { box-shadow: 0 0 8px rgba(60, 255, 120, 0.3); }
+  50% { box-shadow: 0 0 22px rgba(60, 255, 120, 0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .launchpad-fire-btn.ready, .launchpad-fire-btn.running { animation: none; }
+}
 
 /* Pulsing status dot for armed strategies */
 .status-dot.pulse {
