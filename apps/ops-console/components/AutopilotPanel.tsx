@@ -1176,7 +1176,7 @@ export default function AutopilotPanel({
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
           <p style={{ marginBottom: 10, opacity: 0.88, fontSize: 13 }} className="safety-where-signing">
-            <strong>Simulate</strong> = quotes + logs, no spend. <strong>LIVE</strong> = sign on <strong>Optimus</strong> (production stack: GitHub, Vercel, your domain, Supabase, headless box — still the live deployment; keys are not in the browser).
+            <strong>Simulate</strong> = quotes + logs, no spend. <strong>LIVE</strong> = the trading host signs and sends.
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1229,10 +1229,10 @@ export default function AutopilotPanel({
             </button>
           </div>
 
-          <details style={{ marginTop: 16, marginBottom: 8, fontSize: 12, opacity: 0.95 }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Vercel env (only if a second origin, e.g. vercel.app, fronts the app)</summary>
+          <details style={{ marginTop: 16, marginBottom: 8, fontSize: 12, opacity: 0.75 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Advanced — mirror site env</summary>
             <p className="launchpad-desc" style={{ margin: '8px 0 10px' }}>
-              <code>TRADING_HOST_API_BASE</code> and <code>TEO_OPS_CONSOLE_URL</code> = one line: the <code>https://…</code> origin where the app with keys runs (tunnel to Optimus, e.g. <code>ops.knightrader.space</code>), no path. Not your <code>vercel.app</code> URL.
+              Only relevant if a public mirror (no keys) fronts the app. Set <code>TRADING_HOST_API_BASE</code> to the trading host’s https URL on the mirror.
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
             <button
@@ -1251,7 +1251,7 @@ export default function AutopilotPanel({
                   if (j.value) {
                     await navigator.clipboard.writeText(j.value);
                     setVercelBaseCopied(j.value);
-                    showToast('success', 'Copied for Vercel', 'Paste as TRADING_HOST_API_BASE (same value as TEO_OPS_CONSOLE_URL if you use both).');
+                    showToast('success', 'Copied', 'Paste as TRADING_HOST_API_BASE on the mirror.');
                   }
                   if (j.warning) setVercelBaseErr(j.warning);
                 } catch (e) {
@@ -1259,7 +1259,7 @@ export default function AutopilotPanel({
                 }
               }}
             >
-              Copy the https line (from ops on Optimus if needed)
+              Copy trading-host URL
             </button>
             {vercelBaseCopied && (
               <code style={{ fontSize: 11, wordBreak: 'break-all', maxWidth: '100%' }} title="Value that was copied">{vercelBaseCopied}</code>
@@ -1270,26 +1270,21 @@ export default function AutopilotPanel({
             </div>
           </details>
 
-          <div className="strategy-section-label" style={{ marginTop: 12 }}>Signing check</div>
-          <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12 }}>
-            <strong>Check this page</strong> = this origin’s server. <strong>Check trading box</strong> = via <code>TEO_OPS_CONSOLE_URL</code> (only if e.g. an extra URL fronts the app and you set that env).
-            If the address bar is already the origin where <strong>Optimus</strong> runs the app, you only need <strong>Check this page</strong>.
-          </p>
-          <details style={{ marginBottom: 10, fontSize: 12, opacity: 0.9 }}>
-            <summary style={{ cursor: 'pointer' }}>Second URL in the tab, keys on Optimus</summary>
-            <p style={{ margin: '6px 0' }}>
-              In Vercel: <code>TEO_OPS_CONSOLE_URL</code> = <code>https://</code> of the app on the box (e.g. tunnel), <code>SITE_PIN</code> = match, redeploy. More: <code>docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md</code>, <code>docs/SIGNING-CHECK-ENV.md</code>.
+          <details style={{ marginTop: 12, marginBottom: 10, fontSize: 12, opacity: 0.75 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Advanced — signing diagnostics</summary>
+            <p className="launchpad-desc" style={{ margin: '8px 0 8px', fontSize: 12 }}>
+              Confirm this page’s server can sign. Use <strong>Check trading box</strong> only if a separate mirror fronts the app.
             </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
+                {preflightLoading ? 'Checking…' : 'Check this page'}
+              </button>
+              <button type="button" className="autopilot-btn" onClick={() => void runPreflightViaTeo()} disabled={preflightLoading} title="Requires TEO_OPS_CONSOLE_URL">
+                {preflightLoading ? 'Checking…' : 'Check trading box'}
+              </button>
+            </div>
+            <SigningCheckSimple data={preflight} />
           </details>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <button type="button" className="autopilot-btn" onClick={() => void runPreflight()} disabled={preflightLoading}>
-              {preflightLoading ? 'Checking…' : 'Check this page'}
-            </button>
-            <button type="button" className="autopilot-btn" onClick={() => void runPreflightViaTeo()} disabled={preflightLoading} title="Requires TEO_OPS_CONSOLE_URL">
-              {preflightLoading ? 'Checking…' : 'Check trading box'}
-            </button>
-          </div>
-          <SigningCheckSimple data={preflight} />
         </div>
       )}
 
@@ -2609,22 +2604,6 @@ export default function AutopilotPanel({
             <span className="launchpad-desc">Review and arm strategies here. This is the only place to arm/disarm. Each armed strategy runs independently.</span>
           </div>
 
-          <div className="launchpad-flight-deck" role="region" aria-label="Where trades actually execute">
-            <div className="launchpad-flight-deck-title">Where LIVE runs</div>
-            <p className="launchpad-flight-deck-p">
-              You use <strong>this website</strong> in the browser — chat, rules, launchpad, all of it. When you choose <strong>Autopilot · LIVE</strong>, the computer that
-              <strong> runs this app’s backend</strong> builds and signs the transaction (Jupiter, RPC, your hot wallet). That is the machine where you put the key — e.g. your
-              headless trading box — <em>not</em> the browser tab.
-            </p>
-            <p className="launchpad-flight-deck-p">
-              If the URL you opened is <strong>only the public UI</strong> (no key in that server), you’ll still get quotes and <strong>Simulate</strong> here; for real sends,
-              open <strong>this same app on the machine that has the key</strong> (or keep one URL that always points at that host). The strip below is just: “can <em>this</em> page’s server sign?”
-            </p>
-            <p className="launchpad-flight-deck-p" style={{ fontSize: 11, opacity: 0.9 }}>
-              Remote setup (domain, tunnel): <code>docs/OPERATOR-REMOTE-TEO-SETUP.md</code>
-            </p>
-          </div>
-
           {/* ── Effective-mode banner: "armed" alone doesn't fire trades. What actually fires depends on the global execution mode. ── */}
           <div className={`launchpad-effective launchpad-effective-${executionMode}${executionMode === 'autopilot' && !dryRun ? ' live' : ''}`}>
             {executionMode === 'observe' && (
@@ -2679,22 +2658,25 @@ export default function AutopilotPanel({
               <div className="launchpad-preflight-main">
                 <strong>Signing</strong>
                 {plainOk
-                  ? ' — This page’s server can run LIVE (keys look loaded; still respect kill switch, breaker, and mode).'
+                  ? ' — ready (kill switch, breaker, and mode still apply).'
                   : signingBlockedHere
-                    ? ' — This page’s server is not the one with your key (or can’t sign here). Use Simulate on this URL, or open the app on your trading machine to arm LIVE.'
-                    : ' — Something else blocked readiness (halt, breaker, or wallet). See Safety → Signing check.'}
+                    ? ' — read-only here. Use Simulate, or open the trading host to arm LIVE.'
+                    : ' — not ready. Check kill switch, breaker, and wallet key.'}
               </div>
-              <div className="launchpad-preflight-telemetry" aria-label="Signing check fields">
-                canSign={String(lp.canSign)}
-                {' · '}
-                tradingKey={String(lp.wallet?.tradingKeyConfigured)}
-                {' · '}
-                SOL={lp.wallet?.tradingSol == null ? '—' : lp.wallet.tradingSol.toFixed(4)}
-                {' · '}
-                hardStop={String(lp.hardStop)}
-                {' · '}
-                hostBlocked={String(signingBlockedHere)}
-              </div>
+              <details style={{ marginTop: 6 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 11, opacity: 0.7 }}>diagnostics</summary>
+                <div className="launchpad-preflight-telemetry" aria-label="Signing check fields" style={{ marginTop: 4 }}>
+                  canSign={String(lp.canSign)}
+                  {' · '}
+                  tradingKey={String(lp.wallet?.tradingKeyConfigured)}
+                  {' · '}
+                  SOL={lp.wallet?.tradingSol == null ? '—' : lp.wallet.tradingSol.toFixed(4)}
+                  {' · '}
+                  hardStop={String(lp.hardStop)}
+                  {' · '}
+                  hostBlocked={String(signingBlockedHere)}
+                </div>
+              </details>
             </div>
             );
           })()}

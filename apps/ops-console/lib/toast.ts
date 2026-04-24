@@ -93,7 +93,7 @@ export async function requestNotificationPermission(): Promise<
     showToast(
       'warning',
       'Notifications need HTTPS (or localhost)',
-      'Open the app from your Vercel https:// URL, or http://localhost — not a raw LAN IP in some browsers.',
+      'Open the app from an https:// URL or http://localhost — some browsers block notifications on raw LAN IPs.',
     );
     return 'insecure';
   }

@@ -185,7 +185,7 @@ export default function WalletPanel({
       <div className="wallet-panel">
         <div className="wallet-setup-notice">
           <div className="wallet-setup-title">
-            {hasEnvButBadFormat ? '⚠ Wallet Key Format Error' : config.signingHost === false ? 'No wallet addresses in this environment' : 'Wallet Setup Required'}
+            {hasEnvButBadFormat ? 'Wallet key format error' : config.signingHost === false ? 'Read-only — no wallet addresses here' : 'Wallet not loaded yet'}
           </div>
           {config.signingHost === false && !hasEnvButBadFormat && (
             <div className="wallet-setup-steps">
@@ -227,15 +227,15 @@ export default function WalletPanel({
             <div className="wallet-setup-steps">
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">1</span>
-                <span>Add <code>TRADING_WALLET_PRIVATE_KEY</code> to <code>.env.local</code> (or Vercel env vars)</span>
+                <span>Set <code>TRADING_WALLET_PRIVATE_KEY</code> on the trading host (base58 secret).</span>
               </div>
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">2</span>
-                <span>Add <code>FUNDING_WALLET_PRIVATE_KEY</code> for deposit control</span>
+                <span>Set <code>FUNDING_WALLET_PRIVATE_KEY</code> for deposit control.</span>
               </div>
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">3</span>
-                <span>Restart the dev server (or redeploy on Vercel)</span>
+                <span>Restart the ops-console process so it re-reads the env.</span>
               </div>
             </div>
           )}
@@ -247,10 +247,10 @@ export default function WalletPanel({
   return (
     <div className="wallet-panel">
       {hostedReadonly && (
-        <div className="wallet-hosted-banner" title="Live production: this Vercel process has no keys; signing is on Optimus.">
+        <div className="wallet-hosted-banner" title="Read-only mirror — signing happens on the trading host (Optimus / TEO).">
           <span className="wallet-hosted-banner-icon">◔</span>
           <span>
-            <strong>Live</strong> — this app server does not hold keys; <strong>Optimus</strong> signs. Balances use public addresses + RPC.
+            <strong>Read-only mirror</strong> — signing runs on the trading host. Balances are live via RPC.
           </span>
         </div>
       )}

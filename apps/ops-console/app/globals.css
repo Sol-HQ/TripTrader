@@ -8763,3 +8763,42 @@ button.header-mint-addr {
 .sim-unit-toggle.percent {
   background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.4); color: #60a5fa;
 }
+/* ── Mobile polish (2026-04-23) ─────────────────────────
+   - Master clock: relocate off the wrapped header on phones so
+     it no longer overlays the brand. Sits as a small bottom-right
+     pill on phones; tablet keeps the top-left default.
+   - Touch scrollbars: bigger thumb on coarse pointers.
+   - Iframe touch passthrough: prevent chart iframe from swallowing
+     vertical pan gestures so the page can scroll on mobile. */
+@media (max-width: 600px) {
+  .kt-master-clock {
+    top: auto !important;
+    left: auto !important;
+    right: 8px !important;
+    bottom: 8px !important;
+    transform: scale(0.9);
+    transform-origin: bottom right;
+  }
+  .kt-master-clock--expanded {
+    min-width: 200px !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+  /* Make scrollbars finger-friendly */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--border-active); border-radius: 5px; }
+  /* Allow vertical page scroll over chart iframe */
+  .chart-wrapper, .chart-wrapper iframe { touch-action: pan-y; }
+  /* Header rows breathe a bit more */
+  .terminal-header { row-gap: 10px; }
+  .header-brand { width: 100%; justify-content: center; }
+  .header-token-selector { justify-content: center; }
+}
+
+@media (pointer: coarse) {
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-active);
+    border-radius: 6px;
+    min-height: 40px;
+  }
+}

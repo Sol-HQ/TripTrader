@@ -223,7 +223,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
             </>
           )}
           {isServerWallet && !activeAddr && !configLoading && (
-            <span className="jup-wallet-key-badge missing">⚠ Not configured</span>
+            <span className="jup-wallet-key-badge missing">Wallet pending…</span>
           )}
           {isBrowserWallet && (
             <span className="jup-wallet-addr">

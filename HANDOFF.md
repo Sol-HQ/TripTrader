@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-04-23 — Append: Single-URL consolidation + mobile polish
+
+**Do not remove prior sections above/below.** Appended for session continuity.
+
+| Item | Detail |
+|------|--------|
+| **DNS** | Consolidated to **`knightrader.space`** (apex) + `www.knightrader.space` only. Both = Cloudflare-proxied CNAME → tunnel `694d24c9-3426-48fe-aba8-033b351e3cef.cfargotunnel.com` → Optimus `127.0.0.1:3100`. **Removed:** `ops.knightrader.space` from DNS *and* tunnel ingress; deleted 6 stale Vercel A records. Final verify: apex/www HTTP 200, ops correctly 530. |
+| **Vercel** | Deployment kept as backstage mirror. **No DNS, no wallet keys.** Apex/www now resolve through Cloudflare → Optimus, not Vercel. |
+| **CF creds** | Persisted to `apps/ops-console/.env.local` (gitignored — line 6 of `.gitignore`): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID`. ⚠ Rotate token in next key-rotation pass. |
+| **Mobile fix** | `MasterClock.tsx` got stable `kt-master-clock`/`--collapsed`/`--expanded` className hooks. `globals.css` end-of-file: `@media (max-width: 600px)` relocates clock to bottom-right pill (was overlapping wrapped header brand), `touch-action: pan-y` on chart-wrapper iframe so vertical pan reaches the page, finger-friendly scrollbars on `pointer: coarse`. |
+| **Build/deploy** | `pnpm --filter ops-console build` → green; `KnighTrader-OpsConsole` task restarted; `https://knightrader.space/` → HTTP 200 verified. |
+| **Memory** | Repo memory `dns-and-env-state-2026-04-23.md` written. |
+
+---
+
 ## 2026-04-22T (local time not in git) — Append: Optimus transition + domain handoff
 
 **Do not remove prior sections above/below.** This block is **appended** for session continuity.

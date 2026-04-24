@@ -15,6 +15,8 @@ build-output*.txt
 .DS_Store
 *-secrets-*.zip
 docs/TEO-SECRETS-TRANSFER.md
+# Per-machine notes (hardware, paths, other box); keep local
+TEO-machine-specs.txt
 # Operator-filled Vercel env input (contains real secrets; never commit)
 scripts/.vercel-env-input.env
 apps/ops-console/.env.vercel-input

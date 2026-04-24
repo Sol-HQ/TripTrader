@@ -131,6 +131,7 @@ export default function MasterClock({
         onClick={toggleCollapsed}
         aria-label="Expand master clock"
         title={`Click to expand · ${etTime} ET`}
+        className="kt-master-clock kt-master-clock--collapsed"
         style={{
           position: 'fixed',
           ...pos,
@@ -157,6 +158,7 @@ export default function MasterClock({
   return (
     <div
       ref={cardRef}
+      className="kt-master-clock kt-master-clock--expanded"
       style={{
         position: 'fixed',
         ...pos,
