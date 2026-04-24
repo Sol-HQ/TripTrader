@@ -21,3 +21,6 @@ TEO-machine-specs.txt
 scripts/.vercel-env-input.env
 apps/ops-console/.env.vercel-input
 .commit-msg.tmp
+
+.vercel
+.env*.local
