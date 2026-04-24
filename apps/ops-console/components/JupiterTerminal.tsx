@@ -210,7 +210,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
                   canServerSign
                     ? 'Server can sign for this wallet.'
                     : hostedMirror
-                    ? 'Read-only deploy — open your trading host URL to server-sign, or use Browser wallet.'
+                    ? 'Live site: this server has no key — server-sign on Optimus (or use Browser wallet).'
                     : 'No private key in this server process.'
                 }
               >
@@ -240,7 +240,7 @@ export default function JupiterTerminal({ inputMint, outputMint, activeWallet, n
           {noWalletSelected
             ? '⬆ Pick Trading, Funding, or Browser in the header'
             : hostedMirror
-            ? '◔ Read-only here — use trading host app to server-sign, or switch to Browser'
+            ? '◔ Live (no key here) — server-sign on Optimus, or use Browser'
             : isServerWallet
             ? '🔧 Server-signed: quote → sign → send'
             : '🌐 Browser wallet signs in the widget'}
@@ -648,7 +648,7 @@ function ServerSwapPanel({
           disabled={executing || !keyLoaded || !amount || parseFloat(amount) <= 0 || !liveQuote}
           title={
             !signingHost
-              ? 'This deployment does not sign — use ops-console on the trading host (e.g. TEO) or pnpm dev locally'
+              ? 'This process does not sign — use ops on Optimus (or pnpm dev there) to server-sign'
               : !keyMaterialOk
               ? 'Wallet private key is not set or failed to load in this process'
               : !keyLoaded

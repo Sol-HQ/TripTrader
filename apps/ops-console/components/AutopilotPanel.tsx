@@ -1176,7 +1176,7 @@ export default function AutopilotPanel({
       {subView === 'safety' && (
         <div className="autopilot-safety-view" style={{ padding: '12px 16px', maxWidth: 720 }}>
           <p style={{ marginBottom: 10, opacity: 0.88, fontSize: 13 }} className="safety-where-signing">
-            <strong>Simulate</strong> = quotes + logs, no spend. <strong>LIVE</strong> = the <strong>server for this site</strong> signs (not the browser). Use your <strong>trading host</strong> URL (e.g. tunnel to Optimus) for LIVE.
+            <strong>Simulate</strong> = quotes + logs, no spend. <strong>LIVE</strong> = sign on <strong>Optimus</strong> (production stack: GitHub, Vercel, your domain, Supabase, headless box — still the live deployment; keys are not in the browser).
           </p>
 
           <div className="strategy-section-label">Kill switch</div>
@@ -1230,7 +1230,7 @@ export default function AutopilotPanel({
           </div>
 
           <details style={{ marginTop: 16, marginBottom: 8, fontSize: 12, opacity: 0.95 }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Vercel env (only if you use the Vercel URL for this app)</summary>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Vercel env (only if a second origin, e.g. vercel.app, fronts the app)</summary>
             <p className="launchpad-desc" style={{ margin: '8px 0 10px' }}>
               <code>TRADING_HOST_API_BASE</code> and <code>TEO_OPS_CONSOLE_URL</code> = one line: the <code>https://…</code> origin where the app with keys runs (tunnel to Optimus, e.g. <code>ops.knightrader.space</code>), no path. Not your <code>vercel.app</code> URL.
             </p>
@@ -1259,7 +1259,7 @@ export default function AutopilotPanel({
                 }
               }}
             >
-              Copy the https line (open this site on the trading PC first)
+              Copy the https line (from ops on Optimus if needed)
             </button>
             {vercelBaseCopied && (
               <code style={{ fontSize: 11, wordBreak: 'break-all', maxWidth: '100%' }} title="Value that was copied">{vercelBaseCopied}</code>
@@ -1272,11 +1272,11 @@ export default function AutopilotPanel({
 
           <div className="strategy-section-label" style={{ marginTop: 12 }}>Signing check</div>
           <p className="launchpad-desc" style={{ marginBottom: 8, fontSize: 12 }}>
-            <strong>Check this page</strong> = this origin’s server. <strong>Check trading box</strong> = via <code>TEO_OPS_CONSOLE_URL</code> (only if you opened a different site, e.g. Vercel, and set that env).
-            If the address bar is already your trading host, you only need <strong>Check this page</strong>.
+            <strong>Check this page</strong> = this origin’s server. <strong>Check trading box</strong> = via <code>TEO_OPS_CONSOLE_URL</code> (only if e.g. an extra URL fronts the app and you set that env).
+            If the address bar is already the origin where <strong>Optimus</strong> runs the app, you only need <strong>Check this page</strong>.
           </p>
           <details style={{ marginBottom: 10, fontSize: 12, opacity: 0.9 }}>
-            <summary style={{ cursor: 'pointer' }}>Vercel in the tab, keys on Optimus</summary>
+            <summary style={{ cursor: 'pointer' }}>Second URL in the tab, keys on Optimus</summary>
             <p style={{ margin: '6px 0' }}>
               In Vercel: <code>TEO_OPS_CONSOLE_URL</code> = <code>https://</code> of the app on the box (e.g. tunnel), <code>SITE_PIN</code> = match, redeploy. More: <code>docs/VERCEL-AND-TRADING-BOX-PLAIN-ENGLISH.md</code>, <code>docs/SIGNING-CHECK-ENV.md</code>.
             </p>

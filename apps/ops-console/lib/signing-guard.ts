@@ -34,7 +34,7 @@ export function assertCanSign(): NextResponse | null {
     return NextResponse.json(
       {
         error:
-          'Signing is not permitted on this host. Use ops-console on your trading host (e.g. TEO) or run it locally (pnpm dev). The hosted site is read-only for signing. See LEARNING-NOTES for wallet architecture.',
+          'Signing is not permitted in this server process. Use ops-console where Optimus runs the app (or pnpm dev there). The live Vercel site can still show data; keys stay on Optimus. See LEARNING-NOTES for wallet architecture.',
       },
       { status: 503 },
     );

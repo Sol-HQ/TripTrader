@@ -192,7 +192,7 @@ export default function WalletPanel({
               <div className="wallet-setup-step">
                 <span className="wallet-step-num">1</span>
                 <span>
-                  <strong>Hosted deploy</strong> — no signing here. Open ops-console on your <strong>trading host</strong> (Optimus / tunnel URL) to trade and transfer, or set public <code>TRADING_WALLET_ADDRESS</code> / <code>FUNDING_WALLET_ADDRESS</code> in Vercel for read-only balances.
+                  <strong>Live site (this server has no private keys)</strong> — signing runs on <strong>Optimus</strong>. Open ops at your signing URL (or tunnel) to trade and transfer, or set <code>TRADING_WALLET_ADDRESS</code> / <code>FUNDING_WALLET_ADDRESS</code> in Vercel for balance views only.
                 </span>
               </div>
             </div>
@@ -247,10 +247,10 @@ export default function WalletPanel({
   return (
     <div className="wallet-panel">
       {hostedReadonly && (
-        <div className="wallet-hosted-banner" title="This deploy is read-only. Open your trading host URL to sign.">
+        <div className="wallet-hosted-banner" title="Live production: this Vercel process has no keys; signing is on Optimus.">
           <span className="wallet-hosted-banner-icon">◔</span>
           <span>
-            <strong>Read-only here</strong> — server signing is on your trading host. Balances use public addresses + RPC.
+            <strong>Live</strong> — this app server does not hold keys; <strong>Optimus</strong> signs. Balances use public addresses + RPC.
           </span>
         </div>
       )}
@@ -325,8 +325,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config?.fundingKeyConfigured
-                      ? 'Read-only — signing on trading host'
-                      : 'Read-only (no key in this app)'
+                      ? 'View-only here — signing on Optimus'
+                      : 'View-only (no key in this server)'
                     : config?.fundingKeyConfigured
                     ? `Key loaded — can sign transfers (${networkMode})`
                     : `Address-only — read-only mode (${networkMode})`}
@@ -353,8 +353,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config.fundingKeyConfigured
-                      ? 'Read-only here — keys belong on trading host only'
-                      : 'Read-only (no key in this app)'
+                      ? 'View-only — keys on Optimus only'
+                      : 'View-only (no key in this server)'
                     : config.fundingKeyConfigured
                     ? 'Key loaded — can transfer'
                     : 'Watch-only'}
@@ -433,8 +433,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config?.tradingKeyConfigured
-                      ? 'Read-only — sign on trading host'
-                      : 'Read-only (no key on this deploy)'
+                      ? 'View-only — sign on Optimus'
+                      : 'View-only (no key in this server)'
                     : config?.tradingKeyConfigured
                     ? `Key loaded — trades active (${networkMode})`
                     : `Key not loaded — read-only (${networkMode})`}
@@ -467,8 +467,8 @@ export default function WalletPanel({
                 <span className="wallet-status-text">
                   {!onSigningHost
                     ? config.tradingKeyConfigured
-                      ? 'Read-only — sign on trading host'
-                      : 'Read-only (no key on this deploy)'
+                      ? 'View-only — sign on Optimus'
+                      : 'View-only (no key in this server)'
                     : config.tradingKeyConfigured
                     ? 'Key loaded — trades active'
                     : 'Address found — key not loaded (this process)'}
@@ -487,7 +487,7 @@ export default function WalletPanel({
                     Set <code>TRADING_WALLET_PRIVATE_KEY</code> in .env.local (base58 secret key)
                   </>
                 ) : (
-                  <>Set <code>TRADING_WALLET_ADDRESS</code> for balances here, or open the app on your <strong>trading host</strong> to sign.</>
+                  <>Set <code>TRADING_WALLET_ADDRESS</code> for balances here, or use the ops URL that runs on <strong>Optimus</strong> to sign.</>
                 )}
               </div>
               {diagnostics?.tradingKeyEnvSet && (
