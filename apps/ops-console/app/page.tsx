@@ -16,6 +16,7 @@ import NotificationPermissionBar from '@/components/NotificationPermissionBar';
 import ChartAnnotations from '@/components/ChartAnnotations';
 import MasterClock from '@/components/MasterClock';
 import TradingInMotionBanner from '@/components/TradingInMotionBanner';
+import KillSwitchBanner from '@/components/KillSwitchBanner';
 import DeployButton from '@/components/DeployButton';
 import { useClockTimers } from '@/lib/clock-timers';
 import AddTokenForm, { readCachedMeta } from '@/components/AddTokenForm';
@@ -844,6 +845,9 @@ export default function TerminalPage() {
                 maxTradeSol: resolveMaxTradeSol(
                   sTick?.max_trade_size_sol != null ? Number(sTick.max_trade_size_sol) : undefined,
                   strat.config?.max_trade_sol,
+                  // Override the global cap only when the operator explicitly opted in
+                  // AND the strategy is fully armed + GO'd (3-locks + arm + GO = consent).
+                  Boolean(strat.config?.override_global_caps && strat.armed && strat.enabled && strat.started_at != null),
                 ),
                 executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
@@ -898,6 +902,8 @@ export default function TerminalPage() {
                 maxTradeSol: resolveMaxTradeSol(
                   sTick?.max_trade_size_sol != null ? Number(sTick.max_trade_size_sol) : undefined,
                   strat.config?.max_trade_sol,
+                  // Same override gate as the ladder branch above — keep them in sync.
+                  Boolean(strat.config?.override_global_caps && strat.armed && strat.enabled && strat.started_at != null),
                 ),
                 executionBackend: (sTick?.execution_backend ?? 'jupiter') as 'jupiter' | 'helius',
                 networkMode: networkModeRef.current,
@@ -1292,6 +1298,18 @@ export default function TerminalPage() {
         </>
       )}
       {/* ── Header ──────────────────────────────── */}
+      {/* Kill switch banner — pinned ABOVE everything (including the trading-in-motion
+          banner) so a stuck halt is impossible to miss after a UI restart. Provides
+          one-click hold-to-clear so the operator does not need to dig into Safety. */}
+      <KillSwitchBanner
+        tradingHalted={Boolean(settings?.trading_halted)}
+        circuitBreakerTripped={Boolean(settings?.circuit_breaker_tripped)}
+        haltedAt={settings?.trading_halted_at ?? null}
+        haltedBy={settings?.trading_halted_by ?? null}
+        onCleared={(key) => {
+          setSettings((s) => (s ? { ...s, [key]: false, ...(key === 'trading_halted' ? { trading_halted_at: null, trading_halted_by: null } : {}) } as typeof s : s));
+        }}
+      />
       {/* Trading-in-motion banner — pinned above header, only visible while at least
           one strategy has been GO'd in TRADE mode. Traffic-light state mirrors hard-stop. */}
       <TradingInMotionBanner
@@ -1300,6 +1318,7 @@ export default function TerminalPage() {
         dryRun={Boolean(settings?.dry_run)}
         tradingHalted={Boolean(settings?.trading_halted)}
         circuitBreakerTripped={Boolean(settings?.circuit_breaker_tripped)}
+        globalMaxTradeSol={settings?.max_trade_size_sol != null ? Number(settings.max_trade_size_sol) : undefined}
         botLogs={botLogs}
       />
       <header className="terminal-header">

@@ -20,7 +20,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'helius_rps_override', 'jupiter_rps_override',
   'retention_hours', 'jupiter_price_poll_ms', 'helius_health_poll_ms',
   'execution_mode', 'dry_run', 'network',
-  'trading_halted', 'circuit_breaker_tripped', 'cb_max_trades_per_hour',
+  'trading_halted', 'trading_halted_at', 'trading_halted_by', 'circuit_breaker_tripped', 'cb_max_trades_per_hour',
   'max_trade_size_sol', 'slippage_bps', 'max_priority_fee_lamports', 'log_level',
   'stop_loss_pct', 'take_profit_pct', 'trailing_stop_pct',
   'max_open_positions', 'min_sol_reserve',
@@ -79,6 +79,12 @@ export async function PATCH(req: Request) {
   if (key === 'trading_halted' || key === 'circuit_breaker_tripped') {
     if (typeof value !== 'boolean') {
       return NextResponse.json({ error: `${key} must be a boolean` }, { status: 400 });
+    }
+  }
+  if (key === 'trading_halted_at' || key === 'trading_halted_by') {
+    // null is allowed (clears the metadata); otherwise must be a non-empty string.
+    if (value !== null && (typeof value !== 'string' || value.trim() === '')) {
+      return NextResponse.json({ error: `${key} must be a non-empty string or null` }, { status: 400 });
     }
   }
   const validationErr = validateSettingValue(key, value);

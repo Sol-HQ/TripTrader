@@ -52,6 +52,10 @@ export interface SettingsData {
   execution_backend: string;  // 'jupiter' | 'helius'
   /** Kill switch: when true, autopilot does not execute live trades or internal signed sends. */
   trading_halted?: boolean;
+  /** ISO timestamp of when trading_halted was last set true (for stale-halt diagnostics). */
+  trading_halted_at?: string | null;
+  /** Free-form source label: 'manual' | 'rule:<name>' | 'cb:auto' (for stale-halt diagnostics). */
+  trading_halted_by?: string | null;
   /** Set true when hourly live trade count exceeds cb_max_trades_per_hour (or manually). */
   circuit_breaker_tripped?: boolean;
   /** 0 = circuit limit off. Counts live strategy/ladder/autotrade completions in a rolling hour (client). */

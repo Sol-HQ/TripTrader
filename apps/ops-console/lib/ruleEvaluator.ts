@@ -685,6 +685,21 @@ async function fireSafetyTripRule(rule: StrategyRuleEval, ctx: StrategyRuleEvalC
       ctx.addBotLog('warn', 'strategy', `SET ${key}=true — ${label} (from strategy rule)`);
       ctx.onRuleFilled({ ruleId: rule.id, status: 'confirmed' });
       ctx.onSettingsPatch?.(key, true);
+      // Record provenance so the top-of-page KillSwitchBanner can show
+      // "Halted by strategy rule 'XYZ', 3m ago" instead of "unknown source".
+      // Best-effort — failures here are non-fatal because the trip itself succeeded.
+      if (isKill) {
+        void fetch('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ key: 'trading_halted_at', value: new Date().toISOString() }),
+        }).catch(() => {});
+        void fetch('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ key: 'trading_halted_by', value: `rule:${ctx.strategyName}` }),
+        }).catch(() => {});
+      }
     } else {
       const errJ = await res.json().catch(() => ({})) as { error?: string };
       const err = errJ.error ?? res.statusText;

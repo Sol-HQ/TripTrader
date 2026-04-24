@@ -24,6 +24,7 @@
  */
 
 import { useMasterClock, formatCompactDuration } from '@/lib/master-clock';
+import { isMaxTradeOverrideActive } from '@/lib/execution-limits';
 import type { StrategySlot, BotLogEntry } from './AutopilotPanel';
 
 interface Props {
@@ -32,6 +33,8 @@ interface Props {
   dryRun: boolean;
   tradingHalted: boolean;
   circuitBreakerTripped: boolean;
+  /** Global max trade size from Settings — used to detect strategies that override it upward. */
+  globalMaxTradeSol?: number;
   botLogs: BotLogEntry[];
 }
 
@@ -43,6 +46,7 @@ export default function TradingInMotionBanner({
   dryRun,
   tradingHalted,
   circuitBreakerTripped,
+  globalMaxTradeSol,
   botLogs,
 }: Props) {
   const clock = useMasterClock();
@@ -65,6 +69,20 @@ export default function TradingInMotionBanner({
       : 'green';
 
   const label = dryRun ? 'TRADING IN MOTION · SIMULATE' : 'TRADING IN MOTION · LIVE';
+
+  // Surface any active per-strategy global-cap overrides so the operator cannot
+  // forget that a 1 SOL strategy is live while the global cap is 0.1 SOL.
+  // Only counts strategies whose override flag is on AND whose strategy max
+  // actually exceeds the global ceiling — same predicate as resolveMaxTradeSol
+  // uses at fire time. Empty string means no overrides active.
+  const overrideRows = running
+    .filter((s) => s.config?.override_global_caps)
+    .map((s) => ({
+      name: s.name || `Strategy ${s.id}`,
+      stratMax: s.config?.max_trade_sol,
+      active: isMaxTradeOverrideActive(globalMaxTradeSol, s.config?.max_trade_sol),
+    }))
+    .filter((r) => r.active);
 
   return (
     <div className={`trading-in-motion-banner tim-${worst}`} role="status" aria-live="polite">
@@ -92,6 +110,15 @@ export default function TradingInMotionBanner({
           );
         })}
       </ul>
+      {overrideRows.length > 0 && (
+        <ul className="tim-override-list" aria-label="Active global cap overrides">
+          {overrideRows.map((r, idx) => (
+            <li key={idx} className="tim-override-chip" title="Strategy is allowed to exceed the global Max Trade ceiling because override_global_caps is ON and the strategy is armed + GO'd. Disable in the strategy Config tab to revert to global cap.">
+              ⚠ OVERRIDE · <strong>{r.name}</strong> max <strong>{r.stratMax} SOL</strong> &gt; global <strong>{globalMaxTradeSol ?? '—'} SOL</strong>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

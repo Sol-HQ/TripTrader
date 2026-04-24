@@ -44,19 +44,47 @@ export function resolveEffectiveSlippageBps(
 }
 
 /**
- * Max trade size: when both global and strategy set a positive cap, use the
- * stricter (minimum). If only one is set, use that one.
+ * Max trade size resolution.
+ *
+ *  - When `allowOverride` is FALSE (default): take the stricter (minimum) of
+ *    global and strategy. This is the safe default — strategy may only lower
+ *    the global cap, never raise it. Silently clamps amounts at fire time.
+ *
+ *  - When `allowOverride` is TRUE (set by page.tsx ONLY when the strategy is
+ *    armed + locked + enabled + started_at != null AND the strategy explicitly
+ *    set `config.override_global_caps`): use the strategy value verbatim if
+ *    it is positive, otherwise fall back to the global. This is the documented
+ *    escape hatch the operator went through 3 locks + arm + GO to enable.
+ *    The active override is surfaced as a yellow chip on the TRADING IN MOTION
+ *    banner so it cannot be forgotten.
  */
 export function resolveMaxTradeSol(
   globalSol: number | undefined,
   strategySol: number | undefined,
+  allowOverride = false,
 ): number | undefined {
   const g = globalSol != null && globalSol > 0 && Number.isFinite(globalSol) ? globalSol : undefined;
   const s = strategySol != null && strategySol > 0 && Number.isFinite(strategySol) ? strategySol : undefined;
   if (g == null && s == null) return undefined;
   if (g == null) return s;
   if (s == null) return g;
+  if (allowOverride) return s;
   return Math.min(g, s);
+}
+
+/**
+ * True iff the strategy is actively overriding the global max trade ceiling
+ * upward. Used to render the yellow override chip on the TRADING IN MOTION
+ * banner. Only meaningful when caller already verified the strategy is
+ * armed + locked + GO'd.
+ */
+export function isMaxTradeOverrideActive(
+  globalSol: number | undefined,
+  strategySol: number | undefined,
+): boolean {
+  const g = globalSol != null && globalSol > 0 && Number.isFinite(globalSol) ? globalSol : 0;
+  const s = strategySol != null && strategySol > 0 && Number.isFinite(strategySol) ? strategySol : 0;
+  return g > 0 && s > g;
 }
 
 /**

@@ -246,6 +246,16 @@ interface StrategyConfig {
   priority_fee_lamports: number;  // 0 = auto; else max lamports for Jupiter tx priority (capped by global)
   adaptive_poll: boolean;         // speed up SSE polling when price nears a trigger threshold
   confirm_before_trade: boolean;  // re-check price after trigger fires, before submitting tx
+  /**
+   * Opt-in escape hatch. When true AND the strategy is armed + locked + GO'd,
+   * this strategy's `max_trade_sol` / `slippage_bps` / `priority_fee_lamports`
+   * REPLACE the global Settings ceilings instead of being clamped down to them.
+   * This is how an operator legitimately runs e.g. a 1 SOL send from a strategy
+   * while the global cap stays at 0.1 SOL for everything else. The active
+   * override is surfaced as a yellow chip on the TRADING IN MOTION banner so
+   * it is impossible to forget about.
+   */
+  override_global_caps?: boolean;
 }
 
 const DEFAULT_CONFIG: StrategyConfig = {
@@ -1234,7 +1244,17 @@ export default function AutopilotPanel({
               role="switch"
               aria-checked={settings.trading_halted ? 'true' : 'false'}
               title="Kill switch — block live bot execution and internal sends"
-              onClick={() => onSettingChange('trading_halted', !(settings.trading_halted ?? false))}
+              onClick={() => {
+                const next = !(settings.trading_halted ?? false);
+                onSettingChange('trading_halted', next);
+                // Record provenance so the top-of-page banner can show "Halted by manual toggle, 3h ago".
+                // Only set when going ON; leave the timestamp on clear so a stale-halt banner can still
+                // explain who tripped it the LAST time (history breadcrumb).
+                if (next) {
+                  onSettingChange('trading_halted_at', new Date().toISOString());
+                  onSettingChange('trading_halted_by', 'manual');
+                }
+              }}
             />
             <span style={{ fontWeight: 600, color: settings.trading_halted ? 'var(--error, #e55)' : 'inherit' }}>
               {settings.trading_halted ? 'ON — live blocked' : 'Off'}
@@ -2492,10 +2512,21 @@ export default function AutopilotPanel({
                     {settings.max_priority_fee_lamports ? ` · priority ≤ ${settings.max_priority_fee_lamports} L` : ''}.
                   </p>
                   <div className="setting-row">
-                    <span className="setting-key">Max Trade (SOL) <Tip text="Per-strategy cap per order. May not exceed global max trade in Settings; lower is always allowed." /></span>
+                    <span className="setting-key">Max Trade (SOL) <Tip text="Per-strategy cap per order. By default may not exceed global max trade in Settings; lower is always allowed. Enable 'Override global caps' below to use this value verbatim." /></span>
                     <input className="setting-input" type="number" min={0} step={0.01} title="Max trade size per single order"
                       value={activeStrategy.config.max_trade_sol}
                       onChange={(e) => updateStrategyConfig(activeStrategy.id, 'max_trade_sol', Number(e.target.value))} />
+                  </div>
+                  {/* Opt-in escape hatch. Only takes effect when the strategy is armed + locked + GO'd
+                      (page.tsx checks all three before passing allowOverride=true into resolveMaxTradeSol).
+                      The 3-locks + arm + GO sequence IS the operator's consent. Surfaced as a yellow
+                      chip on the TRADING IN MOTION banner so it cannot be silently forgotten. */}
+                  <div className="setting-row">
+                    <span className="setting-key">Override global caps <Tip text="When ON: this strategy's Max Trade / Slippage / Priority replace the global Settings ceilings (instead of being clamped down). Only takes effect after 3-lock + arm + GO. A yellow override chip appears on the TRADING IN MOTION banner whenever it is active." /></span>
+                    <div className={`setting-toggle ${activeStrategy.config.override_global_caps ? 'on' : ''}`}
+                      role="switch" aria-checked={activeStrategy.config.override_global_caps ? 'true' : 'false'}
+                      title="Allow this strategy's caps to exceed the global Settings ceiling"
+                      onClick={() => updateStrategyConfig(activeStrategy.id, 'override_global_caps', !activeStrategy.config.override_global_caps)} />
                   </div>
                   <div className="setting-row">
                     <span className="setting-key">Max Positions <Tip text="Max open positions FOR THIS STRATEGY. Prevents repeated firing on the same token. Spread: 2nd attempt retries the same tx, doesn't open new." /></span>
