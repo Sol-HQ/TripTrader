@@ -5,12 +5,8 @@
  * Next.js SERVER — never imported into client components — so the gateway
  * key never leaks to the browser bundle.
  *
- * Resolution order:
- *   1. HEADLESS_URL / HEADLESS_KEY                 (preferred, server-only)
- *   2. NEXT_PUBLIC_HEADLESS_URL / NEXT_PUBLIC_HEADLESS_KEY
- *      (backward compat — these still work today, but they're public vars
- *       and any browser can read them. Prefer migrating to the server-only
- *       pair above when convenient.)
+ * Resolution:
+ *   - HEADLESS_URL / HEADLESS_KEY only (server-only).
  *
  * Why the server-side proxy exists at all:
  *   - When the ops-console is served from Vercel over HTTPS, the browser
@@ -31,7 +27,7 @@
 export interface TeoConfig {
   url: string;
   key: string;
-  source: 'server' | 'public' | 'none';
+  source: 'server' | 'none';
 }
 
 export function getTeoConfig(): TeoConfig {
@@ -39,12 +35,6 @@ export function getTeoConfig(): TeoConfig {
   const serverKey = process.env.HEADLESS_KEY?.trim() ?? '';
   if (serverUrl && serverKey) {
     return { url: stripTrailingSlash(serverUrl), key: serverKey, source: 'server' };
-  }
-
-  const publicUrl = process.env.NEXT_PUBLIC_HEADLESS_URL?.trim() ?? '';
-  const publicKey = process.env.NEXT_PUBLIC_HEADLESS_KEY?.trim() ?? '';
-  if (publicUrl && publicKey) {
-    return { url: stripTrailingSlash(publicUrl), key: publicKey, source: 'public' };
   }
 
   return { url: '', key: '', source: 'none' };

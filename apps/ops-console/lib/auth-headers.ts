@@ -1,10 +1,10 @@
 /**
  * Client-side auth header utility.
- * Sends the site PIN as a Bearer token so server-side routes can validate.
+ *
+ * Primary auth flow is now HttpOnly cookie session from /api/auth/pin.
+ * Keep client requests header-free so PIN values are never bundled into
+ * browser JS via NEXT_PUBLIC_* variables.
  */
-const SITE_PIN = process.env.NEXT_PUBLIC_SITE_PIN ?? '';
-
 export function authHeaders(): Record<string, string> {
-  if (!SITE_PIN) return {};
-  return { Authorization: `Bearer ${SITE_PIN}` };
+  return {};
 }

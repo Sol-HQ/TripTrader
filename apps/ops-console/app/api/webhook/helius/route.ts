@@ -29,6 +29,8 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+const DELIVERY_TTL_MS = 10 * 60_000;
+const seenEventHashes = new Map<string, number>();
 
 function verifyAuthHeader(secret: string, header: string | null): boolean {
   if (!header) return false;
@@ -54,18 +56,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
   }
 
+  let rawBody = '';
   let body: unknown;
   try {
-    body = await req.json();
+    rawBody = await req.text();
+    body = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  const eventHash = crypto.createHash('sha256').update(rawBody, 'utf8').digest('hex');
+  const now = Date.now();
+  for (const [h, ts] of seenEventHashes.entries()) {
+    if (now - ts > DELIVERY_TTL_MS) seenEventHashes.delete(h);
+  }
+  if (seenEventHashes.has(eventHash)) {
+    return NextResponse.json({ ok: true, replay: true });
   }
 
   // Helius webhooks deliver an array of events per POST.
   const events = Array.isArray(body) ? body : [body];
   const count = events.length;
 
-  // Best-effort observability — never block the ack on logging.
+  // Observability write must succeed before we ack; Helius can retry on failure.
   try {
     await supabaseAdmin.from('incident_log').insert({
       severity: 'info',
@@ -78,11 +91,14 @@ export async function POST(req: NextRequest) {
             : null,
       },
     });
+    // Mark processed only after the observability write succeeds (so 503 retries are not misclassified as replay).
+    seenEventHashes.set(eventHash, now);
   } catch (err) {
     console.warn(
       '[helius-webhook] log insert failed:',
       err instanceof Error ? err.message : err,
     );
+    return NextResponse.json({ error: 'Webhook log persistence failed' }, { status: 503 });
   }
 
   return NextResponse.json({ ok: true, accepted: count });

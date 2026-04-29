@@ -119,18 +119,12 @@ function getModelLabel(provider: string, modelId?: string): string {
 
 export default function AgentChat({ contextSummary }: AgentChatProps) {
   const [mode, setMode] = useState<AgentMode>('user');
-  // Hardwired defaults from env vars — no manual entry needed if set
+  // URL may be remembered for operator convenience; key stays server-only.
   const envHeadlessUrl = process.env.NEXT_PUBLIC_HEADLESS_URL ?? '';
-  const envHeadlessKey = process.env.NEXT_PUBLIC_HEADLESS_KEY ?? '';
   const [headlessUrl, setHeadlessUrl] = useState(
     () => typeof window !== 'undefined'
       ? localStorage.getItem('ktr_headless_url') || envHeadlessUrl
       : envHeadlessUrl,
-  );
-  const [headlessKey, setHeadlessKey] = useState(
-    () => typeof window !== 'undefined'
-      ? localStorage.getItem('ktr_headless_key') || envHeadlessKey
-      : envHeadlessKey,
   );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -532,7 +526,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
       setLoading(false);
       inputRef.current?.focus();
     }
-  }, [input, loading, messages, contextSummary, mode, effectiveMode, sessionId, headlessUrl, headlessKey]);
+  }, [input, loading, messages, contextSummary, mode, effectiveMode, sessionId, headlessUrl]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -996,21 +990,7 @@ export default function AgentChat({ contextSummary }: AgentChatProps) {
                 autoComplete="off"
               />
             </div>
-            <div className="agent-settings-row">
-              <label className="agent-settings-label">API Key</label>
-              <input
-                className="agent-settings-input"
-                type="password"
-                placeholder="ktr_..."
-                value={headlessKey}
-                onChange={(e) => {
-                  setHeadlessKey(e.target.value);
-                  localStorage.setItem('ktr_headless_key', e.target.value);
-                }}
-                autoComplete="off"
-              />
-            </div>
-            <span className="agent-settings-note">Enable &quot;🖥 Remote&quot; toggle in DEV mode to route queries through the gateway.</span>
+            <span className="agent-settings-note">Enable &quot;🖥 Remote&quot; toggle in DEV mode to route queries through the gateway. Configure HEADLESS_URL + HEADLESS_KEY server-side only.</span>
           </div>
         </div>
       )}

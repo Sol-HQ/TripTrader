@@ -10,6 +10,9 @@ import { requireAuth } from '@/lib/api-auth';
  */
 
 export async function GET(req: NextRequest) {
+  const authError = requireAuth(req);
+  if (authError) return authError;
+
   const enabledOnly = req.nextUrl.searchParams.get('enabled');
 
   let query = supabaseAdmin.from('strategy_rules').select('*').order('created_at', { ascending: false });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getCloudflareAccessServiceTokenHeaders } from './cloudflare-access';
 
 /**
  * Vercel (or any cloud) deploy has no wallet keys. If the operator sets a single
@@ -59,6 +60,7 @@ export async function forwardRequestToTradingHost(
       ...(hasBody && contentType ? { 'Content-Type': contentType } : {}),
       ...(auth ? { Authorization: auth } : {}),
       ...(cookie ? { Cookie: cookie } : {}),
+      ...getCloudflareAccessServiceTokenHeaders(),
       'X-Forwarded-Host': req.headers.get('host') ?? '',
       'X-Ops-Proxy-From': 'trading-host-proxy',
     },

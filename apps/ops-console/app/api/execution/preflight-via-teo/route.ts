@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { isOnVercel, isPrivateLanUrl } from '@/lib/teo-config';
+import { getCloudflareAccessServiceTokenHeaders } from '@/lib/cloudflare-access';
 
 /**
  * GET /api/execution/preflight-via-teo?network=devnet|mainnet
@@ -46,6 +47,7 @@ export async function GET(req: NextRequest) {
       headers: {
         Authorization: `Bearer ${pin}`,
         Accept: 'application/json',
+        ...getCloudflareAccessServiceTokenHeaders(),
       },
       signal: AbortSignal.timeout(20_000),
       cache: 'no-store',
@@ -81,7 +83,7 @@ export async function GET(req: NextRequest) {
     const hint =
       isOnVercel() && isPrivateLanUrl(base)
         ? `Vercel cannot reach ${base} (private/LAN). Use a public HTTPS hostname (Cloudflare Tunnel, etc.) for TEO_OPS_CONSOLE_URL, or run the ops-console check from a host on the same network as TEO.`
-        : 'Check TEO_OPS_CONSOLE_URL is reachable from this server (firewall, tunnel, Tailscale), SITE_PIN matches TEO, and TEO’s Next app is up.';
+        : 'Check TEO_OPS_CONSOLE_URL is reachable from this server (firewall, tunnel, Tailscale), SITE_PIN matches TEO, and TEO’s Next app is up. If Cloudflare Access protects the hostname, set CLOUDFLARE_ACCESS_CLIENT_ID and CLOUDFLARE_ACCESS_CLIENT_SECRET (or CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET) on this host.';
     return NextResponse.json(
       {
         error: msg,

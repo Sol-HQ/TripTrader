@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/api-auth';
 import { getExecutionGateState } from '@/lib/execution-gate';
 import { getWalletConfig, fetchAllWalletBalances } from '@/lib/wallet-manager';
 import { getTradingHostApiBase, isVercelRuntime } from '@/lib/trading-host-proxy';
+import { getCloudflareAccessServiceTokenHeaders } from '@/lib/cloudflare-access';
 
 /**
  * GET /api/execution/preflight?network=devnet|mainnet
@@ -26,7 +27,10 @@ export async function GET(req: NextRequest) {
       try {
         const url = `${tradeBase}/api/execution/preflight?network=${encodeURIComponent(network)}`;
         const r = await fetch(url, {
-          headers: { Authorization: `Bearer ${pin}` },
+          headers: {
+            Authorization: `Bearer ${pin}`,
+            ...getCloudflareAccessServiceTokenHeaders(),
+          },
           signal: AbortSignal.timeout(20_000),
           cache: 'no-store',
         });
@@ -43,7 +47,7 @@ export async function GET(req: NextRequest) {
             tradingHostPreflightFailed: true,
             tradeProxyBase: tradeBase,
             hint:
-              'Could not reach TRADING_HOST_API_BASE (or TEO_OPS_CONSOLE_URL). Use a public HTTPS URL the Vercel server can reach (tunnel), same SITE_PIN on both sides.',
+              'Could not reach TRADING_HOST_API_BASE (or TEO_OPS_CONSOLE_URL). Use a public HTTPS URL the Vercel server can reach (tunnel), same SITE_PIN on both sides. If Cloudflare Access protects that host, set CLOUDFLARE_ACCESS_CLIENT_ID and CLOUDFLARE_ACCESS_CLIENT_SECRET (or CF_ACCESS_* aliases) on Vercel.',
           },
           { status: 502 },
         );

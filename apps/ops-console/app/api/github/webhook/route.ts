@@ -19,6 +19,16 @@ import { getTeoConfig } from '@/lib/teo-config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+const DELIVERY_TTL_MS = 10 * 60_000;
+const seenDeliveries = new Map<string, number>();
+
+function hasReplay(deliveryId: string, now = Date.now()): boolean {
+  // Best-effort in-memory replay guard; sufficient for immediate duplicate retries.
+  for (const [id, ts] of seenDeliveries.entries()) {
+    if (now - ts > DELIVERY_TTL_MS) seenDeliveries.delete(id);
+  }
+  return seenDeliveries.has(deliveryId);
+}
 
 function verifySignature(secret: string, rawBody: string, header: string | null): boolean {
   if (!header || !header.startsWith('sha256=')) return false;
@@ -48,6 +58,14 @@ export async function POST(req: NextRequest) {
   }
 
   const event = req.headers.get('x-github-event') ?? '';
+  const delivery = req.headers.get('x-github-delivery')?.trim() ?? '';
+  if (!delivery) {
+    return NextResponse.json({ error: 'Missing delivery id' }, { status: 400 });
+  }
+  if (hasReplay(delivery)) {
+    return NextResponse.json({ ok: true, replay: true, delivery });
+  }
+
   if (event === 'ping') {
     return NextResponse.json({ ok: true, pong: true });
   }
@@ -97,5 +115,7 @@ export async function POST(req: NextRequest) {
     console.warn('[github-webhook] forward to gateway failed:', err instanceof Error ? err.message : err);
   });
 
+  // Mark processed only after forwarding has been successfully scheduled.
+  seenDeliveries.set(delivery, Date.now());
   return NextResponse.json({ ok: true, accepted: true, targetSha, triggeredBy });
 }
