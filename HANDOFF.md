@@ -981,3 +981,38 @@ This append records the full-scope stabilization pass requested by operator.
 1. `git pull --ff-only origin main`
 2. `powershell -ExecutionPolicy Bypass -File scripts/uptime-check.ps1`
 3. If unhealthy: `powershell -ExecutionPolicy Bypass -File scripts/tunnel-watchdog.ps1`
+
+---
+
+## 2026-04-28 18:05 PT — Reboot-safe savepoint (ops + instructions)
+
+Operator requested a hard save before reboot. This entry pins the exact current state and restart checklist.
+
+### Saved artifacts
+- `scripts/windows-teo-health-audit.ps1` committed and pushed.
+- `docs/runbooks/TEO-STABILIZATION-CHECKLIST.md` committed and pushed.
+- `scripts/winget-upgrade-teo-tools.ps1` committed and pushed.
+- Prior hardening commits already on `origin/main`.
+
+### Current machine signals at save time
+- Prompt showed `[ADMIN] [DOWN:3100]` (ops-console not listening yet).
+- `cloudflared` service was `Running` and `Automatic`.
+- WHEA event pattern still present (`WHEA-Logger` id 17, PCIe corrected errors).
+- Device Manager still reports two non-OK devices (`ACPI\\AMDIF030\\0`, `PCI\\VEN_1022&DEV_15E2...`).
+
+### Immediate post-reboot resume sequence (exact order)
+1. `cd C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack`
+2. `git pull --ff-only origin main`
+3. `powershell -ExecutionPolicy Bypass -File .\scripts\uptime-check.ps1`
+4. `schtasks /Run /TN "KnighTrader-OpsConsole"`
+5. `Start-Sleep -Seconds 20`
+6. `powershell -ExecutionPolicy Bypass -File .\scripts\uptime-check.ps1`
+7. If still down on 3100: `Get-Content C:\Users\iokit\ops-console-service.log -Tail 120`
+
+### Next maintenance block after 3100 is up
+1. Run elevated, sequential tool upgrades:
+   `powershell -ExecutionPolicy Bypass -File .\scripts\winget-upgrade-teo-tools.ps1 -SkipTeams`
+2. Reboot once.
+3. Apply HP Support Assistant updates (chipset/audio/system).
+4. Re-run:
+   `powershell -ExecutionPolicy Bypass -File .\scripts\windows-teo-health-audit.ps1`
