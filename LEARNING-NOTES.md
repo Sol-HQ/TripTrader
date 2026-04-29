@@ -820,3 +820,25 @@ The operator asked for "triple check all your work." I did: (a) typechecked all 
 | Last appended | 2026-04-20 (Entry 4 — keys, TEO, sync fan-out, OPERATOR-GUIDE) |
 | Author | I.o. + Claude Opus 4.7 (via Cursor) |
 | Depends on | CURSOR-AGENT.md, HANDOFF.md, HEADLESS-IDENTITY.md, docs/architecture/deployment-architecture.md, docs/TEO-COMMAND-MAP.md, docs/OPERATOR-GUIDE.md |
+
+---
+
+## Entry 5 — 2026-04-28 (security + throughput + persistence)
+
+### What we learned
+- Public-key fallbacks (`NEXT_PUBLIC_*_KEY`) are not an acceptable long-term compatibility layer for gateway auth. They drift into browser-visible territory and increase blast radius.
+- Even with auth and signatures in place, replay windows remain a practical exploit vector until duplicate delivery detection exists.
+- Interval-based async polling in SSE can silently overrun upstream rate limits; sequential scheduling is safer and more predictable under latency spikes.
+
+### What we changed
+- Required auth for `GET /api/rules`.
+- Removed public gateway-key fallback in server resolver.
+- Added replay mitigation for GitHub and Helius webhooks.
+- Serialized chart stream tick execution to prevent overlapping fetches.
+- Added watchdog script for app/tunnel/url self-heal checks.
+
+### Why this matters
+- Tightens key custody boundaries.
+- Reduces chance of unauthorized strategy exposure.
+- Preserves throughput under real-world jitter and upstream slowness.
+- Improves autonomous recovery posture when the stack degrades.

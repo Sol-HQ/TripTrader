@@ -956,3 +956,28 @@ After making significant changes:
 3. If architecture changed at the machine-topology level, also update `docs/ARCHITECTURE-V2.md`.
 4. `git commit -am "docs: update HANDOFF for session N"` → `git push origin main`.
 5. TEO will pull on the next deploy trigger (manual / webhook / timer).
+
+---
+
+## 2026-04-28 16:28 PT — Full audit + hardening append
+
+This append records the full-scope stabilization pass requested by operator.
+
+### Code hardening completed
+- `apps/ops-console/app/api/rules/route.ts`: `GET` now requires auth.
+- `apps/ops-console/lib/teo-config.ts`: removed public key fallback (`NEXT_PUBLIC_HEADLESS_KEY`); server-only key path.
+- `apps/ops-console/app/api/github/webhook/route.ts`: replay guard using delivery-id TTL cache.
+- `apps/ops-console/app/api/webhook/helius/route.ts`: replay guard using payload hash TTL cache.
+- `apps/ops-console/app/api/chart/stream/route.ts`: sequential scheduler to prevent overlapping fetch fan-out.
+- `apps/ops-console/components/AgentChat.tsx`: removed public gateway-key usage/storage.
+- `scripts/tunnel-watchdog.ps1`: added self-heal watchdog script.
+
+### Runtime status during pass
+- Primary/public URLs returned HTTP 200.
+- Cloudflared service and tunnel connector healthy.
+- App listener on local `3100` healthy.
+
+### Continue from other machine
+1. `git pull --ff-only origin main`
+2. `powershell -ExecutionPolicy Bypass -File scripts/uptime-check.ps1`
+3. If unhealthy: `powershell -ExecutionPolicy Bypass -File scripts/tunnel-watchdog.ps1`

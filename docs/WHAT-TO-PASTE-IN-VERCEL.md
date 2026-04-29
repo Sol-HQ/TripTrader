@@ -45,6 +45,9 @@ If you have **only** ever used `http://localhost:3100` on the trading PC, you ne
 - **Name:** `TRADING_HOST_API_BASE` **Value:** (paste the one line)  
 - Optional duplicate: **Name:** `TEO_OPS_CONSOLE_URL` **Value:** (same paste)  
 - **Name:** `SITE_PIN` **Value:** (same 4+ digit PIN as on the trading machine’s `.env`)
+- If that hostname is behind Cloudflare Access service-token policy, also add:
+  - `CLOUDFLARE_ACCESS_CLIENT_ID`
+  - `CLOUDFLARE_ACCESS_CLIENT_SECRET`
 
 **Save → Redeploy** the project.
 

@@ -550,3 +550,32 @@ Copy-Item "C:\Users\iokit\start-gateway.bat" "$env:APPDATA\Microsoft\Windows\Sta
 | `scripts/bundle-secrets.ps1` | Secure .env.local bundling |
 | `.env.example` | Environment variable template |
 | `services/agent-gateway/.env.example` | Gateway-specific env template |
+
+---
+
+## Session 2026-04-28 — Hardening + full audit pass
+
+Operator asked for full-scope stabilization: persistence, throughput, security attack surface, and append-only memory sync.
+
+### Implemented changes
+
+- **Auth coverage:** enforced `requireAuth()` for `GET /api/rules`.
+- **Secret boundary tightening:** removed `NEXT_PUBLIC_HEADLESS_KEY` fallback from server resolver (`teo-config` now uses server-only key path).
+- **Client auth headers:** preserved header-free `authHeaders()` path so browser-side requests rely on HttpOnly session cookies.
+- **Webhook replay mitigation:**
+  - GitHub webhook now rejects duplicate `x-github-delivery` IDs in a TTL window.
+  - Helius webhook now rejects duplicate payload hashes in a TTL window.
+- **Stream throughput fix:** replaced interval-based polling with sequential timeout scheduling in `/api/chart/stream` to prevent overlapping in-flight requests.
+- **Self-heal tooling:** added `scripts/tunnel-watchdog.ps1` to recover app/tunnel/url health.
+
+### Operational verification snapshot
+
+- `https://knightrader.space` → HTTP 200
+- `https://www.knightrader.space` → HTTP 200
+- local app port `3100` reachable
+- `cloudflared` service running
+
+### Remaining known items
+
+- Dependency audit still reports moderate transitive advisories (`postcss`, `uuid`) pending controlled dependency upgrades.
+- Continue migration away from legacy public env patterns in docs and stale notes.

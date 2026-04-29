@@ -113,7 +113,7 @@ Groq serves Llama 3.3 70B at ~500 tok/s — faster than any local model.
 2. Set env vars in Vercel dashboard (SUPABASE_URL, SUPABASE_SERVICE_KEY, GROQ_API_KEY, etc.)
 3. **⚠️ DO NOT put wallet PRIVATE KEYS on Vercel** — wallet balance reads use public keys only
 4. Set `NEXT_PUBLIC_HEADLESS_URL` to a Cloudflare Tunnel or VPN URL pointing to TEO:4400
-5. Set `NEXT_PUBLIC_HEADLESS_KEY` to the agent gateway key
+5. Set `HEADLESS_KEY` (server-only) to the agent gateway key
 6. Deploy: `vercel --prod`
 
 ### Local Dev (Recommended for Daily Use)

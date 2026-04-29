@@ -153,7 +153,7 @@ Setup guide: [`docs/ALERTS-SETUP.md`](ALERTS-SETUP.md).
 
 | Key | Env var(s) | Used by |
 |-----|------------|---------|
-| **UI screen-lock PIN** | `SITE_PIN` (server), `NEXT_PUBLIC_SITE_PIN` (client UX) | `SitePinGate`, `requireAuth()` |
+| **UI screen-lock PIN** | `SITE_PIN` (server, cookie-based auth) | `SitePinGate`, `requireAuth()` |
 | **Dev chat gate PIN** | `NEXT_PUBLIC_DEV_PIN` | `AgentChat` dev-mode prompt |
 | **Agent gateway auth** | `AGENT_GATEWAY_KEY` (TEO) ↔ `HEADLESS_KEY` (laptop env) | Bearer on `/api/agent/teo/*` |
 | **TEO LAN URL** | `HEADLESS_URL` | `/api/agent/teo/*` proxy target |
@@ -405,7 +405,7 @@ a particular model answered.
 | Add a wallet key | Open the Wallet Setup UI panel on TEO (Rail 0.B). Never edit `.env.local` by hand. |
 | Rotate an API key | Same panel → provider tile → paste new key → Save. The service hot-reloads on the next request. |
 | Add a token to the dashboard | Open the **Add Token** form, paste the mint, confirm the resolved metadata, pick a tier, save. |
-| Change the site PIN | Rail 0.B panel → Security tab → new PIN → confirm. Both `SITE_PIN` and `NEXT_PUBLIC_SITE_PIN` update together. |
+| Change the site PIN | Rail 0.B panel → Security tab → new PIN → confirm. `SITE_PIN` is the only required PIN variable. |
 | Add a new API route | Drop a `route.ts` under `apps/ops-console/app/api/...`. If it signs or mutates, wrap in `requireAuth()` + `assertCanSign()`. Add it to §4 of this doc. |
 | Change a trading rule | Use the Rules tab (or Autopilot strategy slots). Never edit Supabase directly. |
 | Change a circuit breaker / kill-switch | Settings tab → Risk. Mutations require PIN re-entry. |

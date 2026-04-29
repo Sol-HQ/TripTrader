@@ -228,7 +228,7 @@ No need to SSH. No manual pull. No manual restart. No manual test. Every step ha
 | `TRADING_WALLET_PRIVATE_KEY` | ✅ Only here | ❌ | ❌ | ❌ | ❌ |
 | `FUNDING_WALLET_PRIVATE_KEY` | ✅ Only here | ❌ | ❌ | ❌ | ❌ |
 | `SITE_PIN` | ✅ | ❌ (not needed — browser types it) | ❌ | ✅ (for PIN gate on mirror) | ❌ |
-| `NEXT_PUBLIC_SITE_PIN` | ✅ (matches SITE_PIN) | ❌ | ❌ | ✅ | ❌ |
+| `NEXT_PUBLIC_SITE_PIN` | ❌ deprecated | ❌ | ❌ | ❌ | ❌ |
 | `SUPABASE_SERVICE_KEY` | ✅ | ❌ | ❌ | ✅ (so Vercel mirror can read DB) | ❌ |
 | `NEXT_PUBLIC_SUPABASE_*` | ✅ | ❌ | ❌ | ✅ | ❌ |
 | `HELIUS_*_RPC_URL` | ✅ | ❌ | ❌ | ✅ (URLs only, no signing) | ❌ |
@@ -239,8 +239,8 @@ No need to SSH. No manual pull. No manual restart. No manual test. Every step ha
 | `TELEGRAM_CHAT_ID` | ✅ | ❌ | ❌ | ❌ | ❌ |
 
 **Laptop's `.env.local`** — purely optional and purely for local development. It only needs:
-- `NEXT_PUBLIC_HEADLESS_URL` — to point AgentChat at TEO's gateway when testing
-- `NEXT_PUBLIC_HEADLESS_KEY` — the AGENT_GATEWAY_KEY value
+- `NEXT_PUBLIC_HEADLESS_URL` — optional non-secret hint URL only
+- `HEADLESS_KEY` — server-side gateway key (never `NEXT_PUBLIC`)
 - `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` — to read DB from local dev server
 
 If the laptop `.env.local` is empty, the operator uses the live TEO UI instead and doesn't miss anything.

@@ -30,7 +30,7 @@ Required env vars (server-side, NOT client-bundled):
 - `HEADLESS_URL` — e.g. `http://192.168.100.150:4400` on PRIMARY's LAN, or a public tunnel URL on Vercel
 - `HEADLESS_KEY` — the `AGENT_GATEWAY_KEY` from TEO
 
-Legacy fallback (still works): `NEXT_PUBLIC_HEADLESS_URL` + `NEXT_PUBLIC_HEADLESS_KEY`. These are public — any visitor can read the key. Prefer the server-side pair.
+`NEXT_PUBLIC_HEADLESS_URL` may be kept as a non-secret URL hint only. Do not set `NEXT_PUBLIC_HEADLESS_KEY`; gateway auth must stay server-only (`HEADLESS_KEY`).
 
 ---
 

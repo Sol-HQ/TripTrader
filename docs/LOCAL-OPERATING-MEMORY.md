@@ -188,3 +188,20 @@ No "mystery routing" is acceptable: every request path should be explainable in 
 - Final CORS policy and allowed origins list.
 - Final "headless target resolution" hierarchy.
 - Final operator-facing diagnostics panel spec for mode clarity.
+
+---
+
+## 2026-04-28 Addendum — Stability guardrails applied
+
+- Enforced auth on rules listing endpoint.
+- Removed browser-visible gateway-key fallback from server config resolution.
+- Added replay guards for both GitHub and Helius webhook receivers.
+- Converted chart SSE scheduling to sequential (non-overlapping) polling.
+- Added `scripts/tunnel-watchdog.ps1` for bounded self-heal checks.
+
+### Current operating checks
+
+1. `powershell -ExecutionPolicy Bypass -File scripts/uptime-check.ps1`
+2. `curl.exe -I https://knightrader.space`
+3. `sc.exe query cloudflared`
+4. `schtasks /Query /TN "KnighTrader-OpsConsole" /V /FO LIST` (admin shell)

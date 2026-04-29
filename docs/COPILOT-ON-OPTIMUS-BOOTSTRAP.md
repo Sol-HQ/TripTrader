@@ -174,7 +174,7 @@ These are LOCAL FILES on Optimus, never in git. If missing, scp/copy from PRIMAR
 ### `apps/ops-console/.env.local`
 Same shape as PRIMARY. Critical keys:
 - `SITE_PIN` (must match what UI users type)
-- `NEXT_PUBLIC_SITE_PIN` (legacy, leave blank now per Session 12)
+- `NEXT_PUBLIC_SITE_PIN` (deprecated — keep unset)
 - `TRADING_WALLET_PRIVATE_KEY`, `FUNDING_WALLET_PRIVATE_KEY` (base58)
 - `TRADING_WALLET_ADDRESS`, `FUNDING_WALLET_ADDRESS`, `COLD_WALLET_ADDRESS`
 - `JUPITER_KNIGHT1_API_KEY` + `JUPITER_KNIGHT1_ORG_ID` (TRADE)
@@ -182,7 +182,7 @@ Same shape as PRIMARY. Critical keys:
 - `HELIUS_RPC_URL`, `HELIUS_API_KEY`, `HELIUS_SENDER_URL`
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
 - `HEADLESS_URL=http://127.0.0.1:4400`, `HEADLESS_KEY=<shared-secret>`
-- `NEXT_PUBLIC_HEADLESS_URL`, `NEXT_PUBLIC_HEADLESS_KEY` (same as above for now)
+- `NEXT_PUBLIC_HEADLESS_URL` (optional URL hint only), `HEADLESS_KEY` server-side only
 - `GROQ_API_KEY`, `GROQ_MODEL=llama-3.3-70b-versatile`
 - `OPENAI_API_KEY` (optional)
 - `OLLAMA_BASE_URL=http://127.0.0.1:11434`
