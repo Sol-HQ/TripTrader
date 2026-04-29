@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
           : TICK_INTERVAL_MS;
 
   const encoder = new TextEncoder();
-  let intervalId: ReturnType<typeof setInterval> | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let alive = true;
 
   const stream = new ReadableStream({
@@ -109,17 +109,20 @@ export async function GET(req: NextRequest) {
           }
         } catch {
           // Skip failed tick — next one will retry with the other key.
+        } finally {
+          if (alive) {
+            timeoutId = setTimeout(tick, intervalMs);
+          }
         }
       }
 
       tick();
-      intervalId = setInterval(tick, intervalMs);
     },
     cancel() {
       alive = false;
-      if (intervalId) {
-        clearInterval(intervalId);
-        intervalId = null;
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
       }
     },
   });
