@@ -1016,3 +1016,53 @@ Operator requested a hard save before reboot. This entry pins the exact current 
 3. Apply HP Support Assistant updates (chipset/audio/system).
 4. Re-run:
    `powershell -ExecutionPolicy Bypass -File .\scripts\windows-teo-health-audit.ps1`
+
+---
+
+## 2026-04-30 15:13 PT — Closeout verification + recovery resolved
+
+Model/agent stamp: **Codex 5.3 (Cursor coding agent)**
+
+This append records final deep verification requested by operator, plus resolution of the `3100 DOWN` incident.
+
+### Final status at closeout
+- `knightrader.space` -> HTTP 200
+- `www.knightrader.space` -> HTTP 200
+- Local `127.0.0.1:3100` listening (prompt returned `[UP:3100]`)
+- `cloudflared` service running (Automatic)
+- Gateway `http://127.0.0.1:4400/api/health` -> 200 with healthy payload
+
+### Root cause of the 3100 outage (confirmed)
+- `KnighTrader-OpsConsole` task launched `pnpm.CMD` via Corepack under non-interactive task context.
+- Corepack requested interactive confirmation to download pnpm (`Do you want to continue? [Y/n]`), causing startup hang and no listener on `3100`.
+- Repeated task runs were stacking stale states in log history, obscuring current run status.
+
+### Corrective action applied
+- Updated local launcher file `C:\Users\iokit\start-ops-console.cmd` with:
+  - `COREPACK_ENABLE_DOWNLOAD_PROMPT=0`
+  - `CI=1`
+- Ran controlled recovery sequence:
+  1. End task and kill stale node processes.
+  2. Rotate log.
+  3. Start task cleanly.
+  4. Wait and re-check uptime.
+- Recovery validated with full green uptime check.
+
+### Deep verification pass (this closeout)
+- Runtime checks: PASS (site, local app, cloudflared, gateway)
+- Build check: `pnpm --filter ops-console build` PASS
+- Dependency check: `pnpm audit --prod` PASS (no known vulnerabilities)
+- Security sanity scan (targeted grep):
+  - No active runtime dependency on `NEXT_PUBLIC_HEADLESS_KEY` in current server path.
+  - Legacy references remain in historical docs (expected for append-only history), including one redacted prior value in historical transition notes.
+  - Cloudflare Access secret usage remains server-side in route logic and env guidance.
+
+### Operator next start sequence (stable)
+1. `cd C:\SOLANA2026\TRADINGASSIST\solana-trading-agent-stack`
+2. `powershell -ExecutionPolicy Bypass -File .\scripts\uptime-check.ps1`
+3. If down: run controlled reset sequence (end task -> kill node -> run task -> wait -> recheck)
+4. If still down: tail `C:\Users\iokit\ops-console-service.log`
+
+### Note for cross-machine pull
+- All repo-side memory and runbook updates are committed and pushed to `origin/main`.
+- Local machine startup script fix is outside repo by design (`C:\Users\iokit\start-ops-console.cmd`); keep that file intact on TEO.

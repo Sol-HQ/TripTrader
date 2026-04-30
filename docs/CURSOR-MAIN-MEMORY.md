@@ -84,3 +84,42 @@ Scope: All Cursor-agent work performed in this repository.
     - HP/OEM driver updates, optional BIOS update, Windows Update loops, DISM/SFC, reboot cycles.
   - Cursor reinstall event likely tied to Windows app/shortcut/update state drift; app path itself was verifiable post-recovery.
 
+---
+
+## Entry 0003
+
+- Timestamp (local): 2026-04-30 15:13 (UTC-7)
+- Timestamp (UTC): 2026-04-30 22:13Z
+- Model: Codex 5.3 (Cursor coding agent)
+- Operator request summary:
+  - Triple-check runtime, security, and project status.
+  - Finalize one clean wrap-up pass with accurate lists.
+  - Append all memory logs with date/time/model stamps and push clean for pull readiness.
+- Actions performed:
+  - Re-validated runtime:
+    - `scripts/uptime-check.ps1` all green (3100 listening, cloudflared up, apex/www 200).
+    - Gateway health verified on `:4400`.
+  - Re-validated repository/integrity:
+    - Branch `main`, clean status at verification points.
+    - Recent memory commits confirmed pushed.
+  - Re-ran deep checks:
+    - `pnpm --filter ops-console build` passed.
+    - `pnpm audit --prod` returned no known vulnerabilities.
+    - Targeted security grep done for `NEXT_PUBLIC_HEADLESS_KEY`, `NEXT_PUBLIC_SITE_PIN`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET` references.
+  - Incident resolution confirmed:
+    - Root cause of `DOWN:3100` was Corepack interactive prompt under scheduled/non-interactive task context.
+    - Local startup script fix applied at `C:\Users\iokit\start-ops-console.cmd` with non-interactive Corepack env flags.
+    - Recovery sequence executed and verified with final green uptime.
+  - Appended closeout entry to `HANDOFF.md` and cross-agent memory file.
+- Files changed:
+  - `HANDOFF.md`
+  - `docs/CURSOR-MAIN-MEMORY.md`
+  - `docs/CURSOR-CROSS-AGENTIC.md`
+- Validation results:
+  - Runtime: healthy and externally reachable.
+  - Security/dependency/build checks: pass.
+  - Memory logs: append-only compliance maintained.
+- Follow-ups / risks:
+  - Historical docs still contain legacy `NEXT_PUBLIC_HEADLESS_KEY` references (context history), should remain append-only unless operator requests a dedicated historical-doc cleanup pass.
+  - Local startup script fix is machine-local (not repo-tracked); if TEO user profile is rebuilt, this must be re-applied.
+

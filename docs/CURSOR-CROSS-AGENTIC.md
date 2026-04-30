@@ -227,3 +227,64 @@ Followed by HP/OEM updates, Windows Update, and re-audit per:
 - Rule: append-only updates; never rewrite prior entries.
 - If a contradiction appears between old docs and live behavior, trust live checks first, then append a correction entry.
 
+---
+
+## Entry 0003 - Final closeout verification (runtime/security/memory sync)
+
+- Timestamp (local): 2026-04-30 15:13 (UTC-7)
+- Timestamp (UTC): 2026-04-30 22:13Z
+- Model/agent: Codex 5.3 via Cursor coding agent
+- Session type: Final closeout pass for operator handoff and pull readiness
+
+### Final operational state (verified)
+
+- Local app:
+  - `127.0.0.1:3100` listening
+  - Prompt state returned `[UP:3100]`
+- Public ingress:
+  - `https://knightrader.space` -> 200
+  - `https://www.knightrader.space` -> 200
+- Tunnel/service:
+  - `cloudflared` service running (Automatic)
+- Gateway:
+  - `http://127.0.0.1:4400/api/health` -> 200
+  - Provider payload reported healthy
+
+### Incident root cause and fix (authoritative)
+
+- Root cause:
+  - Scheduled task startup path invoked `pnpm.CMD` via Corepack in non-interactive context.
+  - Corepack requested confirmation for package download, causing hidden hang and no `3100` bind.
+- Corrective fix:
+  - Local machine launcher `C:\Users\iokit\start-ops-console.cmd` updated to disable interactive prompt (`COREPACK_ENABLE_DOWNLOAD_PROMPT=0`, `CI=1`).
+  - Task/process reset sequence executed; service relaunched cleanly and verified green.
+
+### Deep verification run in this closeout
+
+1. Runtime check:
+   - `scripts/uptime-check.ps1` all green.
+2. Build check:
+   - `pnpm --filter ops-console build` passed.
+3. Dependency check:
+   - `pnpm audit --prod` passed (no known vulnerabilities).
+4. Security sanity scan:
+   - Checked for legacy/public secret references (`NEXT_PUBLIC_HEADLESS_KEY`, `NEXT_PUBLIC_SITE_PIN`, `CLOUDFLARE_ACCESS_CLIENT_SECRET`) to confirm active runtime boundaries remain server-side and historical references are documentation-context only.
+
+### Cross-agent pull/handoff instructions (current)
+
+1. Pull latest:
+   - `git pull --ff-only origin main`
+2. Validate runtime:
+   - `powershell -ExecutionPolicy Bypass -File .\scripts\uptime-check.ps1`
+3. If down on 3100:
+   - end task -> kill stale node -> run task -> wait -> recheck -> tail log
+
+### Notes for next agent
+
+- Repo memory is now synchronized across:
+  - `HANDOFF.md`
+  - `docs/CURSOR-MAIN-MEMORY.md`
+  - `docs/CURSOR-CROSS-AGENTIC.md`
+- Keep append-only contract intact.
+- Distinguish repo-tracked changes from local machine fixes (notably `C:\Users\iokit\start-ops-console.cmd`).
+
